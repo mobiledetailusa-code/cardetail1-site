@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Service Durations — Owner Studio</title>
+  <link rel="stylesheet" href="/assets/owner-studio/studio.css">
+  <style>
+    .sd-legend { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; font-size:.82rem; color:var(--os-ink-soft); }
+    .sd-swatch { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:6px; vertical-align:-1px; border:1px solid var(--os-line-strong); }
+    .sd-swatch.approved { background:var(--os-ok-dim); border-color:var(--os-ok); }
+    .sd-swatch.draft { background:var(--os-blue-dim); border-color:var(--os-blue); }
+    .sd-swatch.missing { background:var(--os-warn-dim); border-color:var(--os-warn); border-style:dashed; }
+    .sd-swatch.na { background:var(--os-sunken); }
+    .sd-swatch.invalid { background:var(--os-bad-dim); border-color:var(--os-bad); }
+    .sd-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; border:1px solid var(--os-line); border-radius:var(--os-r); }
+    table.sd-matrix { border-collapse:separate; border-spacing:0; width:100%; min-width:860px; font-size:.86rem; }
+    .sd-matrix th, .sd-matrix td { padding:6px; border-bottom:1px solid var(--os-line-plain); text-align:center; vertical-align:middle; }
+    .sd-matrix thead th { position:sticky; top:0; background:var(--os-surface); color:var(--os-ink-soft); font-weight:600; font-size:.76rem; line-height:1.2; z-index:2; }
+    .sd-matrix .sd-pkg { position:sticky; left:0; background:var(--os-surface); text-align:left; min-width:190px; max-width:230px; z-index:1; border-right:1px solid var(--os-line); }
+    .sd-matrix thead .sd-pkg { z-index:3; }
+    .sd-pkg b { display:block; color:var(--os-ink); font-size:.86rem; }
+    .sd-pkg code, .sd-sub { font-size:.72rem; color:var(--os-muted); }
+    .sd-cell input { width:74px; min-height:40px; text-align:center; font-variant-numeric:tabular-nums; border-radius:var(--os-r-sm); }
+    .sd-cell[data-status="approved"] input { background:var(--os-ok-dim); border-color:var(--os-ok); }
+    .sd-cell[data-status="draft"] input { background:var(--os-blue-dim); border-color:var(--os-blue); }
+    .sd-cell[data-status="missing"] input { background:var(--os-warn-dim); border-color:var(--os-warn); border-style:dashed; }
+    .sd-cell[data-invalid="true"] input { background:var(--os-bad-dim); border-color:var(--os-bad); border-style:solid; }
+    .sd-cell .sd-ref { display:block; font-size:.68rem; color:var(--os-muted); margin-top:3px; min-height:1em; }
+    .sd-na { color:var(--os-muted); font-size:.75rem; background:var(--os-sunken); }
+    .sd-tools { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); margin:12px 0; }
+    .sd-tool { border:1px solid var(--os-line); border-radius:var(--os-r); padding:10px 12px; background:var(--os-sunken); }
+    .sd-tool h3 { margin:0 0 8px; font-size:.86rem; }
+    .sd-checks { display:flex; flex-wrap:wrap; gap:6px 12px; font-size:.8rem; }
+    .sd-checks label { display:inline-flex; gap:6px; align-items:center; font-weight:400; min-height:32px; white-space:nowrap; text-transform:none; letter-spacing:normal; font-size:.8rem; color:var(--os-ink-soft); }
+    .sd-filters { display:grid; gap:8px; margin-bottom:10px; }
+    .sd-matrix tbody th, .sd-matrix tbody th b, .sd-matrix tbody th .sd-sub { text-transform:none; letter-spacing:normal; }
+    .sd-matrix tbody th code { text-transform:none; }
+    table.sd-addons { border-collapse:collapse; width:100%; min-width:760px; font-size:.84rem; }
+    .sd-addons th, .sd-addons td { padding:7px 6px; border-bottom:1px solid var(--os-line-plain); text-align:left; vertical-align:top; }
+    .sd-addons input[type="number"] { width:74px; min-height:38px; }
+    .sd-addons select { min-width:168px; min-height:38px; }
+    .sd-addons .sd-byclass { display:grid; grid-template-columns:repeat(4, minmax(70px, 1fr)); gap:6px; }
+    .sd-addons .sd-byclass label { font-size:.68rem; color:var(--os-muted); font-weight:400; }
+    .sd-addons tr[data-dirty="true"] td:first-child { box-shadow:inset 3px 0 0 var(--os-blue); }
+    .sd-addons td[data-invalid="true"] input { border-color:var(--os-bad); background:var(--os-bad-dim); }
+    .sd-cap { display:grid; gap:10px 14px; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); }
+    .sd-cap .sd-week { display:grid; grid-template-columns:repeat(7, minmax(44px, 1fr)); gap:6px; }
+    .sd-cap .sd-week input { width:100%; min-height:38px; text-align:center; }
+    .sd-review { border:1px solid var(--os-line-strong); border-radius:var(--os-r); padding:12px; background:var(--os-sunken); margin-top:10px; }
+    .sd-review ul { margin:6px 0 0; padding-left:18px; max-height:280px; overflow:auto; font-size:.84rem; }
+    .sd-review .sd-err { color:var(--os-bad); }
+    .sd-review .sd-warn { color:var(--os-warn); }
+    .sd-ack { display:flex; gap:10px; align-items:flex-start; margin:10px 0; font-weight:500; }
+    .sd-ack input { width:22px; height:22px; margin-top:2px; }
+    .sd-result { font-size:1.15rem; font-weight:700; }
+    .sd-history li { margin-bottom:6px; font-size:.84rem; }
+    .sd-enforcement { border-left:3px solid var(--os-gold); }
+    @media (max-width: 720px) {
+      .sd-matrix .sd-pkg { min-width:132px; max-width:150px; }
+      .sd-pkg .sd-sub { display:none; }
+      .sd-cell input { width:62px; }
+      .catalog-action-bar .bar-actions { flex-wrap:wrap; }
+      .catalog-action-bar .bar-actions button { flex:1 1 45%; min-height:44px; }
+      .sd-addons .sd-byclass { grid-template-columns:repeat(2, minmax(70px, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+<div class="studio">
+
+  <aside class="studio-rail">
+    <div class="rail-brand">
+      <span class="rail-mark" aria-hidden="true">CD</span>
+      <span>
+        <b>Owner Studio</b>
+        <span>Control plane</span>
+      </span>
+    </div>
+
+    <nav class="rail-nav" aria-label="Owner Studio modules">
+      <span class="rail-heading">Workspace</span>
+      <a class="rail-link is-ready" href="/admin/owner-studio">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Overview</span>
+      </a>
+      <a class="rail-link is-ready" href="/admin/owner-studio/catalog">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Catalog</span>
+      </a>
+      <a class="rail-link is-ready" href="/admin/owner-studio/durations" aria-current="page">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Service durations</span>
+      </a>
+
+      <span class="rail-heading">On this page</span>
+      <a class="rail-link" href="#matrix"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Package matrix</span></a>
+      <a class="rail-link" href="#addons"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Add-ons</span></a>
+      <a class="rail-link" href="#capacity"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Capacity (preparation)</span></a>
+      <a class="rail-link" href="#effective"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Effective duration</span></a>
+      <a class="rail-link" href="#history"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">History</span></a>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="rail-state">
+        Durations
+        <dl>
+          <dt>Revision</dt><dd id="rail-revision">—</dd>
+          <dt>Approved</dt><dd id="rail-approval">—</dd>
+          <dt>Enforcement</dt><dd>off</dd>
+        </dl>
+      </div>
+      <a class="rail-back" href="/admin">← Admin portal</a>
+    </div>
+  </aside>
+
+  <div class="studio-main">
+    <div class="topbar">
+      <div>
+        <h1>Service Durations</h1>
+        <div class="sub">Operational durations for car packages and add-ons · configuration only</div>
+      </div>
+      <div class="topbar-meta">
+        <span class="env-pill is-off" id="enforcement-pill">Enforcement off</span>
+      </div>
+    </div>
+
+  <main class="page">
+    <div id="status-banner" class="banner" role="status" aria-live="polite"></div>
+    <div id="conflict-banner" class="banner readonly" role="alert" hidden>
+      <span id="conflict-text"></span>
+      <button type="button" class="secondary warn" id="btn-reload-latest">Reload latest version</button>
+    </div>
+    <div class="banner sd-enforcement" id="enforcement-note">
+      Saving or approving durations does not change bookings, public availability, slot reservations or confirmations.
+      Runtime enforcement is off and needs a separate release with its own activation switch, off by default.
+      Reference values from the current code and the published site are shown for comparison only. They are not approved durations.
+    </div>
+
+    <div id="sd-app" hidden>
+    <section class="grid" aria-label="Duration overview">
+      <div class="stat">Approved cells<b id="stat-approved">—</b></div>
+      <div class="stat">Draft changes<b id="stat-draft">—</b></div>
+      <div class="stat">Missing<b id="stat-missing">—</b></div>
+      <div class="stat">Not offered<b id="stat-na">—</b></div>
+      <div class="stat">Approval version<b id="stat-approval">—</b></div>
+      <div class="stat">Revision<b id="stat-revision">—</b></div>
+    </section>
+
+    <div id="sd-action-bar" class="catalog-action-bar" role="region" aria-label="Duration actions">
+      <span class="bar-version">Revision <b id="bar-revision">—</b></span>
+      <span id="bar-status" class="bar-status muted" aria-live="polite">Loading…</span>
+      <div class="bar-actions">
+        <button type="button" class="secondary" id="btn-reload">Reload</button>
+        <button type="button" class="secondary" id="btn-discard-local" disabled>Undo unsaved edits</button>
+        <button type="button" class="secondary" id="btn-discard-draft">Reset draft to approved</button>
+        <button type="button" class="secondary" id="btn-review-approval">Review &amp; approve</button>
+        <button type="button" id="btn-preview-save" disabled>Preview &amp; save draft</button>
+      </div>
+    </div>
+
+    <section class="panel" id="review-panel" hidden aria-labelledby="review-title">
+      <h2 id="review-title" style="margin-top:0;font-size:1rem">Review</h2>
+      <div id="review-body"></div>
+      <div id="approval-ack" hidden>
+        <label class="sd-ack"><input type="checkbox" id="ack-approve"> <span id="ack-text"></span></label>
+      </div>
+      <div class="row" style="gap:8px;margin-top:8px">
+        <button type="button" class="secondary" id="btn-review-cancel">Back to editing</button>
+        <button type="button" id="btn-confirm-save" hidden>Save draft</button>
+        <button type="button" id="btn-confirm-approve" hidden disabled>Approve durations</button>
+      </div>
+    </section>
+
+    <section class="panel" id="matrix" aria-labelledby="matrix-title">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <h2 id="matrix-title" style="margin:0;font-size:1rem">Package × vehicle class (minutes on site, start to finish)</h2>
+        <span id="dirty" class="badge warn" hidden>Unsaved edits</span>
+      </div>
+      <div class="sd-legend" style="margin:10px 0">
+        <span><span class="sd-swatch approved"></span>Approved</span>
+        <span><span class="sd-swatch draft"></span>Draft (not approved)</span>
+        <span><span class="sd-swatch missing"></span>Missing</span>
+        <span><span class="sd-swatch invalid"></span>Invalid</span>
+        <span><span class="sd-swatch na"></span>Not offered</span>
+        <span class="muted" id="limits-note"></span>
+      </div>
+      <div class="sd-filters">
+        <div style="max-width:320px">
+          <label for="filter-package">Package</label>
+          <select id="filter-package"><option value="all">All packages</option></select>
+        </div>
+        <fieldset style="border:0;padding:0;margin:0">
+          <legend class="muted" style="font-size:.78rem;padding:0">Vehicle classes shown</legend>
+          <div class="sd-checks" id="filter-classes"></div>
+        </fieldset>
+      </div>
+      <div class="sd-scroll"><table class="sd-matrix" id="matrix-table" aria-describedby="matrix-title"></table></div>
+
+      <div class="sd-tools">
+        <div class="sd-tool">
+          <h3>Copy a vehicle class</h3>
+          <div class="row">
+            <div><label for="copy-from">From</label><select id="copy-from"></select></div>
+          </div>
+          <div class="sd-checks" id="copy-to" style="margin-top:6px"></div>
+          <button type="button" class="secondary" id="btn-copy" style="margin-top:8px">Copy to selected classes</button>
+          <div class="muted" style="font-size:.75rem;margin-top:4px">Copies the packages shown by the filter. Cells that are not offered are skipped.</div>
+        </div>
+        <div class="sd-tool">
+          <h3>Bulk edit shown cells</h3>
+          <div class="row">
+            <div><label for="bulk-minutes">Minutes</label><input id="bulk-minutes" type="number" inputmode="numeric" step="1"></div>
+          </div>
+          <div class="row" style="gap:8px;margin-top:8px">
+            <button type="button" class="secondary" id="btn-bulk-set">Set shown cells</button>
+            <button type="button" class="secondary" id="btn-bulk-clear">Clear shown cells</button>
+          </div>
+          <div class="muted" style="font-size:.75rem;margin-top:4px">Applies only to the packages and classes the filter shows.</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="addons" aria-labelledby="addons-title">
+      <h2 id="addons-title" style="margin-top:0;font-size:1rem">Add-on durations (extra minutes)</h2>
+      <p class="muted" style="font-size:.82rem;margin-top:0">"Parallel" means a second person does it during the package, so it adds no time. Leave it undecided until you know.</p>
+      <div class="row" style="margin-bottom:8px">
+        <div>
+          <label for="filter-addon-group">Group</label>
+          <select id="filter-addon-group">
+            <option value="all">All add-ons</option>
+            <option value="interior">Interior</option>
+            <option value="exterior">Exterior</option>
+            <option value="ceramic">Ceramic</option>
+            <option value="seasonal">Seasonal</option>
+          </select>
+        </div>
+      </div>
+      <div class="sd-scroll"><table class="sd-addons" id="addons-table"></table></div>
+    </section>
+
+    <section class="panel" id="capacity" aria-labelledby="capacity-title">
+      <h2 id="capacity-title" style="margin-top:0;font-size:1rem">Operational capacity — preparation only</h2>
+      <p class="muted" style="font-size:.82rem;margin-top:0">Recorded for the future Service Duration &amp; Capacity Engine. Not enforced. Bookings and availability ignore these values.</p>
+      <div class="sd-cap" id="capacity-form"></div>
+    </section>
+
+    <section class="panel" id="effective" aria-labelledby="effective-title">
+      <h2 id="effective-title" style="margin-top:0;font-size:1rem">Effective duration preview</h2>
+      <div class="row">
+        <div><label for="eff-package">Package</label><select id="eff-package"></select></div>
+        <div><label for="eff-class">Vehicle class</label><select id="eff-class"></select></div>
+        <div><label for="eff-use">Values</label><select id="eff-use"><option value="approved">Approved</option><option value="draft">Saved draft</option></select></div>
+      </div>
+      <div class="sd-checks" id="eff-addons" style="margin-top:8px"></div>
+      <button type="button" class="secondary" id="btn-effective" style="margin-top:8px">Calculate</button>
+      <div id="eff-result" class="sd-review" hidden></div>
+    </section>
+
+    <section class="panel" id="history" aria-labelledby="history-title">
+      <h2 id="history-title" style="margin-top:0;font-size:1rem">Modification history</h2>
+      <ol class="sd-history" id="history-list"></ol>
+    </section>
+    </div>
+  </main>
+  </div>
+</div>
+
+  <script src="/netlify/lib/admin-session-client.js"></script>
+  <script src="/assets/owner-studio/session-gate.js"></script>
+  <script>
+  (function () {
+    'use strict';
+
+    var ENDPOINT = '/.netlify/functions/ops-settings';
+    var state = {
+      data: null,        // last server projection
+      working: null,     // the owner's edits (packages, addons, capacity)
+      invalid: {},       // path → message for client-side invalid inputs
+      busy: false,
+      review: null,      // { kind: 'draft'|'approve', preview }
+    };
+
+    function el(id) { return document.getElementById(id); }
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function clone(v) { return JSON.parse(JSON.stringify(v)); }
+    function token() {
+      try { return (window.CD1AdminSession && CD1AdminSession.getToken && CD1AdminSession.getToken()) || ''; } catch (_) { return ''; }
+    }
+
+    async function call(action, payload) {
+      var headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+      var t = token();
+      if (t) headers['x-admin-key'] = t;
+      var body = Object.assign({ action: action }, payload || {});
+      var res;
+      try {
+        res = await fetch(ENDPOINT, { method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify(body) });
+      } catch (_) {
+        return { status: 0, data: { ok: false, error: 'network', userMessage: 'Network error. Nothing was changed. Check your connection and try again.' } };
+      }
+      var data = {};
+      try { data = await res.json(); } catch (_) { data = { ok: false, error: 'bad_response' }; }
+      return { status: res.status, data: data };
+    }
+
+    function setStatus(text, kind) {
+      var b = el('status-banner');
+      b.textContent = text || '';
+      b.className = 'banner' + (kind === 'bad' ? ' readonly' : '');
+      b.hidden = !text;
+    }
+    function setBar(text) { el('bar-status').textContent = text || ''; }
+    function setBusy(on) {
+      state.busy = !!on;
+      ['btn-reload', 'btn-discard-local', 'btn-discard-draft', 'btn-review-approval', 'btn-preview-save', 'btn-confirm-save', 'btn-confirm-approve', 'btn-copy', 'btn-bulk-set', 'btn-bulk-clear', 'btn-effective']
+        .forEach(function (id) { var b = el(id); if (b && on) b.disabled = true; });
+      if (!on) refreshButtons();
+    }
+
+    /* ----------------------------------------------------------- values */
+
+    function limits() { return state.data.limits; }
+    function catalog() { return state.data.catalog; }
+
+    function applicable(pkgId, clsId) {
+      var row = state.data.draft.packages[pkgId];
+      return !!row && Object.prototype.hasOwnProperty.call(row, clsId);
+    }
+
+    /** Parse one input: '' → null; whole minutes in range → number; else an error string. */
+    function parseMinutes(raw, min, max) {
+      var s = String(raw == null ? '' : raw).trim();
+      if (s === '') return { value: null };
+      if (!/^\d+$/.test(s)) return { error: /^-?\d+([.,]\d+)?$/.test(s) ? 'Use whole minutes.' : 'Enter a number of minutes.' };
+      var n = Number(s);
+      if (n < min || n > max) return { error: 'Allowed range is ' + min + '–' + max + ' minutes.' };
+      return { value: n };
+    }
+
+    function workingStatus(pkgId, clsId) {
+      if (!applicable(pkgId, clsId)) return 'n/a';
+      var w = state.working.packages[pkgId][clsId];
+      var a = state.data.approved && state.data.approved.packages[pkgId] ? state.data.approved.packages[pkgId][clsId] : null;
+      if (w == null && a == null) return 'missing';
+      return w === a ? 'approved' : 'draft';
+    }
+
+    function isDirty() {
+      return JSON.stringify(state.working) !== JSON.stringify({
+        packages: state.data.draft.packages,
+        addons: state.data.draft.addons,
+        capacity: state.data.draft.capacity,
+      });
+    }
+    function hasInvalid() { return Object.keys(state.invalid).length > 0; }
+
+    function refreshButtons() {
+      if (!state.data) return;
+      var dirty = isDirty();
+      el('dirty').hidden = !dirty;
+      el('btn-preview-save').disabled = state.busy || !dirty || hasInvalid();
+      el('btn-preview-save').title = hasInvalid() ? 'Fix the highlighted values first.' : (!dirty ? 'No unsaved edits.' : '');
+      el('btn-discard-local').disabled = state.busy || !dirty;
+      el('btn-review-approval').disabled = state.busy || dirty || state.data.pendingApprovalChanges === 0;
+      el('btn-review-approval').title = dirty ? 'Save the draft before approving.' : (state.data.pendingApprovalChanges === 0 ? 'The draft matches the approved durations.' : '');
+      el('btn-discard-draft').disabled = state.busy || dirty || state.data.pendingApprovalChanges === 0;
+      ['btn-reload', 'btn-copy', 'btn-bulk-set', 'btn-bulk-clear', 'btn-effective'].forEach(function (id) { el(id).disabled = state.busy; });
+      var counts = { approved: 0, draft: 0, missing: 0 };
+      catalog().packages.forEach(function (p) {
+        catalog().classes.forEach(function (c) {
+          var st = workingStatus(p.id, c.id);
+          if (counts[st] != null) counts[st] += 1;
+        });
+      });
+      el('stat-approved').textContent = String(counts.approved);
+      el('stat-draft').textContent = String(counts.draft);
+      el('stat-missing').textContent = String(counts.missing);
+    }
+
+    /* ---------------------------------------------------------- render */
+
+    function refText(pkgId, clsId) {
+      var ref = state.data.reference.packagesInUse[pkgId] && state.data.reference.packagesInUse[pkgId][clsId];
+      if (!ref) return '';
+      if (ref.source === 'ceramic_module') return 'in use ' + ref.minutes;
+      if (ref.source === 'ceramic_interior') return 'w/ ceramic ' + ref.minutes;
+      return '1 window today';
+    }
+
+    function shownPackages() {
+      var f = el('filter-package').value;
+      return catalog().packages.filter(function (p) { return f === 'all' || p.id === f; });
+    }
+    function shownClasses() {
+      var boxes = el('filter-classes').querySelectorAll('input[type="checkbox"]');
+      var on = [];
+      boxes.forEach(function (b) { if (b.checked) on.push(b.value); });
+      return catalog().classes.filter(function (c) { return on.indexOf(c.id) !== -1; });
+    }
+
+    function renderMatrix() {
+      var classes = shownClasses();
+      var head = '<thead><tr><th class="sd-pkg" scope="col">Package</th>' + classes.map(function (c) {
+        return '<th scope="col">' + esc(c.name) + '<br><code>' + esc(c.id) + '</code></th>';
+      }).join('') + '</tr></thead>';
+      var rows = shownPackages().map(function (p) {
+        var pub = p.publishedEstimate ? 'Published: ' + esc(p.publishedEstimate) + ' (reference)' : 'No published estimate';
+        var cells = classes.map(function (c) {
+          if (!applicable(p.id, c.id)) {
+            return '<td class="sd-na" data-status="n/a" title="Not offered for this vehicle class">n/a</td>';
+          }
+          var path = 'packages.' + p.id + '.' + c.id;
+          var v = state.working.packages[p.id][c.id];
+          var st = workingStatus(p.id, c.id);
+          var inv = state.invalid[path];
+          var shown = inv ? inv.raw : (v == null ? '' : String(v));
+          var label = p.name + ', ' + c.name + ', minutes';
+          return '<td class="sd-cell" data-status="' + st + '" data-invalid="' + (inv ? 'true' : 'false') + '">'
+            + '<input type="number" inputmode="numeric" step="1" min="' + limits().packageMin + '" max="' + limits().packageMax + '"'
+            + ' data-path="' + esc(path) + '" data-pkg="' + esc(p.id) + '" data-cls="' + esc(c.id) + '"'
+            + ' value="' + esc(shown) + '" aria-label="' + esc(label) + '" title="' + esc(inv ? inv.message : st) + '">'
+            + '<span class="sd-ref">' + esc(inv ? inv.message : refText(p.id, c.id)) + '</span></td>';
+        }).join('');
+        return '<tr><th class="sd-pkg" scope="row"><b>' + esc(p.name) + '</b><code>' + esc(p.id) + '</code><div class="sd-sub">' + pub + '</div></th>' + cells + '</tr>';
+      }).join('');
+      el('matrix-table').innerHTML = head + '<tbody>' + rows + '</tbody>';
+    }
+
+    function addonRef(id) {
+      var byClass = state.data.reference.addonsInUse[id];
+      if (!byClass) return '—';
+      var vals = {};
+      Object.keys(byClass).forEach(function (c) { if (byClass[c]) vals[byClass[c].minutes] = true; });
+      var list = Object.keys(vals);
+      return list.length ? 'in code: ' + list.join(' / ') + ' min' : '—';
+    }
+
+    function renderAddons() {
+      var group = el('filter-addon-group').value;
+      var classes = catalog().classes;
+      var head = '<thead><tr><th scope="col">Add-on</th><th scope="col">Duration</th><th scope="col">Minutes</th><th scope="col">Parallel?</th><th scope="col">Reference</th></tr></thead>';
+      var rows = catalog().addons.filter(function (a) { return group === 'all' || a.group === group; }).map(function (a) {
+        var row = state.working.addons[a.id];
+        var saved = state.data.draft.addons[a.id];
+        var dirty = JSON.stringify(row) !== JSON.stringify(saved);
+        var minutesCell;
+        if (row.mode === 'by_class') {
+          minutesCell = '<div class="sd-byclass">' + classes.map(function (c) {
+            var path = 'addons.' + a.id + '.byClass.' + c.id;
+            var inv = state.invalid[path];
+            var v = inv ? inv.raw : (row.byClass[c.id] == null ? '' : row.byClass[c.id]);
+            return '<label>' + esc(c.name) + '<input type="number" inputmode="numeric" step="1" data-path="' + esc(path) + '" data-addon="' + esc(a.id) + '" data-cls="' + esc(c.id) + '" value="' + esc(v) + '" aria-label="' + esc(a.name + ', ' + c.name + ', minutes') + '"></label>';
+          }).join('') + '</div>';
+        } else {
+          var path = 'addons.' + a.id + '.minutes';
+          var inv = state.invalid[path];
+          var v = inv ? inv.raw : (row.minutes == null ? '' : row.minutes);
+          minutesCell = '<input type="number" inputmode="numeric" step="1" data-path="' + esc(path) + '" data-addon="' + esc(a.id) + '" value="' + esc(v) + '" aria-label="' + esc(a.name + ', minutes') + '">' + (a.perUnit ? ' <span class="muted">per unit</span>' : '');
+        }
+        var invalidHere = Object.keys(state.invalid).some(function (k) { return k.indexOf('addons.' + a.id + '.') === 0; });
+        return '<tr data-addon-row="' + esc(a.id) + '" data-dirty="' + dirty + '">'
+          + '<td><b>' + esc(a.name) + '</b><br><code class="muted">' + esc(a.id) + '</code> <span class="badge">' + esc(a.group) + '</span></td>'
+          + '<td><select data-mode="' + esc(a.id) + '" aria-label="' + esc(a.name + ' duration type') + '"><option value="flat"' + (row.mode !== 'by_class' ? ' selected' : '') + '>One duration</option><option value="by_class"' + (row.mode === 'by_class' ? ' selected' : '') + '>Per vehicle class</option></select></td>'
+          + '<td data-invalid="' + invalidHere + '">' + minutesCell + '</td>'
+          + '<td><select data-parallel="' + esc(a.id) + '" aria-label="' + esc(a.name + ' parallel') + '"><option value=""' + (row.parallel == null ? ' selected' : '') + '>Undecided</option><option value="no"' + (row.parallel === false ? ' selected' : '') + '>No — adds time</option><option value="yes"' + (row.parallel === true ? ' selected' : '') + '>Yes — no extra time</option></select></td>'
+          + '<td class="muted">' + esc(addonRef(a.id)) + '</td></tr>';
+      }).join('');
+      el('addons-table').innerHTML = head + '<tbody>' + rows + '</tbody>';
+    }
+
+    var CAP_LABELS = {
+      simultaneousTeams: 'Teams working at the same time',
+      maxDailyJobs: 'Maximum jobs per day',
+      maxDailyServiceMinutes: 'Maximum service minutes per day',
+      travelBufferMinutes: 'Travel buffer between jobs (min)',
+      prepCleanupMinutes: 'Preparation + cleanup per job (min)',
+      workdayStart: 'Working day starts',
+      workdayEnd: 'Working day ends',
+      parallelAddons: 'Parallel add-on execution',
+      multiVehicle: 'Multi-vehicle bookings',
+      bookingAdjustmentAllowed: 'Allow per-booking duration adjustments',
+      bookingAdjustmentMaxIncreaseMinutes: 'Max adjustment increase (min)',
+      bookingAdjustmentMaxDecreaseMinutes: 'Max adjustment decrease (min)',
+    };
+    var CHOICE_LABELS = {
+      never: 'Never — every add-on adds time',
+      per_addon: 'Per add-on setting',
+      sequential: 'One team, vehicles one after another',
+      parallel_when_teams_available: 'In parallel when teams are free',
+    };
+
+    function renderCapacity() {
+      var fields = state.data.capacityFields;
+      var cap = state.working.capacity;
+      var html = Object.keys(fields).map(function (k) {
+        var spec = fields[k];
+        var path = 'capacity.' + k;
+        var inv = state.invalid[path];
+        var id = 'cap-' + k;
+        var control;
+        if (spec.type === 'enum' || spec.type === 'bool') {
+          var opts = spec.type === 'bool' ? [['', 'Undecided'], ['true', 'Yes'], ['false', 'No']]
+            : [['', 'Undecided']].concat(spec.values.map(function (v) { return [v, CHOICE_LABELS[v] || v]; }));
+          var cur = cap[k] == null ? '' : String(cap[k]);
+          control = '<select id="' + id + '" data-cap="' + k + '" data-type="' + spec.type + '">' + opts.map(function (o) {
+            return '<option value="' + esc(o[0]) + '"' + (o[0] === cur ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+          }).join('') + '</select>';
+        } else if (spec.type === 'time') {
+          control = '<input id="' + id + '" type="time" data-cap="' + k + '" data-type="time" value="' + esc(cap[k] || '') + '">';
+        } else {
+          var v = inv ? inv.raw : (cap[k] == null ? '' : cap[k]);
+          control = '<input id="' + id + '" type="number" inputmode="numeric" step="1" min="' + spec.min + '" max="' + spec.max + '" data-cap="' + k + '" data-type="int" value="' + esc(v) + '">';
+        }
+        return '<div' + (inv ? ' data-invalid="true"' : '') + '><label for="' + id + '">' + esc(CAP_LABELS[k] || k) + '</label>' + control
+          + (inv ? '<div class="err" style="font-size:.75rem">' + esc(inv.message) + '</div>' : '') + '</div>';
+      }).join('');
+      var days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      html += '<div style="grid-column:1/-1"><span class="muted" style="font-size:.8rem">Teams by weekday (blank = use the default)</span><div class="sd-week">'
+        + days.map(function (d, i) {
+          var path = 'capacity.teamsByWeekday.' + i;
+          var inv = state.invalid[path];
+          var v = inv ? inv.raw : (cap.teamsByWeekday[String(i)] == null ? '' : cap.teamsByWeekday[String(i)]);
+          return '<label style="font-size:.72rem;font-weight:400">' + d + '<input type="number" inputmode="numeric" step="1" min="0" max="20" data-weekday="' + i + '" value="' + esc(v) + '" aria-label="Teams on ' + d + '"></label>';
+        }).join('') + '</div></div>';
+      el('capacity-form').innerHTML = html;
+    }
+
+    function renderEffectiveControls() {
+      el('eff-package').innerHTML = catalog().packages.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>'; }).join('');
+      el('eff-class').innerHTML = catalog().classes.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>'; }).join('');
+      el('eff-addons').innerHTML = catalog().addons.map(function (a) {
+        return '<label><input type="checkbox" value="' + esc(a.id) + '" data-eff-addon> ' + esc(a.name) + '</label>';
+      }).join('');
+    }
+
+    function renderHistory() {
+      var items = state.data.history || [];
+      el('history-list').innerHTML = items.length ? items.map(function (h) {
+        var what = h.action === 'approve' ? 'Approved (version ' + esc(h.approvalVersion) + ')'
+          : h.action === 'discard_draft' ? 'Draft reset to approved' : 'Draft saved';
+        return '<li><b>' + what + '</b> · revision ' + esc(h.revision) + ' · ' + esc(h.changeCount) + ' change(s) · ' + esc(h.by) + ' · <span class="muted">' + esc(h.at) + '</span></li>';
+      }).join('') : '<li class="muted">No changes yet.</li>';
+    }
+
+    function renderHeader() {
+      var d = state.data;
+      el('stat-na').textContent = String(d.counts.notApplicable);
+      el('stat-approval').textContent = d.approved ? String(d.approved.approvalVersion) : 'none';
+      el('stat-revision').textContent = String(d.revision);
+      el('bar-revision').textContent = String(d.revision);
+      el('rail-revision').textContent = String(d.revision);
+      el('rail-approval').textContent = d.approved ? 'v' + d.approved.approvalVersion : 'none';
+      el('limits-note').textContent = 'Packages ' + d.limits.packageMin + '–' + d.limits.packageMax + ' min · add-ons ' + d.limits.addonMin + '–' + d.limits.addonMax + ' min';
+      setBar(d.pendingApprovalChanges ? d.pendingApprovalChanges + ' change(s) waiting for approval' : (d.approved ? 'Draft matches approval v' + d.approved.approvalVersion : 'Nothing approved yet'));
+    }
+
+    function renderAll() {
+      renderHeader();
+      renderMatrix();
+      renderAddons();
+      renderCapacity();
+      renderHistory();
+      refreshButtons();
+    }
+
+    function adopt(projection, opts) {
+      var keepFilters = !!state.data;
+      state.data = projection;
+      state.working = { packages: clone(projection.draft.packages), addons: clone(projection.draft.addons), capacity: clone(projection.draft.capacity) };
+      state.invalid = {};
+      if (!keepFilters || (opts && opts.resetFilters)) {
+        el('filter-package').innerHTML = '<option value="all">All packages</option>' + projection.catalog.packages.map(function (p) {
+          return '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>';
+        }).join('');
+        el('filter-classes').innerHTML = projection.catalog.classes.map(function (c) {
+          return '<label><input type="checkbox" value="' + esc(c.id) + '" checked> ' + esc(c.name) + '</label>';
+        }).join('');
+        el('copy-from').innerHTML = projection.catalog.classes.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>'; }).join('');
+        el('copy-to').innerHTML = projection.catalog.classes.map(function (c) {
+          return '<label><input type="checkbox" value="' + esc(c.id) + '"> ' + esc(c.name) + '</label>';
+        }).join('');
+        renderEffectiveControls();
+      }
+      el('sd-app').hidden = false;
+      renderAll();
+    }
+
+    /* ----------------------------------------------------------- input */
+
+    function setInvalid(path, raw, message) {
+      if (message) state.invalid[path] = { raw: raw, message: message };
+      else delete state.invalid[path];
+    }
+
+    function onMatrixInput(ev) {
+      var t = ev.target;
+      if (!t || !t.dataset || !t.dataset.pkg) return;
+      var r = parseMinutes(t.value, limits().packageMin, limits().packageMax);
+      setInvalid(t.dataset.path, t.value, r.error);
+      if (!r.error) state.working.packages[t.dataset.pkg][t.dataset.cls] = r.value;
+      var td = t.closest('td');
+      td.dataset.invalid = r.error ? 'true' : 'false';
+      td.dataset.status = workingStatus(t.dataset.pkg, t.dataset.cls);
+      td.querySelector('.sd-ref').textContent = r.error || refText(t.dataset.pkg, t.dataset.cls);
+      refreshButtons();
+    }
+
+    function onAddonInput(ev) {
+      var t = ev.target;
+      if (t.dataset && t.dataset.mode) {
+        state.working.addons[t.dataset.mode].mode = t.value === 'by_class' ? 'by_class' : 'flat';
+        Object.keys(state.invalid).forEach(function (k) { if (k.indexOf('addons.' + t.dataset.mode + '.') === 0) delete state.invalid[k]; });
+        renderAddons(); refreshButtons(); return;
+      }
+      if (t.dataset && t.dataset.parallel) {
+        state.working.addons[t.dataset.parallel].parallel = t.value === 'yes' ? true : t.value === 'no' ? false : null;
+        refreshButtons(); return;
+      }
+      if (t.dataset && t.dataset.addon) {
+        var r = parseMinutes(t.value, limits().addonMin, limits().addonMax);
+        setInvalid(t.dataset.path, t.value, r.error);
+        if (!r.error) {
+          if (t.dataset.cls) state.working.addons[t.dataset.addon].byClass[t.dataset.cls] = r.value;
+          else state.working.addons[t.dataset.addon].minutes = r.value;
+        }
+        var td = t.closest('td');
+        td.dataset.invalid = Object.keys(state.invalid).some(function (k) { return k.indexOf('addons.' + t.dataset.addon + '.') === 0; }) ? 'true' : 'false';
+        refreshButtons();
+      }
+    }
+
+    function onCapacityInput(ev) {
+      var t = ev.target;
+      var fields = state.data.capacityFields;
+      if (t.dataset && t.dataset.weekday != null) {
+        var rw = parseMinutes(t.value, 0, 20);
+        setInvalid('capacity.teamsByWeekday.' + t.dataset.weekday, t.value, rw.error ? rw.error.replace('minutes', 'teams') : null);
+        if (!rw.error) state.working.capacity.teamsByWeekday[t.dataset.weekday] = rw.value;
+        refreshButtons(); return;
+      }
+      if (!t.dataset || !t.dataset.cap) return;
+      var k = t.dataset.cap;
+      var spec = fields[k];
+      if (spec.type === 'int') {
+        var r = parseMinutes(t.value, spec.min, spec.max);
+        setInvalid('capacity.' + k, t.value, r.error);
+        if (!r.error) state.working.capacity[k] = r.value;
+      } else if (spec.type === 'bool') {
+        state.working.capacity[k] = t.value === 'true' ? true : t.value === 'false' ? false : null;
+      } else {
+        state.working.capacity[k] = t.value ? t.value : null;
+      }
+      refreshButtons();
+    }
+
+    /* ------------------------------------------------------- bulk tools */
+
+    function bulkCopy() {
+      var from = el('copy-from').value;
+      var targets = [];
+      el('copy-to').querySelectorAll('input:checked').forEach(function (b) { if (b.value !== from) targets.push(b.value); });
+      if (!targets.length) { setStatus('Choose at least one class to copy to.'); return; }
+      var copied = 0; var skipped = 0;
+      shownPackages().forEach(function (p) {
+        if (!applicable(p.id, from)) return;
+        var v = state.working.packages[p.id][from];
+        targets.forEach(function (t) {
+          if (!applicable(p.id, t)) { skipped += 1; return; }
+          state.working.packages[p.id][t] = v;
+          delete state.invalid['packages.' + p.id + '.' + t];
+          copied += 1;
+        });
+      });
+      renderMatrix(); refreshButtons();
+      setStatus('Copied ' + copied + ' cell(s)' + (skipped ? ', skipped ' + skipped + ' not offered' : '') + '. Not saved yet.');
+    }
+
+    function bulkSet(clear) {
+      var value = null;
+      if (!clear) {
+        var r = parseMinutes(el('bulk-minutes').value, limits().packageMin, limits().packageMax);
+        if (r.error || r.value == null) { setStatus(r.error || 'Enter the minutes to set.', 'bad'); return; }
+        value = r.value;
+      }
+      var n = 0;
+      var classes = shownClasses();
+      shownPackages().forEach(function (p) {
+        classes.forEach(function (c) {
+          if (!applicable(p.id, c.id)) return;
+          state.working.packages[p.id][c.id] = value;
+          delete state.invalid['packages.' + p.id + '.' + c.id];
+          n += 1;
+        });
+      });
+      renderMatrix(); refreshButtons();
+      setStatus((clear ? 'Cleared ' : 'Set ') + n + ' cell(s). Not saved yet.');
+    }
+
+    /* ---------------------------------------------------------- review */
+
+    function describeChange(c) {
+      var f = function (v) { return v == null ? 'missing' : (v === true ? 'yes' : v === false ? 'no' : String(v)); };
+      var pkg = function (id) { var p = catalog().packages.find(function (x) { return x.id === id; }); return p ? p.name : id; };
+      var cls = function (id) { var x = catalog().classes.find(function (y) { return y.id === id; }); return x ? x.name : id; };
+      var add = function (id) { var x = catalog().addons.find(function (y) { return y.id === id; }); return x ? x.name : id; };
+      if (c.scope === 'package') return pkg(c.packageId) + ' · ' + cls(c.classId) + ': ' + f(c.from) + ' → ' + f(c.to);
+      if (c.scope === 'addon') return add(c.addonId) + (c.classId ? ' · ' + cls(c.classId) : '') + ': ' + f(c.from) + ' → ' + f(c.to);
+      if (c.scope === 'addon_parallel') return add(c.addonId) + ' parallel: ' + f(c.from) + ' → ' + f(c.to);
+      return 'Capacity ' + c.field + ': ' + f(c.from) + ' → ' + f(c.to);
+    }
+
+    function renderReview(kind, preview) {
+      state.review = { kind: kind, preview: preview };
+      var html = '<p><b>' + (kind === 'approve' ? 'Approval preview' : 'Draft preview') + '</b> · ' + preview.changeCount + ' change(s) · revision ' + preview.baseRevision + '</p>';
+      if (preview.errors && preview.errors.length) {
+        html += '<div class="sd-err"><b>Fix before continuing</b><ul>' + preview.errors.map(function (e) { return '<li>' + esc(e.path) + ': ' + esc(e.message) + '</li>'; }).join('') + '</ul></div>';
+      }
+      if (preview.warnings && preview.warnings.length) {
+        html += '<div class="sd-warn"><b>Check these values</b><ul>' + preview.warnings.map(function (w) { return '<li>' + esc(w.path) + ': ' + esc(w.message) + '</li>'; }).join('') + '</ul></div>';
+      }
+      html += '<div><b>Changes</b><ul>' + (preview.changes.length ? preview.changes.map(function (c) { return '<li>' + esc(describeChange(c)) + '</li>'; }).join('') : '<li class="muted">No changes.</li>') + '</ul></div>';
+      html += '<p class="muted">Still missing after this ' + (kind === 'approve' ? 'approval' : 'save') + ': ' + preview.missing.packageCellsMissing + ' of ' + preview.missing.applicableCells + ' package cells, ' + preview.missing.addonsMissing + ' add-on(s). Missing values stay missing; nothing is estimated.</p>';
+      html += '<p class="muted">This does not change bookings or availability. Enforcement is off.</p>';
+      el('review-body').innerHTML = html;
+      el('review-panel').hidden = false;
+      el('btn-confirm-save').hidden = kind !== 'draft';
+      el('btn-confirm-save').disabled = !preview.ok || !preview.changeCount;
+      el('approval-ack').hidden = kind !== 'approve';
+      el('btn-confirm-approve').hidden = kind !== 'approve';
+      el('ack-approve').checked = false;
+      el('ack-text').textContent = state.data.approvalAcknowledgement + ' (approval version ' + (preview.nextApprovalVersion || '') + ').';
+      el('btn-confirm-approve').disabled = true;
+      el('review-panel').scrollIntoView && el('review-panel').scrollIntoView({ block: 'start' });
+    }
+
+    function closeReview() {
+      state.review = null;
+      el('review-panel').hidden = true;
+    }
+
+    function handleFailure(r, fallback) {
+      var d = r.data || {};
+      if (d.error === 'version_conflict') {
+        el('conflict-text').textContent = d.userMessage || 'Updated elsewhere. Reload to continue.';
+        el('conflict-banner').hidden = false;
+        setStatus('Nothing was saved. ' + (d.userMessage || ''), 'bad');
+        return;
+      }
+      if (d.error === 'preview_stale' && d.preview && state.review) {
+        renderReview(state.review.kind, d.preview);
+        setStatus(d.userMessage || 'The preview changed. Review it again.', 'bad');
+        return;
+      }
+      if (d.preview && d.preview.errors && d.preview.errors.length) {
+        renderReview('draft', d.preview);
+      }
+      setStatus(d.userMessage || fallback || ('Request failed (' + (d.error || r.status) + '). Nothing was changed.'), 'bad');
+    }
+
+    async function previewSave() {
+      if (hasInvalid()) { setStatus('Fix the highlighted values first.', 'bad'); return; }
+      setBusy(true);
+      var r = await call('preview_service_durations_draft', { draft: state.working, expectedRevision: state.data.revision });
+      setBusy(false);
+      if (r.status !== 200 || !r.data.ok) return handleFailure(r, 'The preview could not be produced. Nothing was changed.');
+      renderReview('draft', r.data.preview);
+    }
+
+    async function confirmSave() {
+      if (!state.review || state.review.kind !== 'draft') return;
+      setBusy(true);
+      var r = await call('save_service_durations_draft', { draft: state.working, expectedRevision: state.data.revision, previewHash: state.review.preview.previewHash });
+      setBusy(false);
+      if (r.status !== 200 || !r.data.ok) return handleFailure(r, 'The draft could not be saved. Nothing was changed.');
+      closeReview();
+      adopt(r.data.serviceDurations);
+      setStatus('Draft saved (revision ' + r.data.serviceDurations.revision + '). It is not approved and does not affect bookings.');
+    }
+
+    async function reviewApproval() {
+      setBusy(true);
+      var r = await call('preview_service_durations_approval', { expectedRevision: state.data.revision });
+      setBusy(false);
+      if (r.status !== 200 || !r.data.ok) return handleFailure(r, 'The approval preview could not be produced.');
+      renderReview('approve', r.data.preview);
+    }
+
+    async function confirmApprove() {
+      if (!state.review || state.review.kind !== 'approve' || !el('ack-approve').checked) return;
+      setBusy(true);
+      var r = await call('approve_service_durations', {
+        expectedRevision: state.data.revision,
+        previewHash: state.review.preview.previewHash,
+        confirmApproval: true,
+        acknowledgement: state.data.approvalAcknowledgement,
+      });
+      setBusy(false);
+      if (r.status !== 200 || !r.data.ok) return handleFailure(r, 'The approval could not be saved. Nothing was changed.');
+      closeReview();
+      adopt(r.data.serviceDurations);
+      setStatus('Approved as version ' + r.data.serviceDurations.approved.approvalVersion + '. Bookings are not affected until a future enforcement release.');
+    }
+
+    async function discardDraft() {
+      if (!window.confirm('Reset the saved draft to the approved durations? Unapproved draft values will be removed.')) return;
+      setBusy(true);
+      var r = await call('discard_service_durations_draft', { expectedRevision: state.data.revision });
+      setBusy(false);
+      if (r.status !== 200 || !r.data.ok) return handleFailure(r, 'The draft could not be reset.');
+      adopt(r.data.serviceDurations);
+      setStatus('Draft reset to the approved durations.');
+    }
+
+    async function effective() {
+      var addons = [];
+      el('eff-addons').querySelectorAll('input:checked').forEach(function (b) { addons.push({ id: b.value, qty: 1 }); });
+      setBusy(true);
+      var r = await call('preview_effective_duration', { packageId: el('eff-package').value, classId: el('eff-class').value, use: el('eff-use').value, addons: addons });
+      setBusy(false);
+      var box = el('eff-result');
+      box.hidden = false;
+      if (r.status !== 200 || !r.data.ok) {
+        box.innerHTML = '<span class="sd-err">' + esc(r.data.error === 'not_applicable' ? 'This package is not offered for this vehicle class.' : (r.data.userMessage || r.data.error || 'Could not calculate.')) + '</span>';
+        return;
+      }
+      var p = r.data.preview;
+      var cur = p.currentBehavior;
+      var curText = !cur ? '—' : cur.source === 'ceramic_module' ? cur.minutes + ' min (ceramic module)' : cur.source === 'ceramic_interior' ? 'one 2-hour window (120 min only with ceramic)' : 'one 2-hour window';
+      box.innerHTML = '<div class="sd-result">' + (p.status === 'complete' ? p.totalMinutes + ' min' : 'Incomplete — missing values') + '</div>'
+        + '<div class="muted">From ' + esc(r.data.use) + ' values. ' + (p.missing.length ? p.missing.length + ' missing value(s); nothing is estimated.' : '') + (p.parallelUnknown ? ' ' + p.parallelUnknown + ' add-on(s) with undecided parallel setting are counted.' : '') + '</div>'
+        + '<div class="muted">Bookings today: ' + esc(curText) + '. Enforcement is off.</div>'
+        + '<div class="muted">Future auto-confirmation prerequisite: ' + (r.data.eligibility.durationApproved ? 'duration approved' : 'not met (' + esc(r.data.eligibility.reason) + ')') + '.</div>';
+    }
+
+    /* ------------------------------------------------------------ boot */
+
+    async function load(opts) {
+      setBusy(true);
+      setBar('Loading…');
+      var r = await call('get_service_durations', {});
+      setBusy(false);
+      if (r.status === 401 || r.status === 403) {
+        el('sd-app').hidden = true;
+        setStatus('Sign in to the Admin portal to manage service durations.', 'bad');
+        return;
+      }
+      if (r.status !== 200 || !r.data.ok || !r.data.serviceDurations) {
+        // Fail closed: never show defaults in place of a configuration we could not read.
+        el('sd-app').hidden = true;
+        setStatus((r.data && r.data.userMessage) || 'Service durations could not be read. Nothing is shown or changed. Reload in a minute.', 'bad');
+        return;
+      }
+      el('conflict-banner').hidden = true;
+      adopt(r.data.serviceDurations, opts);
+      setStatus(r.data.serviceDurations.source === 'default' ? 'No durations saved yet. Every cell is missing until you enter it.' : 'Loaded revision ' + r.data.serviceDurations.revision + '.');
+    }
+
+    function wire() {
+      el('matrix-table').addEventListener('input', onMatrixInput);
+      el('addons-table').addEventListener('input', onAddonInput);
+      el('addons-table').addEventListener('change', onAddonInput);
+      el('capacity-form').addEventListener('input', onCapacityInput);
+      el('capacity-form').addEventListener('change', onCapacityInput);
+      el('filter-package').addEventListener('change', renderMatrix);
+      el('filter-classes').addEventListener('change', renderMatrix);
+      el('filter-addon-group').addEventListener('change', renderAddons);
+      el('btn-copy').addEventListener('click', bulkCopy);
+      el('btn-bulk-set').addEventListener('click', function () { bulkSet(false); });
+      el('btn-bulk-clear').addEventListener('click', function () { bulkSet(true); });
+      el('btn-preview-save').addEventListener('click', previewSave);
+      el('btn-confirm-save').addEventListener('click', confirmSave);
+      el('btn-review-approval').addEventListener('click', reviewApproval);
+      el('btn-confirm-approve').addEventListener('click', confirmApprove);
+      el('ack-approve').addEventListener('change', function () { el('btn-confirm-approve').disabled = state.busy || !el('ack-approve').checked; });
+      el('btn-review-cancel').addEventListener('click', closeReview);
+      el('btn-discard-draft').addEventListener('click', discardDraft);
+      el('btn-discard-local').addEventListener('click', function () { adopt(state.data); setStatus('Unsaved edits undone.'); });
+      el('btn-reload').addEventListener('click', function () {
+        if (isDirty() && !window.confirm('Discard your unsaved edits and reload?')) return;
+        load();
+      });
+      el('btn-reload-latest').addEventListener('click', function () { load(); });
+      el('btn-effective').addEventListener('click', effective);
+      window.addEventListener('beforeunload', function (e) {
+        if (state.data && isDirty()) { e.preventDefault(); e.returnValue = ''; }
+      });
+    }
+
+    window.CD1ServiceDurationsPage = { state: state, load: load };
+    wire();
+    load();
+  })();
+  </script>
+</body>
+</html>

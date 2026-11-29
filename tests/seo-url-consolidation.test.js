@@ -70,6 +70,7 @@ const PRIVATE_PAGES = [
   'admin-ops.html',
   'admin-owner-studio.html',
   'admin-owner-studio-catalog.html',
+  'admin-owner-studio-durations.html',
   'technician.html',
   'customer.html',
   'my-garage.html',

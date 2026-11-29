@@ -375,6 +375,8 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/ops-config.js',
     // Availability V2 Phase 1 — bounded bulk scheduling planner.
     'netlify/lib/availability-bulk.js',
+    // Service Duration Manager — configuration only (Owner Studio page, ops-settings actions).
+    'netlify/lib/service-durations.js',
     'netlify/lib/site-access.js',
     'netlify/lib/site-access-client.js',
     'netlify/lib/sync-response.js',
