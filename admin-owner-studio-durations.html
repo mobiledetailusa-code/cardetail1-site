@@ -55,6 +55,14 @@
     .sd-ack { display:flex; gap:10px; align-items:flex-start; margin:10px 0; font-weight:500; }
     .sd-ack input { width:22px; height:22px; margin-top:2px; }
     .sd-result { font-size:1.15rem; font-weight:700; }
+    .cp-kv { display:grid; grid-template-columns:minmax(140px,max-content) 1fr; gap:4px 12px; font-size:.86rem; margin-top:8px; }
+    .cp-kv dt { color:var(--os-muted, #8a94a6); }
+    .cp-kv dd { margin:0; min-width:0; overflow-wrap:anywhere; }
+    .cp-decision { display:inline-block; padding:3px 10px; border-radius:999px; font-weight:700; font-size:.85rem; border:1px solid var(--os-line-strong); }
+    .cp-decision.ok { color:var(--os-good, #2e9e5b); }
+    .cp-decision.bad { color:var(--os-bad); }
+    .cp-decision.warn { color:var(--os-warn); }
+    @media (max-width:720px) { .cp-kv { grid-template-columns:1fr; } .cp-kv dt { margin-top:6px; } }
     .sd-history li { margin-bottom:6px; font-size:.84rem; }
     .sd-enforcement { border-left:3px solid var(--os-gold); }
     @media (max-width: 720px) {
@@ -96,6 +104,7 @@
       <a class="rail-link" href="#addons"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Add-ons</span></a>
       <a class="rail-link" href="#capacity"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Capacity (preparation)</span></a>
       <a class="rail-link" href="#effective"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Effective duration</span></a>
+      <a class="rail-link" href="#capacity-preview"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Capacity preview</span></a>
       <a class="rail-link" href="#history"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">History</span></a>
     </nav>
 
@@ -255,6 +264,20 @@
       <div id="eff-result" class="sd-review" hidden></div>
     </section>
 
+    <section class="panel" id="capacity-preview" aria-labelledby="capacity-preview-title">
+      <h2 id="capacity-preview-title" style="margin-top:0;font-size:1rem">Capacity preview — evaluation only</h2>
+      <p class="muted" style="font-size:.82rem;margin-top:0">Single team, one service at a time. Uses approved durations only, plus the bookings already on that day. Nothing is reserved, blocked or confirmed; booking behavior does not change.</p>
+      <div class="row">
+        <div><label for="cp-date">Service date</label><input type="date" id="cp-date"></div>
+        <div><label for="cp-start">Operational start</label><select id="cp-start"><option>8:00 AM</option><option>10:00 AM</option><option>12:00 PM</option><option>2:00 PM</option><option>4:00 PM</option></select></div>
+        <div><label for="cp-window">Customer arrival window</label><select id="cp-window"><option value="">Not specified</option><option value="08:00-11:00">8:00 AM – 11:00 AM</option><option value="10:00-13:00">10:00 AM – 1:00 PM</option><option value="12:00-15:00">12:00 PM – 3:00 PM</option><option value="14:00-17:00">2:00 PM – 5:00 PM</option><option value="16:00-19:00">4:00 PM – 7:00 PM</option><option value="anytime">Any time that day</option></select></div>
+        <div><label for="cp-vehicles">Vehicles</label><select id="cp-vehicles"><option>1</option><option>2</option><option>3</option><option>4</option></select></div>
+      </div>
+      <p class="muted" style="font-size:.8rem;margin:6px 0 0">Package, vehicle class and add-ons come from the Effective duration preview above. Each vehicle gets the same service.</p>
+      <button type="button" class="secondary" id="btn-capacity" style="margin-top:8px">Preview capacity</button>
+      <div id="cp-result" class="sd-review" hidden aria-live="polite"></div>
+    </section>
+
     <section class="panel" id="history" aria-labelledby="history-title">
       <h2 id="history-title" style="margin-top:0;font-size:1rem">Modification history</h2>
       <ol class="sd-history" id="history-list"></ol>
@@ -367,7 +390,7 @@
       el('btn-review-approval').disabled = state.busy || dirty || state.data.pendingApprovalChanges === 0;
       el('btn-review-approval').title = dirty ? 'Save the draft before approving.' : (state.data.pendingApprovalChanges === 0 ? 'The draft matches the approved durations.' : '');
       el('btn-discard-draft').disabled = state.busy || dirty || state.data.pendingApprovalChanges === 0;
-      ['btn-reload', 'btn-copy', 'btn-bulk-set', 'btn-bulk-clear', 'btn-effective'].forEach(function (id) { el(id).disabled = state.busy; });
+      ['btn-reload', 'btn-copy', 'btn-bulk-set', 'btn-bulk-clear', 'btn-effective', 'btn-capacity'].forEach(function (id) { el(id).disabled = state.busy; });
       var counts = { approved: 0, draft: 0, missing: 0 };
       catalog().packages.forEach(function (p) {
         catalog().classes.forEach(function (c) {
@@ -835,6 +858,66 @@
         + '<div class="muted">Future auto-confirmation prerequisite: ' + (r.data.eligibility.durationApproved ? 'duration approved' : 'not met (' + esc(r.data.eligibility.reason) + ')') + '.</div>';
     }
 
+    var CP_DECISIONS = {
+      fits: ['ok', 'Fits'],
+      conflict: ['bad', 'Conflicts with an existing booking'],
+      outside_working_hours: ['bad', 'Outside approved working hours'],
+      daily_limit_reached: ['bad', 'Daily limit reached'],
+      incomplete_configuration: ['warn', 'Incomplete configuration'],
+      not_schedulable: ['bad', 'Not schedulable on this date/start'],
+      unavailable: ['warn', 'Occupancy unavailable — no capacity assumed']
+    };
+    function cpMin(n) { return n === null || n === undefined ? '—' : n + ' min'; }
+    async function capacityPreview() {
+      var addons = [];
+      el('eff-addons').querySelectorAll('input:checked').forEach(function (b) { addons.push({ id: b.value, qty: 1 }); });
+      var count = Number(el('cp-vehicles').value) || 1;
+      var vehicles = [];
+      for (var i = 0; i < count; i++) vehicles.push({ packageId: el('eff-package').value, classId: el('eff-class').value, addons: addons });
+      var box = el('cp-result');
+      if (!el('cp-date').value) { box.hidden = false; box.innerHTML = '<span class="sd-err">Choose a service date.</span>'; return; }
+      setBusy(true);
+      var r = await call('preview_capacity', { date: el('cp-date').value, startTime: el('cp-start').value, arrivalWindow: el('cp-window').value || null, vehicles: vehicles });
+      setBusy(false);
+      box.hidden = false;
+      if (r.status !== 200 || !r.data.ok) {
+        box.innerHTML = '<span class="sd-err">' + esc(r.data.userMessage || r.data.error || 'Could not preview capacity.') + '</span>';
+        return;
+      }
+      var p = r.data.preview;
+      var d = CP_DECISIONS[p.decision] || ['warn', p.decision];
+      var res = p.resolution || {};
+      var iv = p.interval || {};
+      var rem = p.remaining || {};
+      var h = '<span class="cp-decision ' + d[0] + '" data-decision="' + esc(p.decision) + '">' + esc(d[1]) + '</span>';
+      h += '<dl class="cp-kv">';
+      h += '<dt>Service duration</dt><dd>' + (res.status === 'complete' ? cpMin(res.serviceMinutes) : 'Incomplete — nothing is estimated') + ' <span class="muted">(' + esc(res.durationSource || '—') + (res.approvalVersion ? ', approval v' + res.approvalVersion : '') + ')</span></dd>';
+      h += '<dt>Buffers</dt><dd>prep/cleanup ' + cpMin(res.buffers && res.buffers.prepCleanupMinutes) + ' · travel ' + cpMin(res.buffers && res.buffers.travelBufferMinutes) + '</dd>';
+      h += '<dt>Occupied interval</dt><dd>' + esc(iv.start || '—') + ' → ' + esc(iv.occupiedEnd || '—') + (iv.cells && iv.cells.length ? ' <span class="muted">(holds ' + esc(iv.cells.join(', ')) + ')</span>' : '') + '</dd>';
+      h += '<dt>Estimated completion</dt><dd>' + esc(iv.completion || '—') + '</dd>';
+      h += '<dt>Arrival window</dt><dd>' + (iv.arrivalWindowCompatible === false ? '<span class="sd-err">start is outside the window</span>' : iv.arrivalWindowCompatible ? 'compatible' : '—') + '</dd>';
+      h += '<dt>Remaining today</dt><dd>' + esc(String(rem.jobsToday === undefined ? '—' : rem.jobsToday)) + ' job(s) booked'
+        + (rem.jobsRemaining !== null && rem.jobsRemaining !== undefined ? ', ' + rem.jobsRemaining + ' more allowed' : '')
+        + (rem.serviceMinutesRemaining !== null && rem.serviceMinutesRemaining !== undefined ? ', ' + rem.serviceMinutesRemaining + ' service min left' : '')
+        + ', ' + cpMin(rem.freeTeamMinutes) + ' of free team time'
+        + (rem.freeStartCells ? '; free starts: ' + esc(rem.freeStartCells.join(', ') || 'none') : '') + '</dd>';
+      h += '<dt>Future auto-confirmation</dt><dd>' + (p.autoConfirmEligible ? 'prerequisites met (not active)' : 'not eligible') + '</dd>';
+      h += '<dt>Runtime</dt><dd>mode ' + esc(p.mode) + ', enforcement off</dd>';
+      h += '</dl>';
+      if (p.conflicts && p.conflicts.length) {
+        h += '<div style="margin-top:8px"><strong>Conflicts</strong><ul>' + p.conflicts.map(function (c) { return '<li>' + esc(c.bookingRef) + ' · ' + esc(c.state) + ' · ' + esc(c.start) + ' → ' + esc(c.end) + ' <span class="muted">(' + esc(c.source) + ')</span></li>'; }).join('') + '</ul></div>';
+      }
+      if (p.occupancy && p.occupancy.ok && p.occupancy.occupants.length) {
+        h += '<div style="margin-top:8px"><strong>Already on this day</strong><ul>' + p.occupancy.occupants.map(function (o) { return '<li>' + esc(o.bookingRef) + ' · ' + esc(o.state) + ' · ' + esc(o.start) + ' → ' + esc(o.end) + ' <span class="muted">(' + esc(o.source) + ')</span></li>'; }).join('') + '</ul></div>';
+      }
+      if (p.missing && p.missing.length) {
+        h += '<div style="margin-top:8px"><strong class="sd-warn">Missing configuration</strong><ul>' + p.missing.map(function (m) { return '<li>' + esc(m.path) + ' — ' + esc(m.reason) + '</li>'; }).join('') + '</ul></div>';
+      }
+      var notes = (p.warnings || []).concat(res.notes || []).concat((iv.issues || []).map(function (x) { return 'Interval: ' + x; }));
+      if (notes.length) h += '<div style="margin-top:8px"><strong>Warnings</strong><ul>' + notes.map(function (w) { return '<li class="sd-warn">' + esc(w) + '</li>'; }).join('') + '</ul></div>';
+      box.innerHTML = h;
+    }
+
     /* ------------------------------------------------------------ boot */
 
     async function load(opts) {
@@ -884,6 +967,7 @@
       });
       el('btn-reload-latest').addEventListener('click', function () { load(); });
       el('btn-effective').addEventListener('click', effective);
+      el('btn-capacity').addEventListener('click', capacityPreview);
       window.addEventListener('beforeunload', function (e) {
         if (state.data && isDirty()) { e.preventDefault(); e.returnValue = ''; }
       });

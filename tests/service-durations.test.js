@@ -480,7 +480,8 @@ describe('activation safeguards', () => {
   });
 
   it('is not read by booking, availability, reservation, confirmation, assignment or pricing code', () => {
-    const allowed = new Set(['netlify/lib/service-durations.js', 'netlify/functions/ops-settings.js']);
+    // The Capacity Engine (gated, evaluation only) is the one reader of approved durations.
+    const allowed = new Set(['netlify/lib/service-durations.js', 'netlify/functions/ops-settings.js', 'netlify/lib/capacity-engine.js']);
     const offenders = [];
     for (const dir of ['netlify/functions', 'netlify/lib', 'assets']) {
       const walk = (rel) => {
