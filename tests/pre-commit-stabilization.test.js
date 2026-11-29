@@ -379,6 +379,10 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/service-durations.js',
     'netlify/lib/capacity-engine.js',
     'netlify/lib/booking-request-groups.js',
+    // Booking Policy Manager and atomic checkout request capacity (gated, off by default).
+    'netlify/lib/booking-policy.js',
+    'netlify/lib/booking-runtime-gates.js',
+    'netlify/lib/checkout-capacity.js',
     'netlify/lib/appointment-offers.js',
     'netlify/lib/site-access.js',
     'netlify/lib/site-access-client.js',

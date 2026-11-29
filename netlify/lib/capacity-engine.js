@@ -1399,8 +1399,15 @@ async function capacityAction(action, body = {}, deps = {}) {
   }
   if (action === 'preview_request_groups' || action === 'preview_confirmed_schedule') {
     const Groups = require('./booking-request-groups');
+    let approvedPolicy = null;
+    if (action === 'preview_request_groups') {
+      try {
+        const p = await require('./booking-policy').approvedRequestPolicy();
+        approvedPolicy = p && p.ok ? p.policy : null;
+      } catch { approvedPolicy = null; }
+    }
     const result = action === 'preview_request_groups'
-      ? await Groups.loadRequestGroups({ from: String(body.from || ''), days: Number(body.days) || 7, sort: String(body.sort || Groups.DEFAULT_SORT), direction: body.direction === 'asc' || body.direction === 'desc' ? body.direction : null }, { ...deps, availabilityConfig })
+      ? await Groups.loadRequestGroups({ from: String(body.from || ''), days: Number(body.days) || 7, sort: String(body.sort || Groups.DEFAULT_SORT), direction: body.direction === 'asc' || body.direction === 'desc' ? body.direction : null }, { ...deps, availabilityConfig, approvedPolicy })
       : await Groups.loadConfirmedSchedule({ date: String(body.date || '') }, { ...deps, availabilityConfig });
     if (!result.ok) {
       const status = result.error === 'invalid_date' ? 400 : 503;

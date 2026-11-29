@@ -318,6 +318,10 @@ async function loadRequestGroups({ from, days = 7, sort = DEFAULT_SORT, directio
     from: dates[0],
     days: dates.length,
     policyActive: false,
+    // Approved booking policy for display (QuickOps Commercial Workspace).
+    // Request limits shown above stay the limits IN FORCE until a policy is
+    // activated by its own release.
+    approvedPolicy: deps.approvedPolicy ? { maxRequestsPerWindow: deps.approvedPolicy.maxRequestsPerWindow, approvalVersion: deps.approvedPolicy.approvalVersion || null, active: false } : null,
     sortKeys: SORT_KEYS,
     groups,
     totals: {

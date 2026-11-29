@@ -581,7 +581,8 @@ async function clearSlotReleasePending(aggregate) {
   if (!current.exists) return { ok: false, error: 'not_found', statusCode: 404 };
   const fresh = current.raw || current.booking;
   const pending = Array.isArray(fresh.slotReleasePending) ? fresh.slotReleasePending : [];
-  const { releaseBookedSlots, bookedSpanReady } = require('./slot-index');
+  const { releaseBookedSlots } = require('./slot-index');
+  const { finalReady: bookedSpanReady } = require('./checkout-capacity');
   if (!pending.length) {
     const ready = await bookedSpanReady(fresh);
     if (!spanReadyForReschedule(ready)) {
@@ -621,11 +622,10 @@ async function clearSlotReleasePending(aggregate) {
 }
 
 async function settleStoredReschedule(aggregate) {
-  const {
-    slotIndexReadsEnabled,
-    bookedSpanReady,
-    relocateBookedSpan,
-  } = require('./slot-index');
+  const { slotIndexReadsEnabled } = require('./slot-index');
+  // Readiness and relocation go through the checkout capacity adapter
+  // (identical calls by default; locked + strongly consistent in atomic mode).
+  const { finalReady: bookedSpanReady } = require('./checkout-capacity');
   if (!slotIndexReadsEnabled()) {
     return { ok: false, error: 'booking_verification_unavailable', statusCode: 503 };
   }
@@ -634,7 +634,7 @@ async function settleStoredReschedule(aggregate) {
     return { ok: false, error: 'booking_verification_unavailable', statusCode: 503 };
   }
   if (!ready.complete) {
-    const relocated = await relocateBookedSpan({ previous: aggregate, next: aggregate });
+    const relocated = await require('./checkout-capacity').relocate({ previous: aggregate, next: aggregate });
     // The record already names this span. A conflict here is an unfinished
     // move, not a clean rejection of the original reservation.
     if (!relocated.ok) return { ok: false, error: 'occupancy_incomplete', statusCode: 503 };
@@ -659,7 +659,7 @@ async function prepareRescheduleMove(aggregate, cr) {
   const { loadOperationalAvailability } = require('./ops-config');
   const { validateBookingSchedule, normalizePreferredTime } = require('./operational-availability');
   const { planCheckoutOccupancy } = require('./booking-schedule');
-  const { relocateBookedSpan, slotIndexReadsEnabled } = require('./slot-index');
+  const { slotIndexReadsEnabled } = require('./slot-index');
 
   const loadedAvailability = await loadOperationalAvailability();
   if (!loadedAvailability.ok) {
@@ -697,7 +697,7 @@ async function prepareRescheduleMove(aggregate, cr) {
     isDraft: false,
     kind: 'booking',
   };
-  const moved = await relocateBookedSpan({ previous: aggregate, next: nextBooking, config });
+  const moved = await require('./checkout-capacity').relocate({ previous: aggregate, next: nextBooking, config });
   if (!moved.ok) return rescheduleIndexFailure(moved);
 
   const fieldPatches = {
