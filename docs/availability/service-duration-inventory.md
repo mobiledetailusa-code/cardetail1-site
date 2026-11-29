@@ -29,7 +29,7 @@ The result: every car, truck, boat, RV, powersports and fleet booking without a 
 | Ceramic add-ons | windshield 30, all glass 60, wheels 60, trim 45, lights 20, paint correction 120, water spots 60/90/120/120 by band, contamination 60/90/120/120, undercarriage 45/45/60/60, engine bay 45, water-repellent 15 | same | **Yes**, inside ceramic bookings |
 | Interior Detail (cars) | 120 | `booking-price-catalog.js` `PACKAGE_SERVICE_MINUTES` | Only as the companion interior of a ceramic booking |
 | Interior add-ons | pet hair 45, odor 30, super interior 60, sanitize 20, mold 45, biohazard 60, floor mats 15, baby seat 20, stroller 20 | `INTERIOR_ADDON_MINUTES` | Only inside a ceramic + interior booking |
-| RV exterior wash | `max(90, ceil((130 × ft − 1000) / 15))` | `rv-type-catalog.js` and the browser | Only sent as `durationMinutes` to availability `selection`/`nearby`. **Not persisted** on the booking, so the server finalize and reservation hold one window. |
+| RV exterior wash | `max(90, ceil((130 × ft − 1000) / 15))` | `rv-type-catalog.js` and the browser | **Yes.** `submit-booking.js` calls `applyRvExteriorWashDuration`, which stores `appointmentDurationMinutes` and `durationSource: estimate_owner_review` on the booking (corrected 2026-11-29; an earlier version of this table said it was not persisted). The 90 min floor still needs owner validation. |
 
 ## 3. Catalog to be given durations
 

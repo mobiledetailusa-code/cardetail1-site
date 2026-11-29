@@ -519,6 +519,7 @@ Disallow: /admin.html
 Disallow: /admin-ops.html
 Disallow: /admin-owner-studio.html
 Disallow: /admin-owner-studio-catalog.html
+Disallow: /admin-owner-studio-durations.html
 Disallow: /technician.html
 Disallow: /template-city.html
 Disallow: /authorize.html

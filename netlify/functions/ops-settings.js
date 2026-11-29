@@ -19,6 +19,7 @@ const {
 } = require('../lib/operational-availability');
 const { planBulkAvailability, previewPayload, MAX_BULK_DAYS } = require('../lib/availability-bulk');
 const { syncTechRosterFromAccounts } = require('../lib/auction-ops');
+const { SERVICE_DURATION_ACTIONS, serviceDurationsAction } = require('../lib/service-durations');
 
 const ADMIN_AVAILABILITY_UNAVAILABLE = 'Availability settings could not be read, so nothing was shown or changed. Reload in a minute. Customers cannot book online until it reads again.';
 
@@ -389,6 +390,13 @@ exports.handler = async (event) => {
     const persisted = await persistAvailability({ ...current, dateOverrides }, loaded, actor);
     if (persisted.response) return persisted.response;
     return jsonCors(200, { ok: true, availability: persisted.saved.availability });
+  }
+
+  // Service Duration Manager: configuration only, stored in its own versioned
+  // document. Nothing here is read by booking, availability or confirmation.
+  if (SERVICE_DURATION_ACTIONS.includes(action)) {
+    const result = await serviceDurationsAction(action, body, actor);
+    return jsonCors(result.statusCode, result.body);
   }
 
   const ALLOWED = [

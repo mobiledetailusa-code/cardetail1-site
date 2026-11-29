@@ -15,7 +15,7 @@ const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const GATE = read('assets/owner-studio/session-gate.js');
-const STUDIO_PAGES = ['admin-owner-studio.html', 'admin-owner-studio-catalog.html'];
+const STUDIO_PAGES = ['admin-owner-studio.html', 'admin-owner-studio-catalog.html', 'admin-owner-studio-durations.html'];
 
 /** Run the gate against a stubbed browser and report what it did. */
 function runGate({ token, validateResponse, fetchThrows }) {
