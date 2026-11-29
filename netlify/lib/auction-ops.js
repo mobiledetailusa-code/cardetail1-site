@@ -178,6 +178,16 @@ async function assignAuctionWinnerToBooking(jobId, adminNote) {
   const bookStore = await blobsStore('cd1-bookings');
   const booking = await bookStore.get(jobId, { type: 'json' }).catch(() => null);
   if (!booking) return { ok: false, error: 'booking_not_found' };
+  // Awarding makes the job actionable for the technician. Like every other
+  // assignment path it requires a confirmed appointment and never confirms one.
+  const { bookingStatus, jobCompleted } = require('./admin-quick-ops-view');
+  const apptStatus = bookingStatus(booking);
+  if (apptStatus === 'cancelled' || jobCompleted(booking)) {
+    return { ok: false, error: 'locked' };
+  }
+  if (apptStatus !== 'confirmed') {
+    return { ok: false, error: 'booking_not_confirmed', message: 'Confirm the appointment before assigning a technician' };
+  }
 
   const patchedBooking = {
     ...booking,

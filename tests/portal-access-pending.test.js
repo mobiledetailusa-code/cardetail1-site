@@ -78,7 +78,10 @@ describe('portal access for pending submitted bookings', () => {
     const idx = ops.indexOf("action === 'confirm_booking'");
     assert.ok(idx > 0);
     const slice = ops.slice(idx, idx + 900);
-    assert.match(slice, /confirmBookingTransition/);
+    // confirm_booking delegates to confirmAppointment, whose first step is
+    // the CAS confirmBookingTransition that writes the portal release.
+    assert.match(slice, /confirmAppointment\(/);
+    assert.match(confirmLib.slice(confirmLib.indexOf('async function confirmAppointment')), /confirmBookingTransition/);
     assert.match(confirmLib, /portalReleasePatch/);
     assert.match(confirmLib, /finalizedAt/);
     assert.match(confirmLib, /confirmedAt/);

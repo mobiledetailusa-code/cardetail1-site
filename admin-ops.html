@@ -2529,13 +2529,15 @@ async function loadTechs(fetchOpts, loadOpts) {
     const label = jobAssignmentLabel(j);
     const assigned = jobIsAssigned(j);
     const selectedId = jobIsFreelance(j) ? '' : (j.assignedTechId || j.assignedTech || '');
+    const pending = jobNeedsConfirmation(j);
     return '<div class="assign-stack">'+
       '<div class="assign-current">'+(assigned ? ('Assigned to '+esc(label)) : 'No technician assigned')+'</div>'+
+      (pending ? '<div class="assign-current">Not confirmed yet — assigning runs Confirm &amp; assign</div>' : '')+
       notifyStatusHtml(j)+
       '<select class="'+selectClass+'" data-id="'+id+'">'+techOptions(selectedId, j)+'</select>'+
       '<div class="assign-phone-row">'+
         '<input type="tel" class="assignPhone" data-id="'+id+'" inputmode="tel" autocomplete="tel" placeholder="Any phone" aria-label="Assign phone">'+
-        '<button type="button" class="btn ghost sm assignPhoneBtn" data-id="'+id+'">Assign phone</button>'+
+        '<button type="button" class="btn ghost sm assignPhoneBtn" data-id="'+id+'">'+(pending ? 'Confirm &amp; assign phone' : (assigned ? 'Reassign phone' : 'Assign phone'))+'</button>'+
       '</div>'+
       (assigned ? '<button type="button" class="btn ghost sm assignRemove" data-id="'+id+'">Remove assignment</button>' : '')+
       assignStatusHtml()+
@@ -3683,8 +3685,40 @@ async function loadTechs(fetchOpts, loadOpts) {
     if (expandedJobId === bookingId) await openDrawer(bookingId);
   }
 
+  // A technician job needs a confirmed appointment. On a pending booking the
+  // assign controls run Confirm & Assign: the server confirms through the
+  // same path as Confirm booking, then assigns. Assignment alone never confirms.
+  function jobNeedsConfirmation(j) {
+    return !!j && j.jobStatus === 'pending_review';
+  }
+  function jobForAssign(bookingId) {
+    return (activeJob && activeJob.id === bookingId) ? activeJob : jobs.find((j) => j && j.id === bookingId);
+  }
+  async function confirmAndAssignOnce(bookingId, assignee) {
+    if (!bookingId || confirmInFlight) return;
+    if (!confirm('This appointment is not confirmed yet. Confirm it (the customer gets the confirmation) and assign the technician?')) {
+      await finishAssignment(bookingId);
+      return;
+    }
+    confirmInFlight = bookingId;
+    try {
+      const data = await api('/.netlify/functions/tech-assignment','POST',Object.assign({action:'confirm_assign',bookingId}, assignee));
+      toast((data && data.message) || (data && data.partial ? 'Appointment confirmed — Technician assignment pending.' : 'Confirmed and assigned'));
+      await finishAssignment(bookingId);
+    } catch(e) {
+      toast('Confirm & assign failed: '+assignFailureText(e));
+      await finishAssignment(bookingId);
+    } finally {
+      confirmInFlight = null;
+    }
+  }
+
   async function onAssign(bookingId, techId) {
     if (techId === '__freelance__') return;
+    if (techId && jobNeedsConfirmation(jobForAssign(bookingId))) {
+      await confirmAndAssignOnce(bookingId, { techId });
+      return;
+    }
     try {
       const data = !techId
         ? await api('/.netlify/functions/tech-assignment','POST',{action:'unassign',bookingId})
@@ -3697,6 +3731,10 @@ async function loadTechs(fetchOpts, loadOpts) {
   async function onAssignPhone(bookingId, phone) {
     const value = String(phone || '').trim();
     if (!value) { toast('Enter a phone number'); return; }
+    if (jobNeedsConfirmation(jobForAssign(bookingId))) {
+      await confirmAndAssignOnce(bookingId, { phone: value });
+      return;
+    }
     try {
       const data = await api('/.netlify/functions/tech-assignment','POST',{action:'assign',bookingId,phone:value});
       toast((data && data.message) || 'Assigned');

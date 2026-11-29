@@ -283,9 +283,44 @@ async function handlePost(event) {
       return json(503, { ok: false, error: 'tech_roster_unavailable', message: 'Could not load technicians' });
     }
   }
+  if (action === 'confirm_assign_tech') {
+    if (!actions.confirmAssign) {
+      return json(409, {
+        ok: false,
+        error: actions.assign ? 'already_confirmed' : 'locked',
+        message: actions.assign ? 'Already confirmed — use Assign technician' : 'This job cannot be assigned',
+      });
+    }
+    const { confirmAndAssignQuickOpsTech } = require('../lib/quick-ops-assign');
+    const result = await confirmAndAssignQuickOpsTech(booking, {
+      techId: body.techId,
+      phone: body.phone,
+      event,
+    });
+    return json(result.ok ? 200 : (result.statusCode || 409), {
+      ok: !!result.ok,
+      partial: !!result.partial,
+      confirmed: !!result.confirmed,
+      assigned: !!result.assigned,
+      reload: !!result.confirmed,
+      bookingVersion: result.bookingVersion || null,
+      kind: result.kind || null,
+      techUrl: result.techUrl || null,
+      assignment: result.assignment || null,
+      notification: result.notification || null,
+      confirmation: result.confirmation || null,
+      error: result.ok && !result.partial ? undefined : (result.error || undefined),
+      message: result.message || result.error || 'Could not confirm and assign',
+    });
+  }
   if (action === 'assign_tech') {
     if (!actions.assign) {
-      return json(409, { ok: false, error: 'locked', message: 'This job cannot be assigned' });
+      const pending = !!actions.confirmAssign;
+      return json(409, {
+        ok: false,
+        error: pending ? 'booking_not_confirmed' : 'locked',
+        message: pending ? 'Confirm the appointment before assigning a technician' : 'This job cannot be assigned',
+      });
     }
     const { assignQuickOpsTech } = require('../lib/quick-ops-assign');
     const result = await assignQuickOpsTech(booking, {
@@ -303,7 +338,7 @@ async function handlePost(event) {
     });
   }
   if (action === 'unassign_tech') {
-    if (!actions.assign) {
+    if (!actions.unassign) {
       return json(409, { ok: false, error: 'locked', message: 'This job cannot be reassigned' });
     }
     const { unassignQuickOpsTech } = require('../lib/quick-ops-assign');
@@ -317,7 +352,7 @@ async function handlePost(event) {
     });
   }
   if (action === 'set_tech_pay') {
-    if (!actions.assign && !actions.adjust) {
+    if (!actions.unassign && !actions.adjust) {
       return json(409, { ok: false, error: 'locked', message: 'This job cannot be updated' });
     }
     const { setTechnicianPay } = require('../lib/quick-ops-price');
