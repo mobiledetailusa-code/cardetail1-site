@@ -104,6 +104,11 @@ describe('no invented durations', () => {
       assert.equal(ref.addonsInUse[id].small.minutes, minutes);
     }
     assert.equal(ref.addonsInUse.ceramic_waterspot.suv2.minutes, Ceramic.SIZE_ADDONS.ceramic_waterspot.minutes.crossover);
+    assert.equal(ref.addonsInUse.ceramic_waterspot.full_size_van, null, 'no size band, no reference value');
+    for (const byClass of Object.values(ref.addonsInUse)) {
+      if (!byClass) continue;
+      for (const r of Object.values(byClass)) if (r) assert.ok(Number.isFinite(r.minutes), 'reference minutes are always numbers');
+    }
     assert.equal(ref.publishedEstimates.full.text, '~2.5–3h');
     assert.deepEqual(ref.publishedEstimates.full.range, { minMinutes: 150, maxMinutes: 180 });
     assert.equal(ref.publishedEstimates.ceramic_1yr, null);

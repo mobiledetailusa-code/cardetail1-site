@@ -174,7 +174,9 @@ function addonInUse(addonId, classId) {
   const sized = Ceramic.SIZE_ADDONS[addonId];
   if (sized && sized.minutes) {
     const band = Ceramic.TIER_BAND[classId];
-    return { minutes: band && Number.isFinite(sized.minutes[band]) ? sized.minutes[band] : null, source: 'ceramic_size_addon', band: band || null };
+    // No ceramic size band (Full-Size Cargo Van): the code has no value to show.
+    if (!band || !Number.isFinite(sized.minutes[band])) return null;
+    return { minutes: sized.minutes[band], source: 'ceramic_size_addon', band };
   }
   const flat = Ceramic.FLAT_GLOBAL_ADDONS[addonId];
   if (flat && Number.isFinite(flat.minutes)) return { minutes: flat.minutes, source: 'ceramic_global_addon' };
