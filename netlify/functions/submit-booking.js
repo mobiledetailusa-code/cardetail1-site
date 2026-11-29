@@ -1139,6 +1139,22 @@ function refuseSharedPreviewBooking() {
   });
 }
 
+/**
+ * Capacity Engine V1, evaluation only. With CD1_CAPACITY_ENGINE_MODE unset or
+ * off (the default) this returns before loading the engine. In `evaluate`
+ * mode it logs the decision the engine would make. It never throws, never
+ * writes, and never changes the booking, the reservation or the response.
+ */
+async function shadowCapacityEvaluation(booking, availabilityConfig) {
+  if (String(process.env.CD1_CAPACITY_ENGINE_MODE || '').trim().toLowerCase() !== 'evaluate') return;
+  try {
+    const { shadowEvaluateBooking } = require('../lib/capacity-engine');
+    await shadowEvaluateBooking(booking, { availabilityConfig });
+  } catch {
+    /* evaluation must never affect checkout */
+  }
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') return json(405, { ok: false, error: 'Method not allowed' });
   const previewRefusal = refuseSharedPreviewBooking();
@@ -1697,6 +1713,7 @@ exports.handler = async (event) => {
       return json(500, { ok: false, bookingCreated: false, error: 'booking_store_failed' });
     }
 
+    await shadowCapacityEvaluation(b, scheduleFinal.availabilityConfig);
     const indexed = await reserveBookedSpan(b, Date.now(), { config: scheduleFinal.availabilityConfig });
     if (!indexed || indexed.ok === false) {
       const error = (indexed && indexed.error) || 'occupancy_incomplete';
