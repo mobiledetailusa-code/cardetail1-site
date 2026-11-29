@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Booking Policy — Owner Studio</title>
+  <link rel="stylesheet" href="/assets/owner-studio/studio.css">
+  <style>
+    .bp-states { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; }
+    .bp-state { border:1px solid var(--os-line); border-radius:var(--os-r); padding:12px; background:var(--os-surface); min-width:0; }
+    .bp-state h3 { margin:0 0 6px; font-size:.82rem; letter-spacing:.04em; text-transform:uppercase; color:var(--os-ink-soft); }
+    .bp-state b { font-size:1rem; display:block; }
+    .bp-state.is-active { border-left:3px solid var(--os-gold); }
+    .bp-form { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px 18px; }
+    .bp-field label { display:block; font-size:.82rem; color:var(--os-ink-soft); margin-bottom:4px; }
+    .bp-field input, .bp-field select { width:100%; min-height:44px; box-sizing:border-box; }
+    .bp-field .bp-cmp { display:block; font-size:.74rem; color:var(--os-muted); margin-top:4px; min-height:1em; }
+    .bp-field[data-changed="true"] input, .bp-field[data-changed="true"] select { background:var(--os-blue-dim); border-color:var(--os-blue); }
+    .bp-field[data-invalid="true"] input, .bp-field[data-invalid="true"] select { background:var(--os-bad-dim); border-color:var(--os-bad); }
+    .bp-modes { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
+    .bp-mode { border:1px solid var(--os-line); border-radius:var(--os-r-sm); padding:10px; display:flex; gap:8px; align-items:flex-start; min-height:44px; cursor:pointer; }
+    .bp-mode input { margin-top:3px; width:auto; min-height:0; flex:0 0 auto; }
+    #approval-ack label { display:flex; gap:8px; align-items:flex-start; justify-content:flex-start; text-align:left; }
+    #approval-ack input[type="checkbox"] { width:auto; min-height:0; flex:0 0 auto; margin-top:3px; }
+    .bp-mode small { display:block; color:var(--os-muted); font-size:.74rem; margin-top:2px; }
+    .bp-gates { width:100%; border-collapse:collapse; font-size:.84rem; }
+    .bp-gates th, .bp-gates td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--os-line-plain); vertical-align:top; }
+    .bp-pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:.74rem; font-weight:700; border:1px solid var(--os-line-strong); }
+    .bp-pill.off { color:var(--os-ink-soft); }
+    .bp-pill.on { color:var(--os-ok); }
+    .bp-dates li { font-size:.84rem; margin-bottom:4px; }
+    .bp-review { border:1px solid var(--os-line-strong); border-radius:var(--os-r); padding:12px; background:var(--os-sunken); margin-top:10px; }
+    .bp-review ul { margin:6px 0 0; padding-left:18px; font-size:.84rem; }
+    .bp-err { color:var(--os-bad); }
+    .bp-warn { color:var(--os-warn); }
+    .bp-history li { margin-bottom:6px; font-size:.84rem; }
+    @media (max-width: 720px) {
+      .bp-states, .bp-form, .bp-modes { grid-template-columns:1fr; }
+      .catalog-action-bar .bar-actions { flex-wrap:wrap; }
+      .catalog-action-bar .bar-actions button { flex:1 1 45%; min-height:44px; }
+      .bp-gates thead { display:none; }
+      .bp-gates tr { display:block; border-bottom:1px solid var(--os-line-plain); padding:6px 0; }
+      .bp-gates td { display:block; border:0; padding:2px 0; }
+    }
+  </style>
+</head>
+<body>
+<div class="studio">
+
+  <aside class="studio-rail">
+    <div class="rail-brand">
+      <span class="rail-mark" aria-hidden="true">CD</span>
+      <span>
+        <b>Owner Studio</b>
+        <span>Control plane</span>
+      </span>
+    </div>
+
+    <nav class="rail-nav" aria-label="Owner Studio modules">
+      <span class="rail-heading">Workspace</span>
+      <a class="rail-link is-ready" href="/admin/owner-studio">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Overview</span>
+      </a>
+      <a class="rail-link is-ready" href="/admin/owner-studio/catalog">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Catalog</span>
+      </a>
+      <a class="rail-link is-ready" href="/admin/owner-studio/durations">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Service durations</span>
+      </a>
+      <a class="rail-link is-ready" href="/admin/owner-studio/booking-policy" aria-current="page">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Booking policy</span>
+      </a>
+
+      <span class="rail-heading">On this page</span>
+      <a class="rail-link" href="#states"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Proposed · approved · active</span></a>
+      <a class="rail-link" href="#policy"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Policy</span></a>
+      <a class="rail-link" href="#gates"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Runtime gates</span></a>
+      <a class="rail-link" href="#dates"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Date exceptions</span></a>
+      <a class="rail-link" href="#history"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">History</span></a>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="rail-state">
+        Booking policy
+        <dl>
+          <dt>Revision</dt><dd id="rail-revision">—</dd>
+          <dt>Approved</dt><dd id="rail-approval">—</dd>
+          <dt>Active</dt><dd id="rail-active">no</dd>
+        </dl>
+      </div>
+      <a class="rail-back" href="/admin">← Admin portal</a>
+    </div>
+  </aside>
+
+  <div class="studio-main">
+    <div class="topbar">
+      <div>
+        <h1>Booking Policy</h1>
+        <div class="sub">Commercial booking requests and confirmation · configuration only</div>
+      </div>
+      <div class="topbar-meta">
+        <span class="env-pill is-off" id="active-pill">Policy not active</span>
+      </div>
+    </div>
+
+  <main class="page">
+    <div id="status-banner" class="banner" role="status" aria-live="polite" hidden></div>
+    <div id="conflict-banner" class="banner readonly" role="alert" hidden>
+      <span id="conflict-text"></span>
+      <button type="button" class="secondary warn" id="btn-reload-latest">Reload latest version</button>
+    </div>
+    <div class="banner" id="activation-note" style="border-left:3px solid var(--os-gold)">
+      Saving or approving this policy does not activate it. Checkout, availability and confirmation keep their current behavior.
+      Runtime gates are deployment settings, all off by default; there is no activation button here.
+    </div>
+
+    <div id="bp-app" hidden>
+    <section id="states" aria-label="Policy states">
+      <div class="bp-states">
+        <div class="bp-state"><h3>Proposed (draft)</h3><b id="st-draft">—</b><span class="muted" id="st-draft-sub"></span></div>
+        <div class="bp-state"><h3>Approved</h3><b id="st-approved">—</b><span class="muted" id="st-approved-sub"></span></div>
+        <div class="bp-state is-active"><h3>Active at runtime</h3><b id="st-active">—</b><span class="muted" id="st-active-sub"></span></div>
+      </div>
+    </section>
+
+    <div id="bp-action-bar" class="catalog-action-bar" role="region" aria-label="Policy actions" style="margin-top:14px">
+      <span class="bar-version">Revision <b id="bar-revision">—</b></span>
+      <span id="bar-status" class="bar-status muted" aria-live="polite">Loading…</span>
+      <div class="bar-actions">
+        <button type="button" class="secondary" id="btn-reload">Reload</button>
+        <button type="button" class="secondary" id="btn-undo" disabled>Undo unsaved edits</button>
+        <button type="button" class="secondary" id="btn-discard-draft">Discard saved draft</button>
+        <button type="button" class="secondary" id="btn-review-approval">Review &amp; approve</button>
+        <button type="button" id="btn-preview-save" disabled>Preview &amp; save draft</button>
+      </div>
+    </div>
+
+    <section class="panel" id="review-panel" hidden aria-labelledby="review-title">
+      <h2 id="review-title" style="margin-top:0;font-size:1rem">Review</h2>
+      <div id="review-body"></div>
+      <div id="approval-ack" hidden style="margin-top:10px">
+        <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="ack-approve"> <span id="ack-text"></span></label>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button type="button" id="btn-confirm-save" hidden>Save draft</button>
+        <button type="button" id="btn-confirm-approve" hidden disabled>Approve policy</button>
+        <button type="button" class="secondary" id="btn-cancel-review">Cancel</button>
+      </div>
+    </section>
+
+    <section class="panel" id="policy" aria-labelledby="policy-title">
+      <h2 id="policy-title" style="margin-top:0;font-size:1rem">Policy</h2>
+      <p class="muted" style="font-size:.82rem;margin-top:0" id="proposal-note" hidden>Pre-filled from the owner decisions of 2026-11-29. Nothing is stored until you save, and nothing is active until a separate release.</p>
+      <div class="bp-form" id="policy-form"></div>
+      <h3 style="font-size:.9rem;margin:16px 0 8px">Confirmation mode</h3>
+      <div class="bp-modes" id="mode-options"></div>
+      <p class="muted" style="font-size:.78rem">Automatic confirmation (instant / hybrid) also needs approved eligibility criteria and service durations. Until then every request is confirmed by you.</p>
+    </section>
+
+    <section class="panel" id="gates" aria-labelledby="gates-title">
+      <h2 id="gates-title" style="margin-top:0;font-size:1rem">Runtime gates (read-only)</h2>
+      <p class="muted" style="font-size:.82rem;margin-top:0">What is active right now. Changed only by a deployment setting after the safety dependencies are in place.</p>
+      <table class="bp-gates"><thead><tr><th>Gate</th><th>State</th><th>Blocked by</th></tr></thead><tbody id="gates-body"></tbody></table>
+    </section>
+
+    <section class="panel" id="dates" aria-labelledby="dates-title">
+      <h2 id="dates-title" style="margin-top:0;font-size:1rem">Date exceptions and request capacity</h2>
+      <p class="muted" style="font-size:.82rem;margin-top:0" id="dates-rule"></p>
+      <ul class="bp-dates" id="dates-list"></ul>
+    </section>
+
+    <section class="panel" id="history" aria-labelledby="history-title">
+      <h2 id="history-title" style="margin-top:0;font-size:1rem">History</h2>
+      <ol class="bp-history" id="history-list"></ol>
+    </section>
+    </div>
+  </main>
+  </div>
+</div>
+  <script src="/netlify/lib/admin-session-client.js"></script>
+  <script src="/assets/owner-studio/session-gate.js"></script>
+  <script>
+  (function () {
+    'use strict';
+
+    var ENDPOINT = '/.netlify/functions/ops-settings';
+    var MODE_HELP = {
+      manual: 'Accept requests up to the limit; you confirm each one.',
+      instant: 'Confirm automatically only when capacity is guaranteed.',
+      hybrid: 'Confirm automatically when allowed; keep the rest as requests.'
+    };
+    var GATE_NAMES = {
+      requestCapacity: 'Atomic request capacity (checkout)',
+      confirmedCapacity: 'Confirmed appointment capacity',
+      alternativeOffers: 'Alternative appointment offers',
+      autoConfirmation: 'Automatic confirmation'
+    };
+    var state = { data: null, working: null, busy: false, review: null };
+
+    function el(id) { return document.getElementById(id); }
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function clone(v) { return JSON.parse(JSON.stringify(v)); }
+    function token() {
+      try { return (window.CD1AdminSession && CD1AdminSession.getToken && CD1AdminSession.getToken()) || ''; } catch (_) { return ''; }
+    }
+    async function call(action, payload) {
+      var headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+      var t = token();
+      if (t) headers['x-admin-key'] = t;
+      var res;
+      try {
+        res = await fetch(ENDPOINT, { method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify(Object.assign({ action: action }, payload || {})) });
+      } catch (_) {
+        return { status: 0, data: { ok: false, error: 'network', userMessage: 'Network error. Nothing was changed.' } };
+      }
+      var data = {};
+      try { data = await res.json(); } catch (_) { data = { ok: false, error: 'bad_response' }; }
+      return { status: res.status, data: data };
+    }
+    function setStatus(text, kind) {
+      var b = el('status-banner');
+      b.textContent = text || '';
+      b.className = 'banner' + (kind === 'bad' ? ' readonly' : '');
+      b.hidden = !text;
+    }
+    function setBusy(on) {
+      state.busy = !!on;
+      ['btn-reload', 'btn-undo', 'btn-discard-draft', 'btn-review-approval', 'btn-preview-save', 'btn-confirm-save', 'btn-confirm-approve']
+        .forEach(function (id) { if (on) el(id).disabled = true; });
+      if (!on) refreshButtons();
+    }
+
+    /* ------------------------------------------------------------ values */
+
+    function base() { var d = state.data; return d.draft || d.approved || d.proposal || {}; }
+    function fields() { return state.data.fields; }
+    function readValue(key, raw) {
+      var def = fields()[key];
+      if (raw === '' || raw == null) return null;
+      if (def.type === 'int' || def.type === 'quarter') { var n = Number(raw); return isFinite(n) ? n : raw; }
+      if (def.type === 'bool') return raw === 'true';
+      return String(raw);
+    }
+    function invalid(key, v) {
+      var def = fields()[key];
+      if (v === null) return '';
+      if (def.type === 'int' && !(Number.isInteger(v) && v >= def.min && v <= def.max)) return 'Whole number ' + def.min + '–' + def.max;
+      if (def.type === 'quarter' && !(typeof v === 'number' && v >= def.min && v <= def.max && Math.round(v * 4) === v * 4)) return def.min + '–' + def.max + ' in 0.25 steps';
+      return '';
+    }
+    function isDirty() {
+      if (!state.data) return false;
+      var b = base();
+      return Object.keys(fields()).some(function (k) { return (state.working[k] === undefined ? null : state.working[k]) !== (b[k] === undefined ? null : b[k]); }) || (!state.data.draft && !state.data.approved && !!state.data.proposal);
+    }
+    function anyInvalid() { return Object.keys(fields()).some(function (k) { return !!invalid(k, state.working[k]); }); }
+    function fmt(key, v) {
+      if (v === null || v === undefined) return '—';
+      if (key === 'offerCapacityHold') return v ? 'yes' : 'no';
+      if (key === 'confirmationMode') return String(v).charAt(0).toUpperCase() + String(v).slice(1);
+      return String(v);
+    }
+
+    /* ------------------------------------------------------------ render */
+
+    function renderForm() {
+      var f = fields();
+      var html = '';
+      Object.keys(f).forEach(function (key) {
+        if (key === 'confirmationMode') return;
+        var def = f[key];
+        var v = state.working[key];
+        var approved = state.data.approved ? state.data.approved[key] : null;
+        var bad = invalid(key, v);
+        var changed = state.data.approved ? v !== approved : true;
+        var control;
+        if (def.type === 'bool') {
+          control = '<select id="f-' + key + '" data-key="' + key + '"><option value="">Not set</option><option value="true"' + (v === true ? ' selected' : '') + '>Yes</option><option value="false"' + (v === false ? ' selected' : '') + '>No</option></select>';
+        } else {
+          control = '<input id="f-' + key + '" data-key="' + key + '" type="number" inputmode="decimal" min="' + def.min + '" max="' + def.max + '" step="' + (def.type === 'quarter' ? '0.25' : '1') + '" value="' + (v === null || v === undefined ? '' : esc(v)) + '">';
+        }
+        html += '<div class="bp-field" data-field="' + key + '" data-changed="' + changed + '" data-invalid="' + (!!bad) + '"><label for="f-' + key + '">' + esc(def.label) + '</label>' + control
+          + '<span class="bp-cmp">' + (bad ? '<span class="bp-err">' + esc(bad) + '</span>' : 'Approved: ' + esc(fmt(key, approved))) + '</span></div>';
+      });
+      el('policy-form').innerHTML = html;
+      var modes = f.confirmationMode.values;
+      el('mode-options').innerHTML = modes.map(function (m) {
+        return '<label class="bp-mode"><input type="radio" name="confirmationMode" value="' + m + '"' + (state.working.confirmationMode === m ? ' checked' : '') + '><span><b>' + esc(fmt('confirmationMode', m)) + '</b><small>' + esc(MODE_HELP[m]) + '</small></span></label>';
+      }).join('');
+      el('proposal-note').hidden = !(state.data.proposal && !state.data.draft && !state.data.approved);
+    }
+
+    function summary(p) {
+      if (!p) return '—';
+      return (p.maxRequestsPerWindow || '—') + ' requests/window · ' + (p.fulfillmentTeams || '—') + ' team · ' + fmt('confirmationMode', p.confirmationMode);
+    }
+
+    function renderStates() {
+      var d = state.data;
+      el('st-draft').textContent = d.draft ? summary(d.draft) : (d.proposal ? 'Proposal (not saved)' : 'None');
+      el('st-draft-sub').textContent = d.draft ? (d.draftDiffersFromApproved ? 'Differs from approved' : 'Same as approved') : '';
+      el('st-approved').textContent = d.approved ? summary(d.approved) : 'Not approved';
+      el('st-approved-sub').textContent = d.approved ? 'Version ' + d.approved.approvalVersion + (d.approved.approvedAt ? ' · ' + d.approved.approvedAt.slice(0, 10) : '') : '';
+      var active = d.active && d.active.policyActive;
+      el('st-active').textContent = active ? 'Active' : 'Not active';
+      el('st-active-sub').textContent = 'Checkout request capacity: ' + (d.active ? d.active.requestCapacityMode : 'off');
+      el('active-pill').textContent = active ? 'Policy active' : 'Policy not active';
+      el('rail-revision').textContent = d.revision;
+      el('rail-approval').textContent = d.approved ? 'v' + d.approved.approvalVersion : '—';
+      el('rail-active').textContent = active ? 'yes' : 'no';
+      el('bar-revision').textContent = d.revision;
+    }
+
+    function renderGates() {
+      var g = state.data.runtimeGates || {};
+      el('gates-body').innerHTML = Object.keys(GATE_NAMES).map(function (k) {
+        var gate = g[k] || {};
+        var eff = k === 'requestCapacity' ? gate.effective : (gate.effective ? 'on' : 'off');
+        var on = eff && eff !== 'off';
+        return '<tr data-gate="' + k + '"><td>' + esc(GATE_NAMES[k]) + '<div class="muted" style="font-size:.72rem">' + esc(gate.env || '') + '</div></td><td><span class="bp-pill ' + (on ? 'on' : 'off') + '">' + esc(eff || 'off') + '</span></td><td>' + esc((gate.blockers || []).join(', ') || '—') + '</td></tr>';
+      }).join('');
+    }
+
+    function renderDates() {
+      var dc = state.data.dateCapacity;
+      if (!dc) { el('dates-rule').textContent = 'Availability could not be read; date exceptions are not shown.'; el('dates-list').innerHTML = ''; return; }
+      el('dates-rule').textContent = dc.rule;
+      el('dates-list').innerHTML = dc.dates.length ? dc.dates.map(function (r) {
+        return '<li' + (r.needsReview ? ' class="bp-warn"' : '') + '><b>' + esc(r.date) + '</b> — today: ' + esc(r.today) + '; under an active policy: ' + esc(r.underPolicy) + '</li>';
+      }).join('') : '<li class="muted">No upcoming date exceptions.</li>';
+    }
+
+    function renderHistory() {
+      var h = state.data.history || [];
+      el('history-list').innerHTML = h.length ? h.map(function (e) {
+        var what = e.action === 'approve' ? 'Approved (version ' + e.approvalVersion + ')' : e.action === 'save_draft' ? 'Draft saved' : 'Draft discarded';
+        return '<li><b>' + esc(what) + '</b> · revision ' + esc(e.revision) + ' · ' + esc((e.changes || []).length) + ' change(s) · ' + esc(e.by) + ' · <span class="muted">' + esc(e.at) + '</span></li>';
+      }).join('') : '<li class="muted">No changes yet.</li>';
+    }
+
+    function refreshButtons() {
+      if (!state.data) return;
+      var dirty = isDirty();
+      el('btn-undo').disabled = state.busy || !dirty || (!state.data.draft && !state.data.approved);
+      el('btn-preview-save').disabled = state.busy || !dirty || anyInvalid();
+      el('btn-discard-draft').disabled = state.busy || !state.data.draft;
+      el('btn-review-approval').disabled = state.busy || !state.data.draft || dirty || !state.data.draftDiffersFromApproved;
+      el('btn-reload').disabled = state.busy;
+      el('btn-confirm-save').disabled = state.busy;
+      el('btn-confirm-approve').disabled = state.busy || !el('ack-approve').checked;
+      el('bar-status').textContent = dirty ? 'Unsaved edits' : (state.data.draft && state.data.draftDiffersFromApproved ? 'Draft saved · not approved' : 'Up to date');
+    }
+
+    function renderAll() { renderStates(); renderForm(); renderGates(); renderDates(); renderHistory(); refreshButtons(); }
+
+    function adopt(data) {
+      state.data = data;
+      var b = base();
+      state.working = {};
+      Object.keys(data.fields).forEach(function (k) { state.working[k] = b[k] === undefined ? null : b[k]; });
+      el('review-panel').hidden = true;
+      state.review = null;
+      el('conflict-banner').hidden = true;
+      renderAll();
+    }
+
+    function handleFailure(r, fallback) {
+      if (r.status === 409 && r.data.error === 'version_conflict') {
+        el('conflict-text').textContent = r.data.userMessage || 'Changed elsewhere.';
+        el('conflict-banner').hidden = false;
+        return;
+      }
+      setStatus(r.data.userMessage || fallback, 'bad');
+    }
+
+    /* ------------------------------------------------------------ review */
+
+    function listOf(items, cls) { return items && items.length ? '<ul>' + items.map(function (i) { return '<li class="' + cls + '">' + esc(i.message || i) + '</li>'; }).join('') + '</ul>' : ''; }
+
+    function showReview(kind, preview, ack) {
+      state.review = { kind: kind, preview: preview };
+      var changes = (preview.changes || []).map(function (c) { return '<li>' + esc(c.label) + ': ' + esc(fmt(c.path, c.from)) + ' → <b>' + esc(fmt(c.path, c.to)) + '</b></li>'; }).join('');
+      var html = '<div class="bp-review" data-review="' + kind + '"><b>' + (kind === 'approve' ? 'Approval preview' : 'Draft preview') + '</b>'
+        + (changes ? '<ul>' + changes + '</ul>' : '<p class="muted">No changes.</p>')
+        + listOf(preview.errors, 'bp-err') + listOf(preview.warnings, 'bp-warn');
+      if (kind === 'approve') {
+        html += '<p class="muted" style="margin:8px 0 0">' + esc(preview.activation || 'Approval does not activate the policy.') + '</p>';
+        if (preview.dateCapacity && preview.dateCapacity.needsReview) html += '<p class="bp-warn">' + esc(preview.dateCapacity.needsReview) + ' date exception(s) with capacity above 1 need review before any activation.</p>';
+      }
+      html += '</div>';
+      el('review-body').innerHTML = html;
+      el('btn-confirm-save').hidden = kind !== 'draft';
+      el('btn-confirm-approve').hidden = kind !== 'approve';
+      el('approval-ack').hidden = kind !== 'approve';
+      el('ack-approve').checked = false;
+      el('ack-text').textContent = ack || '';
+      el('review-panel').hidden = false;
+      refreshButtons();
+      if (el('review-panel').scrollIntoView) el('review-panel').scrollIntoView({ block: 'nearest' });
+    }
+
+    async function previewSave() {
+      setBusy(true);
+      var r = await call('preview_booking_policy_draft', { draft: state.working, expectedRevision: state.data.revision });
+      setBusy(false);
+      if (r.status !== 200 || !r.data.ok) return handleFailure(r, 'The draft could not be previewed.');
+      showReview('draft', r.data.preview);
+    }
+    async function confirmSave() {
+      var p = state.review && state.review.preview;
+      if (!p) return;
+      setBusy(true);
+      var r = await call('save_booking_policy_draft', { draft: state.working, expectedRevision: state.data.revision, previewHash: p.previewHash });
+      setBusy(false);
+      if (r.status !== 200 || !r.data.ok) return handleFailure(r, 'The draft could not be saved.');
+      adopt(r.data.bookingPolicy);
+      setStatus('Draft saved. It is not approved and not active.');
+    }
+    async function reviewApproval() {
+      setBusy(true);
+      var r = await call('preview_booking_policy_approval', { expectedRevision: state.data.revision });
+      setBusy(false);
+      if (r.status !== 200 || !r.data.ok) return handleFailure(r, 'The approval could not be previewed.');
+      showReview('approve', r.data.preview, r.data.acknowledgement);
+    }
+    async function confirmApprove() {
+      var p = state.review && state.review.preview;
+      if (!p || !el('ack-approve').checked) return;
+      setBusy(true);
+      var r = await call('approve_booking_policy', { expectedRevision: state.data.revision, previewHash: p.previewHash, confirmApproval: true, acknowledgement: state.data.approvalAcknowledgement });
+      setBusy(false);
+      if (r.status !== 200 || !r.data.ok) return handleFailure(r, 'The policy could not be approved.');
+      adopt(r.data.bookingPolicy);
+      setStatus('Policy approved. It is not active: activation is a separate release.');
+    }
+    async function discardDraft() {
+      if (!window.confirm('Discard the saved draft? The approved policy stays as it is.')) return;
+      setBusy(true);
+      var r = await call('discard_booking_policy_draft', { expectedRevision: state.data.revision });
+      setBusy(false);
+      if (r.status !== 200 || !r.data.ok) return handleFailure(r, 'The draft could not be discarded.');
+      adopt(r.data.bookingPolicy);
+      setStatus('Draft discarded.');
+    }
+
+    /* -------------------------------------------------------------- boot */
+
+    async function load() {
+      setBusy(true);
+      var r = await call('get_booking_policy', {});
+      setBusy(false);
+      if (r.status === 401 || r.status === 403) { setStatus('Sign in to the admin portal to manage the booking policy.', 'bad'); return; }
+      if (r.status !== 200 || !r.data.ok) { setStatus(r.data.userMessage || 'The booking policy could not be read. Nothing is shown.', 'bad'); return; }
+      el('bp-app').hidden = false;
+      adopt(r.data.bookingPolicy);
+    }
+
+    function onEdit(e) {
+      var t = e.target;
+      if (t.name === 'confirmationMode') state.working.confirmationMode = t.value;
+      else if (t.dataset && t.dataset.key) state.working[t.dataset.key] = readValue(t.dataset.key, t.value);
+      else return;
+      var key = t.name === 'confirmationMode' ? null : t.dataset.key;
+      if (key) {
+        var box = t.closest('.bp-field');
+        var bad = invalid(key, state.working[key]);
+        box.dataset.invalid = String(!!bad);
+        box.dataset.changed = String(state.data.approved ? state.working[key] !== state.data.approved[key] : true);
+        box.querySelector('.bp-cmp').innerHTML = bad ? '<span class="bp-err">' + esc(bad) + '</span>' : 'Approved: ' + esc(fmt(key, state.data.approved ? state.data.approved[key] : null));
+      }
+      el('review-panel').hidden = true;
+      refreshButtons();
+    }
+
+    function boot() {
+      el('policy-form').addEventListener('input', onEdit);
+      el('policy-form').addEventListener('change', onEdit);
+      el('mode-options').addEventListener('change', onEdit);
+      el('btn-preview-save').addEventListener('click', previewSave);
+      el('btn-confirm-save').addEventListener('click', confirmSave);
+      el('btn-review-approval').addEventListener('click', reviewApproval);
+      el('btn-confirm-approve').addEventListener('click', confirmApprove);
+      el('btn-discard-draft').addEventListener('click', discardDraft);
+      el('btn-cancel-review').addEventListener('click', function () { el('review-panel').hidden = true; state.review = null; refreshButtons(); });
+      el('ack-approve').addEventListener('change', refreshButtons);
+      el('btn-undo').addEventListener('click', function () { adopt(state.data); setStatus('Unsaved edits undone.'); });
+      el('btn-reload').addEventListener('click', function () { if (isDirty() && state.data && (state.data.draft || state.data.approved) && !window.confirm('Discard your unsaved edits and reload?')) return; load(); });
+      el('btn-reload-latest').addEventListener('click', function () { load(); });
+      window.addEventListener('beforeunload', function (e) { if (state.data && (state.data.draft || state.data.approved) && isDirty()) { e.preventDefault(); e.returnValue = ''; } });
+      load();
+    }
+
+    window.CD1BookingPolicyPage = { state: state, load: load };
+    boot();
+  })();
+  </script>
+</body>
+</html>

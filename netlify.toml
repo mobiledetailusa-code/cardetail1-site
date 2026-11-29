@@ -81,6 +81,10 @@
   to = "/admin-owner-studio-durations.html"
   status = 200
 [[redirects]]
+  from = "/admin/owner-studio/booking-policy"
+  to = "/admin-owner-studio-booking-policy.html"
+  status = 200
+[[redirects]]
   from = "/admin-ops"
   to = "/admin-ops.html"
   status = 200
@@ -125,6 +129,10 @@
 [[redirects]]
   from = "/admin-owner-studio-durations"
   to = "/admin-owner-studio-durations.html"
+  status = 200
+[[redirects]]
+  from = "/admin-owner-studio-booking-policy"
+  to = "/admin-owner-studio-booking-policy.html"
   status = 200
 [[redirects]]
   from = "/portal-prototype"
@@ -423,6 +431,10 @@
     Cache-Control = "no-store, no-cache, must-revalidate"
 [[headers]]
   for = "/admin-owner-studio-durations.html"
+  [headers.values]
+    Cache-Control = "no-store, no-cache, must-revalidate"
+[[headers]]
+  for = "/admin-owner-studio-booking-policy.html"
   [headers.values]
     Cache-Control = "no-store, no-cache, must-revalidate"
 

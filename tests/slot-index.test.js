@@ -361,7 +361,10 @@ describe('checkout wiring', () => {
 
   it('submit-booking indexes the draft hold before writing the draft record', () => {
     const src = read('netlify/functions/submit-booking.js');
-    const sync = src.indexOf('await syncSlotIndex(draft,');
+    // The draft hold goes through the checkout capacity adapter, which calls
+    // syncSlotIndex itself (directly by default, inside the lock when atomic).
+    const sync = src.indexOf('await checkoutCapacity.holdDraft(draft,');
+    assert.ok(read('netlify/lib/checkout-capacity.js').includes('return SlotIndex.syncSlotIndex(draft, { previous });'));
     const write = src.indexOf('await store.setJSON(draftId, draft)');
     assert.ok(sync > -1 && write > -1);
     assert.ok(sync < write, 'draft holds must be fail-closed: index first, record second');

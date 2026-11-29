@@ -228,6 +228,15 @@ describe('loaders and admin actions', () => {
     } finally { security.verifyAdminKey = original; }
   });
 
+  it('shows the approved booking policy as not active, next to the limit in force', async () => {
+    await seed(booking('CD1-AP'));
+    const r = await G.loadRequestGroups({ from: DATE, days: 1 }, { ...deps(), approvedPolicy: { maxRequestsPerWindow: 5, approvalVersion: 2 } });
+    assert.deepEqual(r.approvedPolicy, { maxRequestsPerWindow: 5, approvalVersion: 2, active: false });
+    assert.equal(r.groups[0].requestLimit, 1, 'the limit in force stays the current slot capacity');
+    assert.equal(r.groups[0].limitSource, 'current_slot_capacity');
+    assert.equal((await G.loadRequestGroups({ from: DATE, days: 1 }, deps())).approvedPolicy, null);
+  });
+
   it('declares the view contract for the QuickOps UI phase', () => {
     assert.deepEqual(G.VIEWS, ['grouped_requests', 'confirmed_schedule']);
     assert.equal(G.VIEW_PREFERENCE_KEY, 'cd1.quickops.view');

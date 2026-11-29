@@ -107,7 +107,12 @@ const {
   ceramicPayAtServiceViolation,
 } = require('../lib/ceramic-coating');
 const { listBookingsForSlotLockStrict, normalizePhone } = require('../lib/ops-db');
-const { indexedSlotConflict, syncSlotIndex, reserveBookedSpan, bookedSpanReady } = require('../lib/slot-index');
+const { indexedSlotConflict } = require('../lib/slot-index');
+// Every reservation goes through the checkout capacity adapter: with
+// CD1_REQUEST_CAPACITY_MODE off (default) it makes exactly the previous
+// slot-index calls; `atomic` runs them under the Postgres day lock with
+// strongly consistent reads. See netlify/lib/checkout-capacity.js.
+const checkoutCapacity = require('../lib/checkout-capacity');
 const { TERMS_POLICY_VERSION, stampAfterServiceChargeConsent } = require('../lib/customer-policy');
 const { findDuplicateBooking } = require('../lib/booking-history');
 const { validateBookingRouting } = require('../lib/booking-routing-validation');
@@ -1097,7 +1102,7 @@ function confirmedBookingResponse(booking, { idempotent = false, stored = null, 
 }
 
 async function respondIfSpanConfirmed(store, booking, event, { idempotent = false } = {}) {
-  const ready = await bookedSpanReady(booking);
+  const ready = await checkoutCapacity.finalReady(booking);
   if (!ready.ok || !ready.complete) {
     const error = ready.ok ? 'occupancy_incomplete' : 'booking_verification_unavailable';
     return json(ready.ok ? 503 : 503, occupancyFailureBody(booking.id, error));
@@ -1381,7 +1386,17 @@ exports.handler = async (event) => {
     // Index-first for drafts: an entry with no record makes the slot look busy
     // (fail-closed) and expires on its own; a record with no entry would let a
     // second customer save a card against the same time.
-    const indexed = await syncSlotIndex(draft, { previous: existing });
+    const indexed = await checkoutCapacity.holdDraft(draft, { previous: existing, config: scheduleDraft.availabilityConfig });
+    // Atomic mode only (the default path never returns these): a competing
+    // request took the span inside the lock, or the lock/read was unavailable.
+    if (indexed && (indexed.error === 'booking_slot_unavailable' || indexed.error === BOOKING_VERIFICATION_UNAVAILABLE)) {
+      return scheduleRejectResponse(scheduleStatus(indexed.error), indexed.error, {
+        draftBookingId: rawUpdateId || null,
+        preferredDate: b.preferredDate || null,
+        preferredTime: b.preferredTime || null,
+        phase: 'draft',
+      });
+    }
     const multiDay = !!(draft.appointmentSchedule && draft.appointmentSchedule.multiDay);
     if (multiDay && indexed && indexed.ok === false) {
       return json(409, {
@@ -1425,7 +1440,7 @@ exports.handler = async (event) => {
           bookingId: rawDraftId,
           phone: existing.phone || b.phone,
         });
-        let ready = await bookedSpanReady(existing);
+        let ready = await checkoutCapacity.finalReady(existing);
         if (!ready.ok || !ready.complete) {
           // A legacy finalized record with a missing span stays untouched.
           // Only a record that already entered the pending-occupancy protocol
@@ -1436,13 +1451,13 @@ exports.handler = async (event) => {
               ready.ok ? 'occupancy_incomplete' : 'booking_verification_unavailable'
             ));
           }
-          const repaired = await reserveBookedSpan(existing);
+          const repaired = await checkoutCapacity.reserveFinal(existing);
           if (!repaired || repaired.ok === false) {
             const error = (repaired && repaired.error) || 'occupancy_incomplete';
             const status = error === 'booking_slot_unavailable' ? 409 : 503;
             return json(status, occupancyFailureBody(existing.id || rawDraftId, error));
           }
-          ready = await bookedSpanReady(existing);
+          ready = await checkoutCapacity.finalReady(existing);
           if (!ready.ok || !ready.complete) {
             return json(503, occupancyFailureBody(
               existing.id || rawDraftId,
@@ -1714,7 +1729,7 @@ exports.handler = async (event) => {
     }
 
     await shadowCapacityEvaluation(b, scheduleFinal.availabilityConfig);
-    const indexed = await reserveBookedSpan(b, Date.now(), { config: scheduleFinal.availabilityConfig });
+    const indexed = await checkoutCapacity.reserveFinal(b, Date.now(), { config: scheduleFinal.availabilityConfig });
     if (!indexed || indexed.ok === false) {
       const error = (indexed && indexed.error) || 'occupancy_incomplete';
       const status = error === 'booking_slot_unavailable' ? 409 : 503;
@@ -1737,7 +1752,7 @@ exports.handler = async (event) => {
 
       b.occupancyStatus = 'complete';
       b.occupancyPendingAt = existing.occupancyPendingAt || pending.occupancyPendingAt;
-      const readyBeforeConfirm = await bookedSpanReady(b);
+      const readyBeforeConfirm = await checkoutCapacity.finalReady(b);
       if (!readyBeforeConfirm.ok || !readyBeforeConfirm.complete) {
         return json(503, occupancyFailureBody(
           rawDraftId,
@@ -1782,7 +1797,7 @@ exports.handler = async (event) => {
         return json(503, occupancyFailureBody(rawDraftId, 'occupancy_incomplete'));
       }
 
-      const ready = await bookedSpanReady(b);
+      const ready = await checkoutCapacity.finalReady(b);
       if (!ready.ok || !ready.complete) {
         try { await store.setJSON(rawDraftId, pending); } catch { /* retry uses occupancyPendingAt when the revert does not land */ }
         return json(503, occupancyFailureBody(

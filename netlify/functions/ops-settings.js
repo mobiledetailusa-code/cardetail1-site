@@ -21,6 +21,7 @@ const { planBulkAvailability, previewPayload, MAX_BULK_DAYS } = require('../lib/
 const { syncTechRosterFromAccounts } = require('../lib/auction-ops');
 const { SERVICE_DURATION_ACTIONS, serviceDurationsAction } = require('../lib/service-durations');
 const { CAPACITY_ACTIONS, capacityAction } = require('../lib/capacity-engine');
+const { BOOKING_POLICY_ACTIONS, bookingPolicyAction } = require('../lib/booking-policy');
 
 const ADMIN_AVAILABILITY_UNAVAILABLE = 'Availability settings could not be read, so nothing was shown or changed. Reload in a minute. Customers cannot book online until it reads again.';
 
@@ -402,6 +403,13 @@ exports.handler = async (event) => {
 
   // Capacity Engine V1: read-only capacity preview. Writes nothing and never
   // changes bookings, availability or confirmation.
+  // Booking Policy Manager: draft / approve the commercial policy. Approval
+  // never activates it (runtime gates are deployment settings, off by default).
+  if (BOOKING_POLICY_ACTIONS.includes(action)) {
+    const result = await bookingPolicyAction(action, body, actor);
+    return jsonCors(result.statusCode, result.body);
+  }
+
   if (CAPACITY_ACTIONS.includes(action)) {
     const result = await capacityAction(action, body);
     return jsonCors(result.statusCode, result.body);

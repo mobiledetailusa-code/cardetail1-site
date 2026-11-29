@@ -929,7 +929,7 @@ describe('runtime isolation', () => {
   it('is referenced only by ops-settings and the gated submit-booking hook', () => {
     const refs = [...walk('netlify/functions'), ...walk('netlify/lib'), ...walk('assets')]
       .filter((f) => f !== 'netlify/lib/capacity-engine.js' && /capacity-engine/.test(read(f)));
-    assert.deepEqual(refs.sort(), ['netlify/functions/ops-settings.js', 'netlify/functions/submit-booking.js', 'netlify/lib/appointment-offers.js', 'netlify/lib/booking-request-groups.js']);
+    assert.deepEqual(refs.sort(), ['netlify/functions/ops-settings.js', 'netlify/functions/submit-booking.js', 'netlify/lib/appointment-offers.js', 'netlify/lib/booking-policy.js', 'netlify/lib/booking-request-groups.js', 'netlify/lib/checkout-capacity.js']);
     const src = read('netlify/functions/submit-booking.js');
     const uses = src.split(/\r?\n/).filter((l) => /capacity-engine|shadowCapacityEvaluation|shadowEvaluateBooking/.test(l));
     assert.equal(uses.length, 4, uses.join('\n'));

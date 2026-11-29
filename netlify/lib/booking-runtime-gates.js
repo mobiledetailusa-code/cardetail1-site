@@ -1,0 +1,111 @@
+'use strict';
+
+/**
+ * Booking runtime gates: what is ACTIVE at runtime, separate from what the
+ * owner proposed (draft) or approved (Booking Policy Manager).
+ *
+ * Every gate defaults to off. Gates are read only from deployment
+ * environment variables; there is no administrative activation action.
+ * Approving a policy never activates anything.
+ *
+ * A gate is effective only when the capability is implemented in this
+ * release AND every safety dependency is satisfied. Otherwise it resolves to
+ * its safe fallback and lists the blockers.
+ *
+ *   requestCapacity      CD1_REQUEST_CAPACITY_MODE = off | atomic | policy
+ *                        atomic: current per-window capacity, enforced under
+ *                          the Postgres day lock with strongly consistent
+ *                          reads (corrects the stale-read checkout defect)
+ *                        policy: approved request limit (e.g. 5) via the
+ *                          request ledger — BLOCKED until confirmed capacity
+ *                          enforcement is active (manual confirmation must not
+ *                          bypass operational capacity)
+ *   confirmedCapacity    CD1_CONFIRMED_CAPACITY_ENFORCEMENT — not implemented
+ *   alternativeOffers    CD1_ALTERNATIVE_OFFERS            — not implemented
+ *   autoConfirmation     CD1_AUTO_CONFIRMATION             — not implemented;
+ *                        eligibility criteria and durations unapproved
+ *
+ * The historical autoConfirmAppointments flag is never read.
+ */
+
+const IMPLEMENTED = Object.freeze({
+  requestCapacityAtomic: true,
+  requestCapacityPolicy: false,
+  confirmedCapacity: false,
+  alternativeOffers: false,
+  autoConfirmation: false,
+});
+
+const ENV = Object.freeze({
+  requestCapacity: 'CD1_REQUEST_CAPACITY_MODE',
+  confirmedCapacity: 'CD1_CONFIRMED_CAPACITY_ENFORCEMENT',
+  alternativeOffers: 'CD1_ALTERNATIVE_OFFERS',
+  autoConfirmation: 'CD1_AUTO_CONFIRMATION',
+});
+
+const ON = new Set(['1', 'true', 'on', 'enabled']);
+
+function flag(env, name) {
+  return ON.has(String((env && env[name]) || '').trim().toLowerCase());
+}
+
+function postgresConfigured(env) {
+  return !!String((env && env.DATABASE_URL) || '').trim();
+}
+
+function boolGate(env, key, implemented, extraBlockers = []) {
+  const requested = flag(env, ENV[key]);
+  const blockers = [];
+  if (requested && !implemented) blockers.push('not_implemented_in_this_release');
+  if (requested) blockers.push(...extraBlockers);
+  return { requested, effective: requested && blockers.length === 0, blockers, env: ENV[key] };
+}
+
+/**
+ * @param {object} env process.env-like
+ * @param {{ policyApproved?: boolean }} ctx
+ */
+function resolveRuntimeGates(env = process.env, ctx = {}) {
+  const confirmedCapacity = boolGate(env, 'confirmedCapacity', IMPLEMENTED.confirmedCapacity);
+  const alternativeOffers = boolGate(env, 'alternativeOffers', IMPLEMENTED.alternativeOffers,
+    confirmedCapacity.effective ? [] : ['requires_confirmed_capacity_enforcement']);
+  const autoConfirmation = boolGate(env, 'autoConfirmation', IMPLEMENTED.autoConfirmation, [
+    'eligibility_criteria_not_approved',
+    'service_durations_not_approved',
+    ...(confirmedCapacity.effective ? [] : ['requires_confirmed_capacity_enforcement']),
+  ]);
+
+  const raw = String((env && env[ENV.requestCapacity]) || '').trim().toLowerCase();
+  const requestedMode = raw === 'atomic' || raw === 'policy' ? raw : 'off';
+  const blockers = [];
+  let effective = requestedMode;
+  if (raw && !['off', 'atomic', 'policy'].includes(raw)) blockers.push('unrecognized_mode');
+  if (requestedMode === 'policy') {
+    if (!IMPLEMENTED.requestCapacityPolicy) blockers.push('policy_checkout_not_implemented_in_this_release');
+    if (!confirmedCapacity.effective) blockers.push('requires_confirmed_capacity_enforcement');
+    if (!ctx.policyApproved) blockers.push('no_approved_booking_policy');
+    // Safe fallback: keep the atomic protection of the CURRENT capacity.
+    if (blockers.length) effective = 'atomic';
+  }
+  if (effective === 'atomic' && !postgresConfigured(env)) blockers.push('postgres_not_configured_requests_fail_closed');
+  return {
+    requestCapacity: { requested: requestedMode, effective, blockers, env: ENV.requestCapacity },
+    confirmedCapacity,
+    alternativeOffers,
+    autoConfirmation,
+    historicalAutoConfirmFlag: { read: false },
+    adminActivationAvailable: false,
+  };
+}
+
+/** Effective checkout request-capacity mode: 'off' | 'atomic' | 'policy'. */
+function requestCapacityMode(env = process.env, ctx = {}) {
+  return resolveRuntimeGates(env, ctx).requestCapacity.effective;
+}
+
+module.exports = {
+  IMPLEMENTED,
+  ENV,
+  resolveRuntimeGates,
+  requestCapacityMode,
+};

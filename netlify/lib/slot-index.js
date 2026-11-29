@@ -52,6 +52,17 @@ function slotIndexReadsEnabled(env = process.env) {
 
 let _storeOverride = null;
 
+// Call-scoped store (atomic checkout path): the same functions run against a
+// strongly consistent store inside the capacity day lock. Unscoped calls are
+// unchanged.
+const { AsyncLocalStorage } = require('async_hooks');
+const _scopedStore = new AsyncLocalStorage();
+
+/** Run fn with every slot-index read and write going to `store`. */
+function withSlotIndexStore(store, fn) {
+  return _scopedStore.run(store, fn);
+}
+
 /** Test seam — same shape as ops-db.setOpsStoreOverride. */
 function setSlotIndexStoreOverride(store) {
   _storeOverride = store || null;
@@ -64,6 +75,8 @@ function indexStoreUnavailable(err) {
 }
 
 async function slotIndexStore() {
+  const scoped = _scopedStore.getStore();
+  if (scoped) return scoped;
   if (_storeOverride) return _storeOverride;
   const { blobsStore } = require('./tech-security');
   return blobsStore(SLOT_INDEX_STORE);
@@ -789,4 +802,6 @@ module.exports = {
   releaseBookedSlots,
   dropSpanKeysUnlessNeeded,
   scheduleSlotIndexSync,
+  withSlotIndexStore,
+  spanWritesFor,
 };

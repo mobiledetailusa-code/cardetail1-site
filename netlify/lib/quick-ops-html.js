@@ -260,6 +260,7 @@ ${ceramicStaffCard(view)}
   <div class="actions">${buttons}</div>
   <p class="msg" id="qo-msg"></p>
 </section>
+<p class="sub" data-owner-links>Owner tools: <a href="/admin/owner-studio/booking-policy">Booking policy</a> · <a href="/admin/owner-studio/durations">Service durations</a></p>
 <script>
 (function(){
   var csrf = ${JSON.stringify(csrfToken)};
