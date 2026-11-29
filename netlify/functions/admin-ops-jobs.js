@@ -2258,11 +2258,22 @@ async function handleAdminAction(body, testOpts = {}) {
   }
 
   if (action === 'confirm_booking') {
-    const { confirmBookingTransition } = require('../lib/booking-confirm');
-    const transition = await confirmBookingTransition({
+    // The authoritative confirmation (booking-confirm.confirmAppointment):
+    // one CAS transition, then the customer notice (email + optional SMS).
+    // A notice failure never rolls back the confirmed booking. Idempotent
+    // retries re-run the notice as before; the shared confirmationEventId and
+    // the notification ledger keep it to one message per channel.
+    const { confirmAppointment } = require('../lib/booking-confirm');
+    const transition = await confirmAppointment({
       bookingId,
       now,
       by: 'admin',
+      source: 'lifecycle_mutation',
+      event: testOpts.event,
+      store,
+      prisma: testOpts.prisma,
+      env: testOpts.env,
+      notifyOnIdempotent: true,
     });
     if (!transition.ok) {
       return jsonCors(transition.statusCode || 409, {
@@ -2271,23 +2282,7 @@ async function handleAdminAction(body, testOpts = {}) {
       });
     }
 
-    let patched = transition.booking;
-
-    // Customer confirmation notification (email + optional SMS). Failures must
-    // not roll back the confirmed booking — delivery is tracked for retry.
-    // Idempotent: already-confirmed retries share the same confirmationEventId.
-    try {
-      const { notifyConfirmed } = require('../lib/appointment-lifecycle-notifications');
-      patched = await notifyConfirmed(patched, {
-        event: testOpts.event,
-        store,
-        source: 'lifecycle_mutation',
-        prisma: testOpts.prisma,
-        env: testOpts.env,
-      }) || patched;
-    } catch (e) {
-      console.warn('[admin-ops-jobs] confirm notify failed:', e.message);
-    }
+    const patched = transition.booking;
 
     // Settings blob must not fail the confirm HTTP response after the
     // booking is already committed and notify has run (or been skipped).
@@ -2311,6 +2306,7 @@ async function handleAdminAction(body, testOpts = {}) {
       jobStatus: patched.jobStatus,
       idempotent: !!transition.idempotent,
       transitioned: !!transition.transitioned,
+      notification: transition.notification || null,
       auction: auctionResult && auctionResult.ok
         ? { posted: true, bidMax: auctionResult.bidMax, closesAt: auctionResult.closesAt }
         : null,

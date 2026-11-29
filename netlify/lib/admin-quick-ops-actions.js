@@ -3,7 +3,7 @@
 const { getBookingRecord, commitBooking } = require('./booking-repository');
 const { buildNextAggregate } = require('./booking-aggregate');
 const { appendEventLog } = require('./ops-workflow');
-const { confirmBookingTransition } = require('./booking-confirm');
+const { confirmAppointment } = require('./booking-confirm');
 const { cancelBookingTransition } = require('./booking-cancel');
 const { decideChangeRequestCommand } = require('./booking-commands');
 const {
@@ -80,21 +80,17 @@ async function completeServiceLineQuickOps(booking, serviceId) {
 }
 
 async function confirmQuickOps(bookingId, opts = {}) {
-  const result = await confirmBookingTransition({ bookingId, by: 'quick_ops' });
-  if (!result.ok) return result;
-  if (result.transitioned) {
-    try {
-      const { notifyConfirmed } = require('./appointment-lifecycle-notifications');
-      await notifyConfirmed(result.booking, {
-        source: 'quick_ops',
-        prisma: opts.prisma,
-        env: opts.env,
-      });
-    } catch (err) {
-      console.warn('[quick-ops] confirm notify failed', String(err && err.message || err).slice(0, 80));
-    }
-  }
-  return result;
+  // Same authoritative path as the Jobs Board: one CAS transition, and the
+  // customer notice only from the caller that won it.
+  return confirmAppointment({
+    bookingId,
+    by: 'quick_ops',
+    source: 'quick_ops',
+    event: opts.event,
+    store: opts.store,
+    prisma: opts.prisma,
+    env: opts.env,
+  });
 }
 
 async function cancelQuickOps(bookingId, opts = {}) {

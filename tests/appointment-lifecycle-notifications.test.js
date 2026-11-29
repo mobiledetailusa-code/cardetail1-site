@@ -213,7 +213,13 @@ describe('wiring: lifecycle emits from authoritative mutations', () => {
   it('admin confirm/reschedule/cancel attach notify to the mutation, not the UI', () => {
     const admin = read('netlify/functions/admin-ops-jobs.js');
     const confirmBlock = admin.slice(admin.indexOf("action === 'confirm_booking'"), admin.indexOf("action === 'post_to_auction'"));
-    assert.match(confirmBlock, /notifyConfirmed/);
+    // The block delegates to the authoritative confirmAppointment, which
+    // runs the CAS transition and then notifyConfirmed with these options.
+    assert.match(confirmBlock, /confirmAppointment\(/);
+    const confirmLib = read('netlify/lib/booking-confirm.js');
+    const confirmFn = confirmLib.slice(confirmLib.indexOf('async function confirmAppointment'));
+    assert.match(confirmFn, /notifyConfirmed/);
+    assert.match(confirmFn, /event,\s*store: bookingStore,\s*source,\s*prisma,\s*env,/);
     // handleAdminAction is top-level: a bare `{ event }` is a ReferenceError
     // and the try/catch swallows it, so confirm succeeds with no email/SMS.
     assert.match(confirmBlock, /event:\s*testOpts\.event/);

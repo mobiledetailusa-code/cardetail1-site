@@ -200,17 +200,11 @@ function assignResult(booking, extra) {
 }
 
 /**
- * Assign the job to a roster technician, or to a freelance phone.
- * A phone that already belongs to an active technician uses that account.
- * Both paths mint one booking-scoped link and queue one job text.
- * Repeating the same assignee does not mint another link or another text.
+ * Resolve who the job goes to without changing anything. Confirm & Assign runs
+ * this before confirming, so a bad technician or phone never confirms a booking
+ * on its way to a failed assignment.
  */
-async function assignQuickOpsTech(booking, opts = {}) {
-  if (!booking) return { ok: false, error: 'not_found', statusCode: 404 };
-  if (bookingStatus(booking) === 'cancelled' || jobCompleted(booking)) {
-    return { ok: false, error: 'locked', statusCode: 409, message: 'This job cannot be assigned' };
-  }
-  const actor = assignmentActor(opts);
+async function resolveAssignee(opts = {}) {
   const requestedId = String(opts.techId || '').trim().slice(0, 48);
   const requestedPhone = String(opts.phone || '').trim();
   if (!requestedId && !requestedPhone) {
@@ -233,6 +227,42 @@ async function assignQuickOpsTech(booking, opts = {}) {
   const assigneePhone = tech
     ? normalizeUsPhoneE164(tech.phone || tech.mobile || tech.phoneE164 || '')
     : phoneE164;
+  return { ok: true, tech, phoneE164, assigneePhone };
+}
+
+const NOT_CONFIRMED_MESSAGE = 'Confirm the appointment before assigning a technician';
+
+/**
+ * A technician job exists only for a confirmed appointment. Assignment never
+ * confirms: a pending booking goes through Confirm & Assign, which runs the
+ * authoritative confirmation first.
+ */
+function assignmentBlock(booking) {
+  if (!booking) return { ok: false, error: 'not_found', statusCode: 404 };
+  const status = bookingStatus(booking);
+  if (status === 'cancelled' || jobCompleted(booking)) {
+    return { ok: false, error: 'locked', statusCode: 409, message: 'This job cannot be assigned' };
+  }
+  if (status !== 'confirmed') {
+    return { ok: false, error: 'booking_not_confirmed', statusCode: 409, message: NOT_CONFIRMED_MESSAGE };
+  }
+  return null;
+}
+
+/**
+ * Assign the job to a roster technician, or to a freelance phone.
+ * A phone that already belongs to an active technician uses that account.
+ * Both paths mint one booking-scoped link and queue one job text.
+ * Repeating the same assignee does not mint another link or another text.
+ * The booking must already be confirmed; this never changes its status.
+ */
+async function assignQuickOpsTech(booking, opts = {}) {
+  const blocked = assignmentBlock(booking);
+  if (blocked) return blocked;
+  const actor = assignmentActor(opts);
+  const resolved = await resolveAssignee(opts);
+  if (!resolved.ok) return resolved;
+  const { tech, phoneE164, assigneePhone } = resolved;
   if (sameActiveAssignee(booking, tech, assigneePhone)) {
     const notification = booking.techNotifyStatus === 'sent' ? 'sent' : 'failed';
     return assignResult(booking, {
@@ -260,8 +290,8 @@ async function assignQuickOpsTech(booking, opts = {}) {
     techNotifyKey: notifyKey,
     techNotifyStatus: 'pending',
     jobStatus: 'assigned',
-    appointmentStatus: booking.appointmentStatus === 'pending_review' ? 'confirmed' : (booking.appointmentStatus || 'confirmed'),
-    status: booking.status === 'Pending Review' ? 'Confirmed' : (booking.status || 'Confirmed'),
+    // appointmentStatus and status are left alone: confirmation belongs to
+    // booking-confirm, and assignmentBlock already required it.
     updatedAt: now,
   };
   const patch = tech
@@ -350,6 +380,99 @@ async function assignQuickOpsTech(booking, opts = {}) {
   });
 }
 
+const ASSIGNMENT_PENDING_MESSAGE = 'Appointment confirmed — Technician assignment pending.';
+
+/**
+ * Confirm & Assign: two separate operations in a fixed order.
+ *
+ * 1. The assignee is resolved first. A bad technician or phone stops here and
+ *    nothing is confirmed.
+ * 2. booking-confirm.confirmAppointment confirms (CAS) and sends the customer
+ *    notice once. If it fails, nothing is assigned.
+ * 3. The booking is re-read and assigned with the normal assignQuickOpsTech.
+ *    If that fails the confirmation stays, is not repeated, and the result
+ *    says the assignment is still pending. A retry is a plain assignment:
+ *    the booking is confirmed by then, and the same assignee is idempotent.
+ */
+async function confirmAndAssignQuickOpsTech(booking, opts = {}) {
+  if (!booking) return { ok: false, confirmed: false, error: 'not_found', statusCode: 404 };
+  const status = bookingStatus(booking);
+  if (status === 'cancelled' || jobCompleted(booking)) {
+    return { ok: false, confirmed: false, error: 'locked', statusCode: 409, message: 'This job cannot be assigned' };
+  }
+  const resolved = await resolveAssignee(opts);
+  if (!resolved.ok) return { ...resolved, confirmed: false, stage: 'assignee' };
+
+  const bookingId = booking.id || booking.bookingId;
+  const confirmFn = opts.confirm || require('./booking-confirm').confirmAppointment;
+  let confirmation;
+  try {
+    confirmation = await confirmFn({
+      bookingId,
+      by: assignmentActor(opts),
+      source: opts.source || 'quick_ops',
+      event: opts.event,
+      store: opts.store,
+      prisma: opts.prisma,
+      env: opts.env,
+    });
+  } catch (err) {
+    confirmation = { ok: false, error: 'confirm_failed', reason: String(err && err.message || err).slice(0, 80) };
+  }
+  if (!confirmation || !confirmation.ok) {
+    return {
+      ok: false,
+      confirmed: false,
+      stage: 'confirm',
+      error: (confirmation && confirmation.error) || 'confirm_failed',
+      statusCode: (confirmation && confirmation.statusCode) || 409,
+      message: 'The appointment could not be confirmed. No technician was assigned.',
+    };
+  }
+  const confirmSummary = {
+    transitioned: !!confirmation.transitioned,
+    idempotent: !!confirmation.idempotent,
+    notification: confirmation.notification || null,
+  };
+
+  // The confirmation notice may have written the booking again, so assign
+  // against the stored version, not the one this request started with.
+  let current = confirmation.booking;
+  try {
+    const fresh = await getBookingRecord(bookingId);
+    if (fresh && fresh.exists && fresh.booking) current = fresh.booking;
+  } catch { /* fall back to the confirmed copy; CAS still guards the write */ }
+
+  let assigned;
+  try {
+    assigned = await assignQuickOpsTech(current, opts);
+  } catch (err) {
+    assigned = { ok: false, error: 'assign_failed', reason: String(err && err.message || err).slice(0, 80) };
+  }
+  if (!assigned || !assigned.ok) {
+    return {
+      ok: true,
+      partial: true,
+      confirmed: true,
+      assigned: false,
+      stage: 'assign',
+      error: (assigned && assigned.error) || 'assign_failed',
+      confirmation: confirmSummary,
+      booking: current,
+      bookingVersion: current && current.bookingVersion,
+      assignment: assignmentFromBooking(current),
+      message: ASSIGNMENT_PENDING_MESSAGE,
+    };
+  }
+  return {
+    ...assigned,
+    confirmed: true,
+    assigned: true,
+    confirmation: confirmSummary,
+    message: `Appointment confirmed — ${assigned.message}`,
+  };
+}
+
 /**
  * Resend the existing job text. Does not mint a second link or a second outbox row.
  */
@@ -425,6 +548,20 @@ const FIELD_JOB_STATUSES = new Set([
   'assigned', 'accepted', 'en_route', 'arrived', 'in_progress', 'paused', 'issue_reported',
 ]);
 
+/**
+ * Removing a technician returns the job to the appointment state it had.
+ * jobStatus 'confirmed' alone counts as confirmed (bookingStatus), so writing
+ * it for a booking whose appointment was never confirmed (for example an
+ * auction award on a pending booking) would confirm it silently.
+ */
+function jobStatusAfterUnassign(booking) {
+  const appt = String(booking.appointmentStatus || '').toLowerCase();
+  const st = String(booking.status || '').toLowerCase();
+  return appt === 'confirmed' || st === 'confirmed' || booking.confirmedAt
+    ? 'confirmed'
+    : 'pending_review';
+}
+
 function hasAssignment(booking) {
   if (!booking) return false;
   return !!(
@@ -472,7 +609,7 @@ async function unassignQuickOpsTech(booking, opts = {}) {
     techNotifyStatus: null,
     techNotifyKey: null,
     quickOpsTechClose: false,
-    jobStatus: FIELD_JOB_STATUSES.has(jobStatus) ? 'confirmed' : booking.jobStatus,
+    jobStatus: FIELD_JOB_STATUSES.has(jobStatus) ? jobStatusAfterUnassign(booking) : booking.jobStatus,
     updatedAt: now,
     eventLog: appendEventLog(booking, {
       action: 'tech_unassigned',
@@ -507,6 +644,8 @@ module.exports = {
   resetQuickOpsTechRoster,
   listAssignableTechs,
   assignQuickOpsTech,
+  confirmAndAssignQuickOpsTech,
+  ASSIGNMENT_PENDING_MESSAGE,
   unassignQuickOpsTech,
   retryQuickOpsTechNotification,
   reloadBooking,

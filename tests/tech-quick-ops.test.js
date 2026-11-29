@@ -95,9 +95,12 @@ function booking(overrides = {}) {
     confirmedDate: '2026-09-19',
     confirmedTimeWindow: '9:00 AM - 10:00 AM',
     address: '12 Harbor View, Fort Lee, NJ',
-    status: 'Pending Review',
-    appointmentStatus: 'pending_review',
-    jobStatus: 'pending_review',
+    // Technician assignment needs a confirmed appointment (assignment never
+    // confirms), so the shared fixture is a confirmed booking.
+    status: 'Confirmed',
+    appointmentStatus: 'confirmed',
+    jobStatus: 'confirmed',
+    confirmedAt: '2026-09-01T12:00:00.000Z',
     bookingVersion: 1,
     quoteVersion: 1,
     approvedFinalAmount: 190,

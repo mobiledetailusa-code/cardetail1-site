@@ -499,7 +499,9 @@ test('wiring: submit emits request_received; confirm emits confirmed; no garage 
   const schema = read('prisma/schema.prisma');
 
   assert.match(submit, /emitRequestReceived/);
-  assert.match(admin, /notifyConfirmed|emitConfirmed/);
+  // Confirm goes through booking-confirm.confirmAppointment, which notifies.
+  assert.match(admin, /notifyConfirmed|emitConfirmed|confirmAppointment/);
+  assert.match(read('netlify/lib/booking-confirm.js'), /notifyConfirmed/);
   assert.match(admin, /notifyCancelled/);
   assert.match(admin, /notifyRescheduled/);
   assert.match(admin, /notifyDetailsUpdatedQuietly/);
@@ -509,7 +511,7 @@ test('wiring: submit emits request_received; confirm emits confirmed; no garage 
   assert.match(access, /buildPortalFocusPath/);
   assert.match(access, /CONSUME_RESULT/);
   assert.match(access, /This secure link has expired/);
-  assert.match(admin, /confirmBookingTransition/);
+  assert.match(admin, /confirmBookingTransition|confirmAppointment/);
   assert.match(portalData, /appointmentPublicRef|resolveFocusRef/);
   assert.match(garageJs, /appointmentFocusRef|stripAppointmentFocusFromUrl/);
   assert.match(garageHtml, /Already have an appointment code/);

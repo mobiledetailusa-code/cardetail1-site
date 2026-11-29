@@ -226,7 +226,13 @@ function projectQuickOpsBooking(booking, shared = null) {
         payment: due,
         cash: due,
         card: due,
-        assign: status !== 'cancelled' && !done,
+        // A technician job needs a confirmed appointment. A pending booking
+        // gets Confirm & Assign instead, which confirms through
+        // booking-confirm first. Removing an assignment stays available so a
+        // job assigned before this rule can still be taken back.
+        assign: status === 'confirmed' && !done,
+        confirmAssign: status === 'pending_review' && !appointmentLocked,
+        unassign: status !== 'cancelled' && !done,
         // Finish = Jobs Board complete + approve; it also requests the review.
         finish: status === 'confirmed'
           && !['completed_pending_payment', 'completed_paid', 'closed']

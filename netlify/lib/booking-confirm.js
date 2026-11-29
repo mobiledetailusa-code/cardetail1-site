@@ -155,9 +155,119 @@ async function confirmBookingTransition({
   return { ok: false, error: 'version_conflict', statusCode: 409 };
 }
 
+const CUSTOMER_CHANNELS = ['customerEmail', 'customerSms'];
+
+/**
+ * Summarize the customer confirmation notice from the stored delivery record.
+ * The booking state never depends on this; it is reporting only.
+ *   queued         the outbox or provider accepted it; delivery is not proven
+ *   sent           a provider reported it sent
+ *   delivered      a provider reported delivery
+ *   failed         a channel failed (retryable through the existing outbox)
+ *   suppressed     no channel was allowed (consent, configuration)
+ *   not_attempted  this call did not own the transition, so it sent nothing
+ */
+function confirmationNoticeStatus(booking, attempted) {
+  if (!attempted) return { status: 'not_attempted', channels: {} };
+  const delivery = booking && booking.notificationDelivery;
+  const channels = {};
+  for (const name of CUSTOMER_CHANNELS) {
+    const row = delivery && delivery[name];
+    const raw = String(row && row.status || '').toLowerCase();
+    channels[name] = raw === 'accepted' ? 'queued' : (raw || 'unknown');
+  }
+  const values = Object.values(channels);
+  let status = 'unknown';
+  if (values.includes('failed')) status = 'failed';
+  else if (values.includes('delivered')) status = 'delivered';
+  else if (values.includes('sent')) status = 'sent';
+  else if (values.includes('queued')) status = 'queued';
+  else if (values.every((v) => v === 'suppressed')) status = 'suppressed';
+  return { status, channels };
+}
+
+/**
+ * The single confirmation entry point for staff actions (Jobs Board, QuickOps,
+ * Confirm & Assign). A future automatic-confirm engine reuses it as its step.
+ *
+ * 1. confirmBookingTransition owns the state change (CAS, one confirmedAt,
+ *    one confirmationEventId, portal release, revenue settle).
+ * 2. Only the caller that won the transition sends the customer notice, so a
+ *    double click or a concurrent request never sends a second one. The Jobs
+ *    Board already re-ran the notice on idempotent retries (a delivery retry);
+ *    it keeps that with notifyOnIdempotent, and the notification ledger
+ *    dedupes it.
+ * 3. A notice failure is reported and never undoes the confirmation.
+ *
+ * This function never reads the autoConfirmAppointments setting.
+ */
+async function confirmAppointment({
+  bookingId,
+  by = 'admin',
+  source = 'lifecycle_mutation',
+  now = new Date().toISOString(),
+  event = null,
+  store = null,
+  prisma,
+  env,
+  notifyOnIdempotent = false,
+  deps = {},
+} = {}) {
+  const transition = await (deps.transition || confirmBookingTransition)({ bookingId, now, by });
+  if (!transition.ok) {
+    return {
+      ok: false,
+      confirmed: false,
+      error: transition.error || 'confirm_failed',
+      statusCode: transition.statusCode || 409,
+    };
+  }
+  let booking = transition.booking;
+  const attempt = !!transition.transitioned || notifyOnIdempotent === true;
+  let noticeError = null;
+  if (attempt) {
+    try {
+      const notify = deps.notifyConfirmed
+        || require('./appointment-lifecycle-notifications').notifyConfirmed;
+      let bookingStore = store;
+      if (!bookingStore) {
+        try {
+          bookingStore = await require('./booking-repository').getStore();
+        } catch {
+          bookingStore = null;
+        }
+      }
+      booking = await notify(booking, {
+        event,
+        store: bookingStore,
+        source,
+        prisma,
+        env,
+      }) || booking;
+    } catch (err) {
+      noticeError = String(err && err.message || err).slice(0, 80);
+      console.warn('[booking-confirm] confirm notify failed', noticeError);
+    }
+  }
+  const notification = noticeError
+    ? { status: 'failed', channels: {}, reason: 'notify_error' }
+    : confirmationNoticeStatus(booking, attempt);
+  return {
+    ok: true,
+    confirmed: true,
+    transitioned: !!transition.transitioned,
+    idempotent: !!transition.idempotent,
+    booking,
+    bookingVersion: booking && booking.bookingVersion,
+    notification,
+  };
+}
+
 module.exports = {
   isConfirmedBooking,
   confirmBookingTransition,
+  confirmAppointment,
+  confirmationNoticeStatus,
   // test seam
   setBookingStoreOverride,
 };

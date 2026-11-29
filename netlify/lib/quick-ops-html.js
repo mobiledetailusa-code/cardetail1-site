@@ -217,11 +217,12 @@ ${jobSheetSection(view.jobSheet)}
   <div class="row"><span class="k">Technician</span><span class="v" id="qo-tech-label">${escapeHtml((view.assignment && view.assignment.label) || '—')}</span></div>
   ${field('Tech payout', money.payoutLabel)}
 </section>
-${a.assign ? `<section class="card">
-  <h2>Assign technician</h2>
+${a.assign || a.confirmAssign ? `<section class="card">
+  <h2>${a.assign ? 'Assign technician' : 'Confirm &amp; assign'}</h2>
+  ${a.assign ? '' : '<p class="warn" id="qo-pending-note">This appointment is not confirmed yet. Confirm &amp; assign confirms it first, which sends the customer the usual confirmation, and then sends the job to the technician.</p>'}
   <p id="qo-assigned" class="status">${view.assignment && view.assignment.assigned ? `Assigned to ${escapeHtml(view.assignment.label)}` : 'No technician is assigned.'}</p>
   <div class="actions">
-    <button type="button" class="secondary" id="qo-unassign" data-action="unassign_tech" data-confirm="Remove this job from the assigned technician? You can assign it to someone else after." ${view.assignment && view.assignment.assigned ? '' : 'hidden'}>Remove assignment</button>
+    <button type="button" class="secondary" id="qo-unassign" data-action="unassign_tech" data-confirm="Remove this job from the assigned technician? You can assign it to someone else after." ${a.unassign && view.assignment && view.assignment.assigned ? '' : 'hidden'}>Remove assignment</button>
   </div>
   <p class="sub">Send this job to someone already on the roster, or type a mobile number. Assigning sends a text right away: a saved technician gets the portal link on the phone in their account, and a new number gets a one-time job link. The text does not include the customer address or phone. The job total stays hidden. An extra they add waits for customer approval and is not charged before that.</p>
   <label for="qo-tech">Registered technician</label>
@@ -235,7 +236,9 @@ ${a.assign ? `<section class="card">
   <p class="sub">${money.payoutCents == null ? 'Technician pay is not set. Enter it below and save. The technician page only shows that amount.' : 'This is the only amount the technician sees. The customer price stays on this page.'}</p>
   <div class="actions">
     <button type="button" data-action="set_tech_pay">Save technician pay</button>
-    <button type="button" data-action="assign_tech">Assign job</button>
+    ${a.assign
+      ? `<button type="button" data-action="assign_tech" id="qo-assign-btn">${view.assignment && view.assignment.assigned ? 'Reassign technician' : 'Assign technician'}</button>`
+      : '<button type="button" data-action="confirm_assign_tech" id="qo-assign-btn" data-confirm="Confirm this appointment and assign the technician? The customer gets the confirmation first.">Confirm &amp; assign</button>'}
   </div>
 </section>` : ''}
 ${a.adjust ? `<section class="card">
@@ -285,15 +288,17 @@ ${ceramicStaffCard(view)}
   if (amountEl) amountEl.addEventListener('input', previewAdjust);
   if (typeEl) typeEl.addEventListener('change', previewAdjust);
   previewAdjust();
+  var busy = false;
   document.addEventListener('click', async function(ev){
     var btn = ev.target.closest('[data-action]');
     if (!btn) return;
+    if (busy) return;
     var action = btn.getAttribute('data-action');
     var confirmText = btn.getAttribute('data-confirm');
     if (confirmText && !window.confirm(confirmText)) return;
     var payload = { action: action, bookingVersion: bookingVersion, serviceId: btn.getAttribute('data-service-id') || '' };
     if (btn.getAttribute('data-performed') === '1') payload.confirmServicePerformed = true;
-    if (action === 'assign_tech') {
+    if (action === 'assign_tech' || action === 'confirm_assign_tech') {
       payload.techId = (document.getElementById('qo-tech') || {}).value || '';
       payload.phone = (document.getElementById('qo-phone') || {}).value || '';
       if (!payload.techId && !String(payload.phone).trim()) { setMsg('Choose a technician or enter a phone'); return; }
@@ -309,6 +314,7 @@ ${ceramicStaffCard(view)}
       if (String(payload.reason).trim().length < 8) { setMsg('Add a note of at least 8 characters'); return; }
     }
     btn.disabled = true;
+    busy = true;
     try {
       var res = await fetch('/.netlify/functions/admin-quick-ops', {
         method: 'POST',
@@ -337,6 +343,13 @@ ${ceramicStaffCard(view)}
         setMsg(data.message || '', good);
         return;
       }
+      if (data.partial) {
+        // Confirmed, but the technician was not assigned: say so, then show
+        // the confirmed page, where Assign technician retries safely.
+        setMsg(data.message || 'Appointment confirmed — Technician assignment pending.');
+        setTimeout(function(){ location.reload(); }, 2500);
+        return;
+      }
       if (!res.ok || data.ok === false) { setMsg(data.message || data.error || 'Could not complete'); return; }
       if (typeof data.bookingVersion === 'number') bookingVersion = data.bookingVersion;
       if (data.assignment) {
@@ -351,12 +364,13 @@ ${ceramicStaffCard(view)}
       if (data.techUrl) {
         try { await navigator.clipboard.writeText(data.techUrl); } catch (e) {}
         setMsg((data.message || 'Link ready') + ' ' + data.techUrl, true);
+        if (data.reload) setTimeout(function(){ location.reload(); }, 2500);
         return;
       }
       setMsg(data.message || 'Done', true);
       if (data.reload) location.reload();
     } catch (e) { setMsg('Network error'); }
-    finally { btn.disabled = false; }
+    finally { btn.disabled = false; busy = false; }
   });
 })();
 </script>`,

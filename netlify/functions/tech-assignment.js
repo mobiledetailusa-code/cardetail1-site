@@ -3,7 +3,12 @@
 // so the Jobs Board sends the job text and can remove the assignment.
 const { jsonCors, verifyAdminKey, sanitizeText } = require('../lib/tech-security');
 const { getBookingRecord } = require('../lib/booking-repository');
-const { assignQuickOpsTech, unassignQuickOpsTech, retryQuickOpsTechNotification } = require('../lib/quick-ops-assign');
+const {
+  assignQuickOpsTech,
+  confirmAndAssignQuickOpsTech,
+  unassignQuickOpsTech,
+  retryQuickOpsTechNotification,
+} = require('../lib/quick-ops-assign');
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return jsonCors(204, {});
@@ -101,6 +106,40 @@ exports.handler = async (event) => {
   const techId = sanitizeText(body.techId, 48);
   const phone = sanitizeText(body.phone, 32);
   if (techId === '__freelance__') return jsonCors(400, { ok: false, error: 'techId_required' });
+
+  // Pending booking: confirm through booking-confirm, then assign. A failed
+  // assignment after a successful confirmation is reported as partial; the
+  // booking stays confirmed and a plain assign retries it.
+  if (action === 'confirm_assign') {
+    const result = await confirmAndAssignQuickOpsTech(booking, { techId, phone, by: 'admin', source: 'lifecycle_mutation', event });
+    if (!result.ok) {
+      return jsonCors(result.statusCode || 409, {
+        ok: false,
+        confirmed: false,
+        error: result.error || 'confirm_assign_failed',
+        stage: result.stage || null,
+        message: result.message || 'Could not confirm and assign',
+      });
+    }
+    return jsonCors(200, {
+      ok: true,
+      bookingId,
+      partial: !!result.partial,
+      confirmed: true,
+      assigned: !!result.assigned,
+      error: result.partial ? (result.error || 'assign_failed') : undefined,
+      assignedTechId: result.assignedTechId || null,
+      assignedTechName: result.assignedTechName || (result.assignment && result.assignment.label) || null,
+      assignmentKind: result.kind || null,
+      jobStatus: result.booking && result.booking.jobStatus,
+      assignment: result.assignment || null,
+      techUrl: result.techUrl || null,
+      notification: result.notification || null,
+      confirmation: result.confirmation || null,
+      message: result.message,
+    });
+  }
+
   const result = await assignQuickOpsTech(booking, { techId, phone, by: 'admin' });
   if (!result.ok) {
     return jsonCors(result.statusCode || 400, {
