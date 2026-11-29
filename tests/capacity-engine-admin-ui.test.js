@@ -134,6 +134,7 @@ describe('capacity preview panel', () => {
     assert.match(text, /Already on this day/);
     assert.doesNotMatch(text, /CD1-EXIST/, 'booking ids are masked');
     assert.match(text, /mode off, enforcement off/);
+    assert.match(text, /Requests in this window/);
     const conflict = await preview(env, { start: '10:00 AM' });
     assert.equal(conflict.querySelector('.cp-decision').dataset.decision, 'conflict');
     assert.match(conflict.textContent, /Conflicts/);
@@ -141,5 +142,17 @@ describe('capacity preview panel', () => {
     await preview(env, { start: '2:00 PM', vehicles: '3' });
     assert.deepEqual([...idx._data.keys()].sort(), keysBefore, 'previews never reserve');
     assert.deepEqual(env.uncaught, []);
+  });
+
+  it('shows a pending request as a request place, not as team time', async () => {
+    await approveAll();
+    await idx.setJSON(SlotIndex.slotIndexKey({ slotDate: DATE, slotTime: '8:00 AM', state: 'booked', expiresAtMs: 0, bookingId: 'CD1-PENDING' }), 1);
+    CE.setCapacityBookingReaderOverride(async () => new Map([['CD1-PENDING', { id: 'CD1-PENDING', preferredDate: DATE, preferredTime: '8:00 AM', appointmentStatus: 'pending_review' }]]));
+    const env = await boot();
+    const box = await preview(env, { start: '8:00 AM' });
+    assert.equal(box.querySelector('.cp-decision').dataset.decision, 'fits', 'the team is free');
+    assert.equal(box.querySelector('[data-request]').dataset.request, 'request_limit_reached');
+    assert.ok(box.textContent.includes('1 of 1 (current slot capacity)'));
+    assert.match(box.textContent, /requested · request for 8:00 AM/);
   });
 });

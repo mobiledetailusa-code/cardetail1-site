@@ -113,12 +113,19 @@ afterEach(() => {
 });
 
 /** Seed an existing booking the way the live flow leaves it: index keys (+ record). */
-async function seedBooking(id, { date = WEEKDAY, time, cells, state = 'booked', expiresAtMs = 0, record = null, durationMinutes = null }) {
+async function seedBooking(id, { date = WEEKDAY, time, cells, state = 'booked', expiresAtMs = 0, record = null, durationMinutes = null, status = state === 'draft' ? 'draft' : 'confirmed', extra = {} }) {
   for (const slotTime of cells || [time]) {
     await store.setJSON(SlotIndex.slotIndexKey({ slotDate: date, slotTime, state, expiresAtMs, bookingId: id }), 1);
   }
   if (record) await store.setJSON(CE.recordKey(date, id), { bookingId: id, ...record });
-  bookings.set(id, { id, preferredDate: date, preferredTime: time, ...(durationMinutes ? { appointmentDurationMinutes: durationMinutes } : {}) });
+  bookings.set(id, {
+    id,
+    preferredDate: date,
+    preferredTime: time,
+    ...(status === 'draft' ? { isDraft: true, kind: 'draft' } : { appointmentStatus: status }),
+    ...(durationMinutes ? { appointmentDurationMinutes: durationMinutes } : {}),
+    ...extra,
+  });
 }
 
 const plan = (input, doc = docWith(fullSet()), extra = {}) => CE.planBookingCapacity(input, { doc, availabilityConfig: AVAIL, now: NOW, nowMs: NOW.getTime(), ...extra });
@@ -418,12 +425,17 @@ describe('occupancy and capacity decisions', () => {
     assert.equal(p.decision, 'conflict');
   });
 
-  it('counts active draft holds and ignores expired ones', async () => {
+  it('counts an active checkout hold as a request place, never as team time; ignores expired holds', async () => {
     await seedBooking('CD1-DRF', { time: '8:00 AM', state: 'draft', expiresAtMs: NOW.getTime() + 60_000 });
-    assert.equal((await plan(input('8:00 AM'))).decision, 'conflict');
+    const active = await plan(input('8:00 AM'));
+    assert.equal(active.decision, 'fits', 'a checkout hold does not occupy the team');
+    assert.equal(active.request.activeRequests, 1);
+    assert.equal(active.request.decision, 'request_limit_reached', 'today the window limit is the slot capacity (1)');
     store._data.clear();
     await seedBooking('CD1-OLD', { time: '8:00 AM', state: 'draft', expiresAtMs: NOW.getTime() - 1 });
-    assert.equal((await plan(input('8:00 AM'))).decision, 'fits');
+    const expired = await plan(input('8:00 AM'));
+    assert.equal(expired.request.activeRequests, 0);
+    assert.equal(expired.request.decision, 'request_accepted');
   });
 
   it('applies max daily jobs and max daily service minutes when configured', async () => {
@@ -498,7 +510,7 @@ describe('atomic interval reservation', () => {
   const doc = docWith(fullSet());
   const deps = () => ({ doc, availabilityConfig: AVAIL, now: NOW, store });
   const input = (startTime, pkg = 'wash', cls = 'small') => ({ date: WEEKDAY, startTime, vehicles: [car(pkg, cls)] });
-  const reserve = (id, inp, extra = {}) => CE.reserveCapacityInterval({ booking: { id }, input: inp, nowMs: NOW.getTime(), lock: extra.lock || lock, deps: { ...deps(), ...(extra.deps || {}) }, ...extra });
+  const reserve = (id, inp, extra = {}) => CE.reserveConfirmedInterval({ booking: { id }, input: inp, nowMs: NOW.getTime(), lock: extra.lock || lock, deps: { ...deps(), ...(extra.deps || {}) }, ...extra });
   let lock;
   beforeEach(() => { lock = CE.createMemoryLock(); });
 
@@ -560,19 +572,22 @@ describe('atomic interval reservation', () => {
     assert.deepEqual(ownKeys(store, 'CD1-ID'), keys);
   });
 
-  it('holds a draft until expiry, then finalizes it to booked without leaving draft keys', async () => {
+  it('holds an alternative offer until it expires, then converts it to confirmed without leaving hold keys', async () => {
     const exp = NOW.getTime() + 60_000;
-    const draft = await reserve('CD1-DR', input('8:00 AM'), { state: 'draft', expiresAtMs: exp });
-    assert.equal(draft.ok, true);
+    const offer = await reserve('CD1-DR', input('8:00 AM'), { commitment: 'offer_hold', expiresAtMs: exp });
+    assert.equal(offer.ok, true);
+    assert.equal(offer.record.commitment, 'offer_hold');
     assert.ok(ownKeys(store, 'CD1-DR').every((k) => k.includes('/draft/')));
-    assert.equal((await reserve('CD1-OT', input('8:00 AM'))).error, 'capacity_conflict', 'an active draft holds the interval');
-    const later = await CE.reserveCapacityInterval({ booking: { id: 'CD1-OT' }, input: input('8:00 AM'), nowMs: exp + 1, lock, deps: deps() });
-    assert.equal(later.ok, true, 'an expired draft no longer holds anything');
+    assert.equal((await reserve('CD1-OT', input('8:00 AM'))).error, 'capacity_conflict', 'an active offer holds the team');
+    const later = await CE.reserveConfirmedInterval({ booking: { id: 'CD1-OT' }, input: input('8:00 AM'), nowMs: exp + 1, lock, deps: deps() });
+    assert.equal(later.ok, true, 'an expired offer no longer holds anything');
     await CE.releaseCapacityInterval({ bookingId: 'CD1-OT', dates: [WEEKDAY], lock, deps: deps() });
-    const fin = await reserve('CD1-DR', input('8:00 AM'));
-    assert.equal(fin.ok, true);
+    const accepted = await reserve('CD1-DR', input('8:00 AM'));
+    assert.equal(accepted.ok, true);
+    assert.equal(accepted.record.commitment, 'confirmed');
     const keys = ownKeys(store, 'CD1-DR');
     assert.ok(keys.length && keys.every((k) => k.includes('/booked/')), keys.join());
+    assert.equal((await reserve('CD1-NE', input('8:00 AM'), { commitment: 'offer_hold', expiresAtMs: 0 })).error, 'offer_hold_requires_expiry');
   });
 
   it('refuses finalization when the approved configuration changed after the preview', async () => {
@@ -580,10 +595,10 @@ describe('atomic interval reservation', () => {
     const expected = { approvalVersion: p.resolution.approvalVersion, configFingerprint: p.resolution.configFingerprint };
     const changed = fullSet();
     changed.packages.wash.small = 200;
-    const r = await CE.reserveCapacityInterval({ booking: { id: 'CD1-CF' }, input: input('8:00 AM'), expected, nowMs: NOW.getTime(), lock, deps: { ...deps(), doc: docWith(changed, null, 2) } });
+    const r = await CE.reserveConfirmedInterval({ booking: { id: 'CD1-CF' }, input: input('8:00 AM'), expected, nowMs: NOW.getTime(), lock, deps: { ...deps(), doc: docWith(changed, null, 2) } });
     assert.deepEqual(r, { ok: false, error: 'capacity_config_changed' });
     assert.deepEqual(ownKeys(store, 'CD1-CF'), []);
-    const same = await CE.reserveCapacityInterval({ booking: { id: 'CD1-CF' }, input: input('8:00 AM'), expected, nowMs: NOW.getTime(), lock, deps: deps() });
+    const same = await CE.reserveConfirmedInterval({ booking: { id: 'CD1-CF' }, input: input('8:00 AM'), expected, nowMs: NOW.getTime(), lock, deps: deps() });
     assert.equal(same.ok, true);
   });
 
@@ -604,7 +619,7 @@ describe('atomic interval reservation', () => {
     assert.deepEqual(r, { ok: false, error: 'occupancy_read_failed' });
     delete store.list;
     store.list = async ({ prefix = '' } = {}) => ({ blobs: [...store._data.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key })) });
-    assert.equal((await CE.reserveCapacityInterval({ booking: { id: 'CD1-NL' }, input: input('8:00 AM'), lock: null, deps: deps() })).error, 'capacity_lock_unavailable');
+    assert.equal((await CE.reserveConfirmedInterval({ booking: { id: 'CD1-NL' }, input: input('8:00 AM'), lock: null, deps: deps() })).error, 'capacity_lock_unavailable');
     const pg = CE.createPostgresLock({ prisma: { $transaction: async () => { throw new Error('connection refused'); } } });
     assert.equal((await reserve('CD1-PG2', input('8:00 AM'), { lock: pg })).error, 'capacity_lock_unavailable');
     assert.deepEqual(ownKeys(store, 'CD1-PG2'), []);
@@ -644,6 +659,145 @@ describe('atomic interval reservation', () => {
     const legacy = await SlotIndex.reserveBookedSpan({ id: 'CD1-LG', preferredDate: WEEKDAY, preferredTime: '10:00 AM' }, NOW.getTime(), { config: AVAIL });
     assert.equal(legacy.ok, false);
     assert.equal(legacy.error, 'booking_slot_unavailable');
+  });
+});
+
+/* ------------------------------------- request vs confirmed capacity */
+
+describe('request capacity is separate from confirmed capacity', () => {
+  const doc = docWith(fullSet());
+  const deps = () => ({ doc, availabilityConfig: AVAIL, now: NOW, store });
+  const input = (startTime, pkg = 'wash', cls = 'small') => ({ date: WEEKDAY, startTime, vehicles: [car(pkg, cls)] });
+  const POLICY3 = { maxRequestsPerWindow: 3 };
+  let lock;
+  beforeEach(() => { lock = CE.createMemoryLock(); });
+  const request = (id, t = '8:00 AM', extra = {}) => CE.reserveRequestSlot({ booking: { id }, input: { date: WEEKDAY, startTime: t }, policy: POLICY3, nowMs: NOW.getTime(), lock, deps: deps(), ...extra });
+
+  it('classifies bookings by commercial commitment', () => {
+    assert.equal(CE.commitmentOfBooking({ appointmentStatus: 'pending_review' }), 'requested');
+    assert.equal(CE.commitmentOfBooking({ appointmentStatus: 'confirmed' }), 'confirmed');
+    assert.equal(CE.commitmentOfBooking({ appointmentStatus: 'pending_review', jobStatus: 'assigned' }), 'confirmed');
+    assert.equal(CE.commitmentOfBooking({ isDraft: true }), 'checkout_hold');
+    assert.equal(CE.commitmentOfBooking({ appointmentStatus: 'cancelled' }), null);
+    assert.equal(CE.commitmentOfBooking(null), 'unknown');
+  });
+
+  it('a pending request never occupies the team, even with an unknown duration', async () => {
+    await seedBooking('CD1-PEND', { time: '8:00 AM', status: 'pending_review' });
+    const p = await plan(input('8:00 AM'), doc, { policy: POLICY3 });
+    assert.equal(p.decision, 'fits', 'confirmed capacity ignores pending requests');
+    assert.equal(p.conflicts.length, 0);
+    assert.equal(p.request.activeRequests, 1);
+    assert.equal(p.request.limit, 3);
+    assert.equal(p.request.limitSource, 'booking_policy');
+    assert.equal(p.request.decision, 'request_accepted');
+    assert.equal(p.occupancy.occupants[0].commitment, 'requested');
+    assert.equal(p.occupancy.occupants[0].startMinutes, null, 'no operational interval for a request');
+    const later = await plan(input('2:00 PM'), doc, { policy: POLICY3 });
+    assert.equal(later.decision, 'fits', 'an unknown-duration REQUEST does not block the rest of the day');
+  });
+
+  it('without an active policy the limit is the current slot capacity (today: 1 per window)', async () => {
+    await seedBooking('CD1-P1', { time: '10:00 AM', status: 'pending_review' });
+    const p = await plan(input('10:00 AM'));
+    assert.equal(p.request.limitSource, 'current_slot_capacity');
+    assert.equal(p.request.limit, 1);
+    assert.equal(p.request.decision, 'request_limit_reached');
+  });
+
+  it('a confirmed appointment occupies the team but not a request place', async () => {
+    await seedBooking('CD1-CONF', { time: '8:00 AM', status: 'confirmed', durationMinutes: 60 });
+    const p = await plan(input('8:00 AM'), doc, { policy: POLICY3 });
+    assert.equal(p.decision, 'conflict');
+    assert.equal(p.request.activeRequests, 0);
+    assert.equal(p.request.decision, 'request_accepted', 'customers can still request a committed window');
+  });
+
+  it('accepts requests up to the configured limit and refuses the next', async () => {
+    for (const id of ['CD1-Q1', 'CD1-Q2', 'CD1-Q3']) assert.equal((await request(id)).ok, true, id);
+    const fourth = await request('CD1-Q4');
+    assert.equal(fourth.ok, false);
+    assert.equal(fourth.error, 'request_limit_reached');
+    assert.equal(fourth.limit, 3);
+    assert.equal((await request('CD1-Q5', '10:00 AM')).ok, true, 'another window has its own places');
+  });
+
+  it('never exceeds the limit under concurrent submissions', async () => {
+    const results = await Promise.all(Array.from({ length: 10 }, (_, i) => request(`CD1-CC${i}`)));
+    assert.equal(results.filter((r) => r.ok).length, 3);
+    assert.ok(results.filter((r) => !r.ok).every((r) => r.error === 'request_limit_reached'));
+  });
+
+  it('is idempotent, converts a checkout hold without a second place, and frees places on release', async () => {
+    const exp = NOW.getTime() + 60_000;
+    assert.equal((await request('CD1-H1', '8:00 AM', { state: 'checkout_hold', expiresAtMs: exp })).ok, true);
+    assert.equal((await request('CD1-H1')).ok, true, 'hold → request');
+    assert.equal((await request('CD1-H1')).idempotent, true);
+    assert.equal([...store._data.keys()].filter((k) => k.startsWith(CE.REQUEST_PREFIX) && k.endsWith('/CD1-H1')).length, 1);
+    await request('CD1-H2');
+    await request('CD1-H3');
+    assert.equal((await request('CD1-H4')).error, 'request_limit_reached');
+    assert.equal((await CE.releaseRequestSlot({ bookingId: 'CD1-H2', dates: [WEEKDAY], lock, deps: deps() })).ok, true);
+    assert.equal((await request('CD1-H4')).ok, true, 'a declined or expired request frees its place');
+  });
+
+  it('lets expired checkout holds lapse on their own', async () => {
+    const exp = NOW.getTime() + 1000;
+    await request('CD1-E1', '8:00 AM', { state: 'checkout_hold', expiresAtMs: exp });
+    await request('CD1-E2', '8:00 AM', { state: 'checkout_hold', expiresAtMs: exp });
+    await request('CD1-E3', '8:00 AM', { state: 'checkout_hold', expiresAtMs: exp });
+    const after = await CE.reserveRequestSlot({ booking: { id: 'CD1-E4' }, input: { date: WEEKDAY, startTime: '8:00 AM' }, policy: POLICY3, nowMs: exp + 1, lock, deps: deps() });
+    assert.equal(after.ok, true);
+  });
+
+  it('counts a legacy pending booking and its ledger entry once', async () => {
+    await seedBooking('CD1-LEG', { time: '8:00 AM', status: 'pending_review' });
+    assert.equal((await request('CD1-LEG')).ok, true);
+    const p = await plan(input('8:00 AM'), doc, { policy: POLICY3 });
+    assert.equal(p.request.activeRequests, 1);
+  });
+
+  it('confirming one competing request keeps the others pending and frees only its own place', async () => {
+    for (const id of ['CD1-A', 'CD1-B', 'CD1-C']) {
+      await request(id);
+      bookings.set(id, { id, preferredDate: WEEKDAY, preferredTime: '8:00 AM', appointmentStatus: 'pending_review' });
+    }
+    const conf = await CE.reserveConfirmedInterval({ booking: { id: 'CD1-B' }, input: input('8:00 AM'), nowMs: NOW.getTime(), lock, deps: deps() });
+    assert.equal(conf.ok, true);
+    bookings.get('CD1-B').appointmentStatus = 'confirmed';
+    const p = await plan(input('8:00 AM'), doc, { policy: POLICY3 });
+    assert.equal(p.request.activeRequests, 2, 'A and C stay pending; B is no longer counted twice');
+    assert.equal(p.decision, 'conflict', 'the confirmed commitment is protected');
+    const again = await CE.reserveConfirmedInterval({ booking: { id: 'CD1-C' }, input: input('8:00 AM'), nowMs: NOW.getTime(), lock, deps: deps() });
+    assert.equal(again.error, 'capacity_conflict', 'a second confirmation cannot overlap');
+    assert.ok(ownKeys(store, 'CD1-B').length, 'nothing displaced the confirmed booking');
+  });
+
+  it('fails closed when the request ledger cannot be read', async () => {
+    store.list = async () => { throw new Error('down'); };
+    assert.equal((await request('CD1-RF')).error, 'occupancy_read_failed');
+  });
+});
+
+/* -------------------------------------------------- confirmed schedule */
+
+describe('confirmed schedule', () => {
+  it('shows commitments and offer holds with intervals, buffers and conflicts — never pending requests', async () => {
+    await seedBooking('CD1-S1', { time: '8:00 AM', record: { commitment: 'confirmed', startMinutes: 480, occupiedEndMinutes: 600, serviceMinutes: 90 } });
+    await seedBooking('CD1-S2', { time: '10:00 AM', state: 'draft', expiresAtMs: NOW.getTime() + 60_000, record: { commitment: 'offer_hold', startMinutes: 600, occupiedEndMinutes: 690, serviceMinutes: 60 } });
+    await seedBooking('CD1-S3', { time: '8:00 AM', status: 'pending_review' });
+    await seedBooking('CD1-S4', { time: '8:00 AM', status: 'confirmed', durationMinutes: 60 });
+    const occ = await CE.readDayOccupancy(WEEKDAY, { nowMs: NOW.getTime(), availabilityConfig: AVAIL, capacity: fullSet().capacity });
+    const s = CE.buildConfirmedSchedule(occ, { capacity: fullSet().capacity });
+    assert.equal(s.ok, true);
+    assert.deepEqual(s.confirmed.map((x) => x.commitment), ['confirmed', 'confirmed']);
+    assert.equal(s.offerHolds.length, 1);
+    assert.ok(s.offerHolds[0].expiresAtMs > NOW.getTime());
+    assert.equal(s.pendingRequestsNotShown, 1);
+    assert.ok(!JSON.stringify(s.confirmed).includes('"requested"'));
+    assert.equal(s.conflicts.length, 1, 'two confirmed commitments overlap at 8:00');
+    assert.deepEqual(s.confirmed[0].buffers, { prepCleanupMinutes: 15, travelBufferMinutes: 15 });
+    assert.equal(s.remaining.jobsToday, 3);
   });
 });
 
@@ -736,7 +890,7 @@ describe('runtime isolation', () => {
   it('is referenced only by ops-settings and the gated submit-booking hook', () => {
     const refs = [...walk('netlify/functions'), ...walk('netlify/lib'), ...walk('assets')]
       .filter((f) => f !== 'netlify/lib/capacity-engine.js' && /capacity-engine/.test(read(f)));
-    assert.deepEqual(refs.sort(), ['netlify/functions/ops-settings.js', 'netlify/functions/submit-booking.js']);
+    assert.deepEqual(refs.sort(), ['netlify/functions/ops-settings.js', 'netlify/functions/submit-booking.js', 'netlify/lib/booking-request-groups.js']);
     const src = read('netlify/functions/submit-booking.js');
     const uses = src.split(/\r?\n/).filter((l) => /capacity-engine|shadowCapacityEvaluation|shadowEvaluateBooking/.test(l));
     assert.equal(uses.length, 4, uses.join('\n'));
@@ -779,7 +933,7 @@ describe('cross-instance lock (real PostgreSQL)', { skip: !LOCAL_DB && 'DATABASE
       inside -= 1;
       return origList(opts);
     };
-    const run = (id, t) => CE.reserveCapacityInterval({ booking: { id }, input: { date: WEEKDAY, startTime: t, vehicles: [car('premium', 'truck')] }, nowMs: NOW.getTime(), lock, deps: { doc, availabilityConfig: AVAIL, now: NOW, store } });
+    const run = (id, t) => CE.reserveConfirmedInterval({ booking: { id }, input: { date: WEEKDAY, startTime: t, vehicles: [car('premium', 'truck')] }, nowMs: NOW.getTime(), lock, deps: { doc, availabilityConfig: AVAIL, now: NOW, store } });
     const results = await Promise.all([run('CD1-PG-A', '8:00 AM'), run('CD1-PG-B', '10:00 AM'), run('CD1-PG-C', '8:00 AM')]);
     store.list = origList;
     assert.equal(results.filter((r) => r.ok).length, 1, JSON.stringify(results));
@@ -788,9 +942,16 @@ describe('cross-instance lock (real PostgreSQL)', { skip: !LOCAL_DB && 'DATABASE
 
   it('does not block reservations on different dates', async () => {
     const lock = CE.createPostgresLock({ prisma });
-    const run = (id, date) => CE.reserveCapacityInterval({ booking: { id }, input: { date, startTime: '8:00 AM', vehicles: [car('wash', 'small')] }, nowMs: NOW.getTime(), lock, deps: { doc, availabilityConfig: AVAIL, now: NOW, store } });
+    const run = (id, date) => CE.reserveConfirmedInterval({ booking: { id }, input: { date, startTime: '8:00 AM', vehicles: [car('wash', 'small')] }, nowMs: NOW.getTime(), lock, deps: { doc, availabilityConfig: AVAIL, now: NOW, store } });
     const results = await Promise.all([run('CD1-PG-D', WEEKDAY), run('CD1-PG-E', OPEN_SUNDAY)]);
     assert.ok(results.every((r) => r.ok), JSON.stringify(results));
+  });
+
+  it('enforces the request limit across transactions: exactly N of many win', async () => {
+    const lock = CE.createPostgresLock({ prisma });
+    const run = (id) => CE.reserveRequestSlot({ booking: { id }, input: { date: WEEKDAY, startTime: '12:00 PM' }, policy: { maxRequestsPerWindow: 3 }, nowMs: NOW.getTime(), lock, deps: { availabilityConfig: AVAIL, now: NOW, store } });
+    const results = await Promise.all(Array.from({ length: 8 }, (_, i) => run(`CD1-PGR${i}`)));
+    assert.equal(results.filter((r) => r.ok).length, 3, JSON.stringify(results));
   });
 
   it('releases the lock when the work throws (transaction rollback)', async () => {

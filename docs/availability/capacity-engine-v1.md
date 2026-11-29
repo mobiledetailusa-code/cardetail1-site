@@ -7,6 +7,32 @@ Module: `netlify/lib/capacity-engine.js`. Admin surface: **Owner Studio → Serv
 - Enforcement is unavailable in code: `ENFORCEMENT_AVAILABLE = false`, and `isCapacityEnforcementActive()` always returns false.
 - Smart Auto-Confirmation is neither implemented nor activated.
 
+
+## 0. Revision (2026-11-29): request capacity is separate from confirmed capacity
+
+The owner may accept several **requests** for the same arrival window with one team. The engine keeps three capacities apart:
+
+| Commitment | Source | Request place? | Team time? |
+|---|---|---|---|
+| `checkout_hold` | dated draft or request-ledger hold (expires) | yes | no |
+| `requested` | submitted, not confirmed (`pending_review`), incl. alternative offers awaiting the customer | yes | no |
+| `confirmed` | confirmed, or active or completed field work; or an engine record | no | yes |
+| `offer_hold` | engine record for an alternative time offered to the customer (expires) | no | yes |
+| `unknown` | hold without a readable booking | yes (fail closed) | yes (fail closed) |
+
+**APIs:**
+- `reserveRequestSlot` / `releaseRequestSlot`: request ledger `capacity-request/<date>/<slot>/<state>/<exp>/<id>`, counted per window against `policy.maxRequestsPerWindow`. Without a policy the limit falls back to the current slot capacity.
+- `reserveConfirmedInterval` (commitment `confirmed` or `offer_hold`): reserves the operational interval; confirming frees the booking's request place.
+- `releaseCapacityInterval` / `relocateCapacityInterval`: cover both capacities.
+
+All of them run under the same Postgres day lock with strong reads.
+
+**Consequences:**
+- The unknown-duration rule (occupy until the end of the day) applies only to **confirmed** commitments.
+- `planBookingCapacity` returns `request` (window count, limit and source) next to the confirmation `decision`.
+- The QuickOps grouping contract is in `quickops-grouped-requests.md`.
+
+
 ## 1. Duration calculation
 
 `resolveOperationalDuration(doc, { vehicles, date })` reads **only `doc.approved`** from the Service Duration Manager document. Drafts are never read.
@@ -77,7 +103,7 @@ Manual workflows are not blocked. The preview reports warnings for overlap, unkn
 
 ## 4. Atomic reservation (activation release)
 
-`reserveCapacityInterval` / `releaseCapacityInterval` / `relocateCapacityInterval`:
+`reserveConfirmedInterval` / `releaseCapacityInterval` / `relocateCapacityInterval` (and `reserveRequestSlot` for request places, see §0):
 
 1. **Day lock.** A Postgres transaction holds `pg_advisory_xact_lock(hashtextextended('cd1-capacity-day:<date>'))` for every date involved, taken in sorted order. It is released on commit, rollback or connection loss. Without Postgres the lock is unavailable and the call fails closed.
 2. **Re-resolve and recheck.** Under the lock, the engine reads the current approved configuration. If the `approvalVersion` or `configFingerprint` differ from the preview, it returns `capacity_config_changed`.

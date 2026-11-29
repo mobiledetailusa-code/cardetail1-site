@@ -266,7 +266,7 @@
 
     <section class="panel" id="capacity-preview" aria-labelledby="capacity-preview-title">
       <h2 id="capacity-preview-title" style="margin-top:0;font-size:1rem">Capacity preview — evaluation only</h2>
-      <p class="muted" style="font-size:.82rem;margin-top:0">Single team, one service at a time. Uses approved durations only, plus the bookings already on that day. Nothing is reserved, blocked or confirmed; booking behavior does not change.</p>
+      <p class="muted" style="font-size:.82rem;margin-top:0">Single team, one service at a time. Uses approved durations only. Confirmed commitments occupy the team; pending requests only use request places in their window. Nothing is reserved, blocked or confirmed; booking behavior does not change.</p>
       <div class="row">
         <div><label for="cp-date">Service date</label><input type="date" id="cp-date"></div>
         <div><label for="cp-start">Operational start</label><select id="cp-start"><option>8:00 AM</option><option>10:00 AM</option><option>12:00 PM</option><option>2:00 PM</option><option>4:00 PM</option></select></div>
@@ -896,6 +896,8 @@
       h += '<dt>Occupied interval</dt><dd>' + esc(iv.start || '—') + ' → ' + esc(iv.occupiedEnd || '—') + (iv.cells && iv.cells.length ? ' <span class="muted">(holds ' + esc(iv.cells.join(', ')) + ')</span>' : '') + '</dd>';
       h += '<dt>Estimated completion</dt><dd>' + esc(iv.completion || '—') + '</dd>';
       h += '<dt>Arrival window</dt><dd>' + (iv.arrivalWindowCompatible === false ? '<span class="sd-err">start is outside the window</span>' : iv.arrivalWindowCompatible ? 'compatible' : '—') + '</dd>';
+      var rq = p.request || {};
+      h += '<dt>Requests in this window</dt><dd data-request="' + esc(rq.decision || '') + '">' + (rq.activeRequests === null || rq.activeRequests === undefined ? '—' : esc(String(rq.activeRequests)) + ' of ' + esc(String(rq.limit)) + ' (' + (rq.limitSource === 'booking_policy' ? 'booking policy' : 'current slot capacity') + ')') + ' — ' + (rq.decision === 'request_accepted' ? 'a new request would be accepted' : rq.decision === 'request_limit_reached' ? 'request limit reached' : 'unavailable') + '</dd>';
       h += '<dt>Remaining today</dt><dd>' + esc(String(rem.jobsToday === undefined ? '—' : rem.jobsToday)) + ' job(s) booked'
         + (rem.jobsRemaining !== null && rem.jobsRemaining !== undefined ? ', ' + rem.jobsRemaining + ' more allowed' : '')
         + (rem.serviceMinutesRemaining !== null && rem.serviceMinutesRemaining !== undefined ? ', ' + rem.serviceMinutesRemaining + ' service min left' : '')
@@ -908,7 +910,7 @@
         h += '<div style="margin-top:8px"><strong>Conflicts</strong><ul>' + p.conflicts.map(function (c) { return '<li>' + esc(c.bookingRef) + ' · ' + esc(c.state) + ' · ' + esc(c.start) + ' → ' + esc(c.end) + ' <span class="muted">(' + esc(c.source) + ')</span></li>'; }).join('') + '</ul></div>';
       }
       if (p.occupancy && p.occupancy.ok && p.occupancy.occupants.length) {
-        h += '<div style="margin-top:8px"><strong>Already on this day</strong><ul>' + p.occupancy.occupants.map(function (o) { return '<li>' + esc(o.bookingRef) + ' · ' + esc(o.state) + ' · ' + esc(o.start) + ' → ' + esc(o.end) + ' <span class="muted">(' + esc(o.source) + ')</span></li>'; }).join('') + '</ul></div>';
+        h += '<div style="margin-top:8px"><strong>Already on this day</strong><ul>' + p.occupancy.occupants.map(function (o) { return '<li>' + esc(o.bookingRef) + ' · ' + esc(o.commitment || o.state) + (o.startMinutes === null ? ' · request for ' + esc(o.requestCell || '—') : ' · ' + esc(o.start) + ' → ' + esc(o.end)) + ' <span class="muted">(' + esc(o.source) + ')</span></li>'; }).join('') + '</ul></div>';
       }
       if (p.missing && p.missing.length) {
         h += '<div style="margin-top:8px"><strong class="sd-warn">Missing configuration</strong><ul>' + p.missing.map(function (m) { return '<li>' + esc(m.path) + ' — ' + esc(m.reason) + '</li>'; }).join('') + '</ul></div>';
