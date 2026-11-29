@@ -57,6 +57,34 @@ The full workflow ships in the confirmation and alternative-offer phase, after s
 | Confirmed appointment never moved without consent | offers apply to pending requests only |
 | Failure after acceptance | the offer becomes `acceptance_failed`, the hold is released, the request stays pending and the owner is alerted |
 
+### 3a. Request validity (24 h) versus offer validity (4 h)
+
+- **Request validity:** a request is valid for **24 h** from submission (`requestExpiresAt`, the request ledger expiry).
+- **Offer validity:** an offer is valid for at most **4 h**, and it **never outlives its request**:
+
+  ```
+  offer.expiresAt = holdExpiresAt = min(now + 4 h, requestExpiresAt)
+  ```
+- **Expired request:** a request that has already expired cannot receive an offer (`request_expired`). Acceptance also checks the request expiry.
+- **The offer does not renew the request.** If the request is decided or expires, the offer ends with it.
+- **Declined offer, or "another time":** the request keeps its original expiry.
+
+### 3b. Consistency after partial failure (`acceptOffer`)
+
+| Failure at | Result |
+|---|---|
+| Token, terms or CAS (before capacity) | nothing changes; the offer remains awaiting the customer |
+| Capacity conversion | hold released; booking pending; request place kept |
+| Booking time update | confirmed interval rolled back (`rollbackConfirmedInterval`); booking pending; request place kept |
+| Confirmation (#436) | booking time reverted, confirmed interval rolled back; booking pending at its original request with its request place |
+| A compensation step itself fails | capacity is kept (fail closed: never a moved or confirmed booking without capacity); `reconciliation` is recorded and the owner is alerted |
+| Success | request place freed **once** (`finalizeRequestOrigin`); offer confirmed |
+
+### 3c. Close and replace
+
+- **`closeOffer`** (withdraw, decline, another time, expire) runs the CAS transition and then releases only the hold. It is idempotent.
+- **`replaceOffer`** first marks the previous offer replaced (its link stops working), releases its hold, and only then takes the new hold. A booking never holds two intervals. If the new hold fails, no hold remains.
+
 ## 4. Statuses
 
 | Offer status | QuickOps label |

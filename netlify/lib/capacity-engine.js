@@ -66,6 +66,35 @@ function capacityEngineMode(env = process.env) {
   return { mode: MODES.OFF, enforcement: false, reason: raw ? 'unrecognized_mode' : null };
 }
 
+/**
+ * Owner decisions approved 2026-11-29 for IMPLEMENTATION (not activation).
+ * The Booking Policy Manager (next phase) stores the live, editable policy;
+ * these values are its proposed defaults. Nothing reads them at runtime yet,
+ * and the request limit is always passed in as configuration, never fixed.
+ */
+const APPROVED_POLICY_DECISIONS = Object.freeze({
+  maxRequestsPerWindow: 5,
+  fulfillmentTeams: 1,
+  requestValidityHours: 24,
+  offerValidityHours: 4,
+  offerCapacityHold: true,
+  confirmationMode: 'hybrid',
+  active: false,
+});
+
+/** Policy object for the engine from a decisions record (defaults to the approved one). */
+function policyFromDecisions(decisions = APPROVED_POLICY_DECISIONS) {
+  const n = Number(decisions && decisions.maxRequestsPerWindow);
+  return {
+    maxRequestsPerWindow: Number.isInteger(n) && n >= 1 && n <= 50 ? n : null,
+    requestValidityMs: Math.max(1, Number(decisions && decisions.requestValidityHours) || 24) * 3600 * 1000,
+    offerValidityMs: Math.min(4, Math.max(0.25, Number(decisions && decisions.offerValidityHours) || 4)) * 3600 * 1000,
+    offerCapacityHold: !!(decisions && decisions.offerCapacityHold),
+    confirmationMode: ['manual', 'instant', 'hybrid'].includes(decisions && decisions.confirmationMode) ? decisions.confirmationMode : 'manual',
+    active: false,
+  };
+}
+
 function isCapacityEnforcementActive() {
   return false;
 }
@@ -1020,7 +1049,7 @@ async function releaseRequestSlot({ bookingId, dates, lock, deps = {} }) {
  * changed since the preview. Confirming also frees the booking's request
  * place on that date, so it is never counted twice.
  */
-async function reserveConfirmedInterval({ booking, input, expected = null, commitment = COMMITMENT.CONFIRMED, expiresAtMs = 0, nowMs = Date.now(), lock, deps = {} }) {
+async function reserveConfirmedInterval({ booking, input, expected = null, commitment = COMMITMENT.CONFIRMED, expiresAtMs = 0, keepRequestPlaces = false, nowMs = Date.now(), lock, deps = {} }) {
   const bookingId = String((booking && (booking.id || booking.bookingId)) || '').trim();
   if (!bookingId) return { ok: false, error: 'missing_booking_id' };
   if (commitment !== COMMITMENT.CONFIRMED && commitment !== COMMITMENT.OFFER_HOLD) return { ok: false, error: 'invalid_commitment' };
@@ -1045,7 +1074,9 @@ async function reserveConfirmedInterval({ booking, input, expected = null, commi
       const existingKeys = new Set(existing.map((e) => e.key));
       const recKey = recordKey(date.iso, bookingId);
       const prevRecord = await store.get(recKey, { type: 'json' });
-      const ownRequests = commitment === COMMITMENT.CONFIRMED ? await ownRequestKeysOn(store, date.iso, bookingId) : [];
+      // keepRequestPlaces: an offer acceptance keeps the request place until the
+      // booking itself is confirmed, so a later failure can return to pending.
+      const ownRequests = commitment === COMMITMENT.CONFIRMED && !keepRequestPlaces ? await ownRequestKeysOn(store, date.iso, bookingId) : [];
       if (prevRecord && prevRecord.commitment === commitment && wantedKeys.every((k) => existingKeys.has(k)) && !ownRequests.length
         && prevRecord.startMinutes === fields.occupiedInterval.startMinutes && prevRecord.occupiedEndMinutes === fields.occupiedInterval.occupiedEndMinutes) {
         return { ok: true, idempotent: true, record: prevRecord, fields };
@@ -1114,6 +1145,59 @@ async function releaseCapacityInterval({ bookingId, dates, lock, deps = {} }) {
     });
   } catch (err) {
     return lockFailure(err, id, 'release');
+  }
+}
+
+/**
+ * Compensation after a failed confirmation: remove this booking's confirmed
+ * (or offer-hold) interval keys and engine record on that date. Request places
+ * stay, so the booking returns to a consistent pending request. Idempotent.
+ */
+async function rollbackConfirmedInterval({ bookingId, date, lock, deps = {} }) {
+  const id = String(bookingId || '').trim();
+  const d = availability.isoDateParts(date);
+  if (!id) return { ok: false, error: 'missing_booking_id' };
+  if (!d) return { ok: false, error: 'invalid_date' };
+  if (!lock || typeof lock.withLock !== 'function') return { ok: false, error: 'capacity_lock_unavailable' };
+  try {
+    return await lock.withLock([d.iso], async () => {
+      const store = deps.store || await strongIndexStore();
+      const own = await ownKeysOn(store, d.iso, id);
+      for (const e of own) await store.delete(e.key);
+      await store.delete(recordKey(d.iso, id));
+      if ((await ownKeysOn(store, d.iso, id)).length) return { ok: false, error: 'occupancy_incomplete' };
+      return { ok: true, released: own.length };
+    });
+  } catch (err) {
+    return lockFailure(err, id, 'rollback');
+  }
+}
+
+/**
+ * After a confirmation at a new time succeeded: free the original request
+ * place exactly once (and, on another date, the booking's old index keys and
+ * record there). Idempotent.
+ */
+async function finalizeRequestOrigin({ bookingId, originalDate, newDate, lock, deps = {} }) {
+  const id = String(bookingId || '').trim();
+  const o = availability.isoDateParts(originalDate);
+  const n = availability.isoDateParts(newDate);
+  if (!id) return { ok: false, error: 'missing_booking_id' };
+  if (!o || !n) return { ok: false, error: 'invalid_date' };
+  if (!lock || typeof lock.withLock !== 'function') return { ok: false, error: 'capacity_lock_unavailable' };
+  try {
+    return await lock.withLock([o.iso, n.iso], async () => {
+      const store = deps.store || await strongIndexStore();
+      let released = 0;
+      for (const e of await ownRequestKeysOn(store, o.iso, id)) { await store.delete(e.key); released += 1; }
+      if (o.iso !== n.iso) {
+        for (const e of await ownKeysOn(store, o.iso, id)) { await store.delete(e.key); released += 1; }
+        await store.delete(recordKey(o.iso, id));
+      }
+      return { ok: true, released };
+    });
+  } catch (err) {
+    return lockFailure(err, id, 'finalize_request');
   }
 }
 
@@ -1360,6 +1444,10 @@ module.exports = {
   reserveConfirmedInterval,
   buildConfirmedSchedule,
   releaseOfferHold,
+  rollbackConfirmedInterval,
+  finalizeRequestOrigin,
+  APPROVED_POLICY_DECISIONS,
+  policyFromDecisions,
   requestKey,
   releaseCapacityInterval,
   relocateCapacityInterval,

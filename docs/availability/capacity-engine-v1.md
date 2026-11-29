@@ -27,6 +27,19 @@ The owner may accept several **requests** for the same arrival window with one t
 
 All of them run under the same Postgres day lock with strong reads.
 
+**Owner decisions approved for implementation (not activation)** (`APPROVED_POLICY_DECISIONS`, applied through `policyFromDecisions()`):
+
+| Decision | Value |
+|---|---|
+| Max active pending requests per arrival window | 5 |
+| Fulfillment teams | 1 |
+| Request validity | 24 h |
+| Offer validity | 4 h |
+| Offer capacity hold | enabled |
+| Confirmation mode | hybrid |
+
+These values are the proposed defaults for the Booking Policy Manager. Nothing reads them at runtime yet, and the request limit is always passed in as configuration.
+
 **Consequences:**
 - The unknown-duration rule (occupy until the end of the day) applies only to **confirmed** commitments.
 - `planBookingCapacity` returns `request` (window count, limit and source) next to the confirmation `decision`.

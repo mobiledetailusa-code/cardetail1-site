@@ -216,7 +216,7 @@ function transitionOffer(offer, event, { by = 'system', now = new Date(), extra 
  * Terms (price, quote version, service fingerprint) are frozen in the offer:
  * acceptance changes the time only.
  */
-function createOffer({ booking, proposed, holdMs = OFFER_HOLD_MAX_MS, by = 'owner', now = new Date(), existingOffers = [], configFingerprint = null, approvalVersion = null }) {
+function createOffer({ booking, proposed, holdMs = OFFER_HOLD_MAX_MS, by = 'owner', now = new Date(), existingOffers = [], configFingerprint = null, approvalVersion = null, requestExpiresAt = null }) {
   const commitment = CE.commitmentOfBooking(booking);
   if (commitment === 'confirmed') return { ok: false, error: 'confirmed_booking_requires_customer_reschedule' };
   if (commitment !== 'requested') return { ok: false, error: 'booking_not_pending' };
@@ -227,6 +227,12 @@ function createOffer({ booking, proposed, holdMs = OFFER_HOLD_MAX_MS, by = 'owne
   const active = (existingOffers || []).filter((o) => o && ACTIVE.has(o.status));
   if (active.length) return { ok: false, error: 'active_offer_exists', activeOfferId: active[0].offerId };
   const ms = Math.max(15 * 60 * 1000, Math.min(OFFER_HOLD_MAX_MS, Number(holdMs) || OFFER_HOLD_MAX_MS));
+  // An offer never extends the request: it expires at the earlier of its own
+  // validity (≤ 4 h) and the request's validity (24 h from submission).
+  const reqExpRaw = requestExpiresAt || (booking && booking.requestExpiresAt) || null;
+  const reqExpMs = reqExpRaw ? Date.parse(reqExpRaw) : NaN;
+  if (Number.isFinite(reqExpMs) && reqExpMs <= now.getTime()) return { ok: false, error: 'request_expired' };
+  const expiresMs = Number.isFinite(reqExpMs) ? Math.min(now.getTime() + ms, reqExpMs) : now.getTime() + ms;
   const { token, tokenHash } = mintOfferToken();
   const atIso = now.toISOString();
   const bookingId = String(booking.id || booking.bookingId);
@@ -241,8 +247,9 @@ function createOffer({ booking, proposed, holdMs = OFFER_HOLD_MAX_MS, by = 'owne
     proposed: slot,
     terms: termsOf(booking),
     capacity: { configFingerprint, approvalVersion },
-    holdExpiresAt: new Date(now.getTime() + ms).toISOString(),
-    expiresAt: new Date(now.getTime() + ms).toISOString(),
+    holdExpiresAt: new Date(expiresMs).toISOString(),
+    expiresAt: new Date(expiresMs).toISOString(),
+    requestExpiresAt: Number.isFinite(reqExpMs) ? new Date(reqExpMs).toISOString() : null,
     createdAt: atIso,
     createdBy: by,
     updatedAt: atIso,
@@ -342,19 +349,74 @@ async function releaseOfferInterval({ offer, lock, deps = {} }) {
 }
 
 /**
- * Customer acceptance, end to end (phase 2 endpoint calls this). Order:
- *   1. token: valid, unexpired, unconsumed; offer awaiting the customer
- *   2. terms: price, quote version and service unchanged since the offer
- *   3. offer → accepted + token consumed, via CAS (the single-use point;
- *      a concurrent second accept loses here and returns idempotently)
- *   4. capacity: offer_hold → confirmed under the day lock (relocate frees
- *      the original request place, even on another date)
- *   5. booking: requested date / time / window move to the offer, the
- *      original request is preserved
+ * Close an offer without acceptance (withdraw, decline, request another time,
+ * expire): CAS the transition, then release only its hold. Idempotent; a
+ * repeated close neither fails nor releases anything twice.
+ */
+async function closeOffer({ offerId, event, by = 'system', now = new Date(), lock, deps }) {
+  const d = deps || {};
+  if (!['withdraw', 'decline', 'request_another_time', 'expire'].includes(event)) return { ok: false, error: 'invalid_close_event' };
+  const loaded = await d.loadOffer(offerId);
+  if (!loaded || !loaded.offer) return { ok: false, error: 'offer_not_found' };
+  const t = transitionOffer(loaded.offer, event, { by, now });
+  if (!t.ok) return t;
+  if (!t.idempotent) {
+    const saved = await d.saveOffer(t.offer, { expectedVersion: loaded.offer.version });
+    if (!saved || !saved.ok) return { ok: false, error: 'offer_conflict' };
+  }
+  const released = await releaseOfferInterval({ offer: t.offer, lock, deps: d.capacityDeps || {} });
+  if (!released.ok) return { ok: false, error: released.error, status: t.offer.status, holdReleased: false };
+  return { ok: true, idempotent: !!t.idempotent, status: t.offer.status, notifications: t.idempotent ? [] : notificationPlan(t.offer, event) };
+}
+
+/**
+ * Replace the active offer with a new alternative. The previous offer is
+ * marked replaced (its link stops working) and its hold released BEFORE the
+ * new hold is taken, so a booking never holds two intervals. If the new hold
+ * fails, no hold remains and the request stays pending.
+ */
+async function replaceOffer({ previousOfferId, booking, proposed, by = 'owner', now = new Date(), lock, deps }) {
+  const d = deps || {};
+  const loaded = await d.loadOffer(previousOfferId);
+  if (!loaded || !loaded.offer) return { ok: false, error: 'offer_not_found' };
+  const prev = loaded.offer;
+  const created = createOffer({ booking, proposed, by, now, existingOffers: [], configFingerprint: prev.capacity && prev.capacity.configFingerprint, approvalVersion: prev.capacity && prev.capacity.approvalVersion, requestExpiresAt: prev.requestExpiresAt });
+  if (!created.ok) return created;
+  const replaced = transitionOffer(prev, 'replace', { by, now, extra: { replacedBy: created.offer.offerId } });
+  if (!replaced.ok) return replaced;
+  const saved = await d.saveOffer(replaced.offer, { expectedVersion: prev.version });
+  if (!saved || !saved.ok) return { ok: false, error: 'offer_conflict' };
+  const released = await releaseOfferInterval({ offer: replaced.offer, lock, deps: d.capacityDeps || {} });
+  if (!released.ok) return { ok: false, error: released.error };
+  const held = await holdOfferInterval({ booking, offer: created.offer, lock, deps: d.capacityDeps || {}, nowMs: now.getTime() });
+  if (!held.ok) return { ok: false, error: held.error, previousStatus: replaced.offer.status };
+  const stored = await d.saveNewOffer(created.offer);
+  if (!stored || !stored.ok) {
+    await releaseOfferInterval({ offer: created.offer, lock, deps: d.capacityDeps || {} });
+    return { ok: false, error: 'offer_store_failed' };
+  }
+  return { ok: true, offer: created.offer, token: created.token };
+}
+
+/**
+ * Customer acceptance, end to end (the phase 2 endpoint calls this).
+ *   1. token valid, unexpired, unconsumed; offer awaiting the customer
+ *   2. terms (price, quote version, service) unchanged since the offer
+ *   3. offer → accepted + token consumed via CAS: the single-use point; a
+ *      concurrent or repeated accept returns idempotently and does nothing
+ *   4. capacity: offer_hold → confirmed under the day lock; the original
+ *      request place is KEPT until step 6 succeeds
+ *   5. booking: requested time moves to the offer (original preserved)
  *   6. confirm through the single #436 path (booking-confirm.confirmAppointment)
- *   7. offer → confirmed; owner + customer notifications via idempotency keys
- * A failure after step 3 marks the offer acceptance_failed, releases the
- * hold, keeps the request pending and alerts the owner. Nothing confirms twice.
+ *   7. free the original request place exactly once; offer → confirmed
+ *
+ * Partial failure always converges to a consistent state:
+ *   - before step 4 succeeds: hold released; booking pending, request place kept
+ *   - step 5 or 6 fails: booking time reverted, confirmed interval rolled back;
+ *     booking pending at its original request with its request place
+ *   - a compensation that cannot complete keeps the confirmed capacity (fail
+ *     closed, never a confirmed booking without capacity), records
+ *     `reconciliation` on the offer and alerts the owner.
  */
 async function acceptOffer({ offerId, presentedToken, now = new Date(), lock, deps }) {
   const d = deps || {};
@@ -366,6 +428,7 @@ async function acceptOffer({ offerId, presentedToken, now = new Date(), lock, de
   if (offer.decision === 'accepted' && tokenMatches(offer, presentedToken)) return { ok: true, idempotent: true, status: offer.status };
   const tok = verifyOfferToken(offer, presentedToken, nowMs);
   if (!tok.ok) return tok;
+  if (offer.requestExpiresAt && !(Date.parse(offer.requestExpiresAt) > nowMs)) return { ok: false, error: 'request_expired' };
   const booking = await d.loadBooking(offer.bookingId);
   if (!booking) return { ok: false, error: 'booking_not_found' };
   const terms = termsOf(booking);
@@ -381,31 +444,50 @@ async function acceptOffer({ offerId, presentedToken, now = new Date(), lock, de
     return { ok: false, error: 'offer_conflict' };
   }
   let current = accepted.offer;
-  const fail = async (error) => {
-    const f = transitionOffer(current, 'acceptance_failed', { by: 'system', now, extra: { error } });
-    if (f.ok) { current = f.offer; await d.saveOffer(current, { expectedVersion: f.offer.version - 1 }); }
-    await releaseOfferInterval({ offer: current, lock, deps: d.capacityDeps || {} });
-    return { ok: false, error, notifications: notificationPlan(current, 'acceptance_failed') };
-  };
+  const capDeps = d.capacityDeps || {};
   const original = offer.original || originalRequestOf(booking);
-  const moved = await CE.relocateCapacityInterval({
+  const proposedDate = offer.proposed.date;
+
+  const fail = async (error, { capacityConverted, timeMoved }) => {
+    let reconciliation = null;
+    if (timeMoved) {
+      const reverted = d.revertAcceptedTime ? await d.revertAcceptedTime({ bookingId: offer.bookingId, original, offerId: offer.offerId }) : null;
+      if (!reverted || !reverted.ok) reconciliation = 'booking_time_moved_not_confirmed';
+    }
+    if (capacityConverted && !reconciliation) {
+      const rb = await CE.rollbackConfirmedInterval({ bookingId: offer.bookingId, date: proposedDate, lock, deps: capDeps });
+      if (!rb.ok) reconciliation = 'confirmed_capacity_not_released';
+    }
+    if (!capacityConverted) await releaseOfferInterval({ offer: current, lock, deps: capDeps });
+    const f = transitionOffer(current, 'acceptance_failed', { by: 'system', now, extra: { error, reconciliation } });
+    if (f.ok) {
+      const next = { ...f.offer, reconciliation };
+      await d.saveOffer(next, { expectedVersion: current.version });
+      current = next;
+    }
+    return { ok: false, error, reconciliation, notifications: notificationPlan(current, 'acceptance_failed') };
+  };
+
+  const reserved = await CE.reserveConfirmedInterval({
     booking,
-    previousDate: original.date,
-    input: { date: offer.proposed.date, startTime: offer.proposed.startTime, arrivalWindow: offer.proposed.arrivalWindow, vehicles: vehiclesOf(booking) },
+    input: { date: proposedDate, startTime: offer.proposed.startTime, arrivalWindow: offer.proposed.arrivalWindow, vehicles: vehiclesOf(booking) },
     expected: offer.capacity && offer.capacity.configFingerprint ? { approvalVersion: offer.capacity.approvalVersion, configFingerprint: offer.capacity.configFingerprint } : null,
+    commitment: 'confirmed',
+    keepRequestPlaces: true,
     nowMs,
     lock,
-    deps: d.capacityDeps || {},
+    deps: capDeps,
   });
-  if (!moved.ok) return fail(moved.error || 'capacity_unavailable');
+  if (!reserved.ok) return fail(reserved.error || 'capacity_unavailable', { capacityConverted: false, timeMoved: false });
   const applied = await d.applyAcceptedTime({ bookingId: offer.bookingId, original, proposed: offer.proposed, offerId: offer.offerId });
-  if (!applied || !applied.ok) return fail('booking_update_failed');
+  if (!applied || !applied.ok) return fail('booking_update_failed', { capacityConverted: true, timeMoved: false });
   const confirmed = await d.confirmAppointment({ bookingId: offer.bookingId, by: 'customer_offer_acceptance', source: 'alternative_offer' });
-  if (!confirmed || !confirmed.ok) return fail(confirmed && confirmed.error ? confirmed.error : 'confirm_failed');
-  const done = transitionOffer(current, 'confirm_done', { by: 'system', now });
+  if (!confirmed || !confirmed.ok) return fail(confirmed && confirmed.error ? confirmed.error : 'confirm_failed', { capacityConverted: true, timeMoved: true });
+  const origin = await CE.finalizeRequestOrigin({ bookingId: offer.bookingId, originalDate: original.date, newDate: proposedDate, lock, deps: capDeps });
+  const done = transitionOffer(current, 'confirm_done', { by: 'system', now, extra: origin.ok ? {} : { requestPlaceCleanup: 'pending' } });
+  await d.saveOffer(done.offer, { expectedVersion: current.version });
   current = done.offer;
-  await d.saveOffer(current, { expectedVersion: current.version - 1 });
-  return { ok: true, idempotent: false, status: current.status, notifications: notificationPlan(current, 'confirm_done'), confirmedNotice: confirmed.noticeStatus || null };
+  return { ok: true, idempotent: false, status: current.status, requestPlaceReleased: origin.ok, notifications: notificationPlan(current, 'confirm_done'), confirmedNotice: confirmed.noticeStatus || null };
 }
 
 /* ------------------------------------------------ compatible alternatives */
@@ -470,5 +552,7 @@ module.exports = {
   holdOfferInterval,
   releaseOfferInterval,
   acceptOffer,
+  closeOffer,
+  replaceOffer,
   findCompatibleAlternatives,
 };

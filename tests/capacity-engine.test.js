@@ -773,6 +773,45 @@ describe('request capacity is separate from confirmed capacity', () => {
     assert.ok(ownKeys(store, 'CD1-B').length, 'nothing displaced the confirmed booking');
   });
 
+  it('approved policy: 5 requests per window accepted, the 6th refused, duplicates free, limit configurable', async () => {
+    const policy = CE.policyFromDecisions();
+    assert.equal(policy.maxRequestsPerWindow, 5);
+    assert.equal(policy.active, false, 'approved for implementation, not active');
+    const req = (id) => CE.reserveRequestSlot({ booking: { id }, input: { date: WEEKDAY, startTime: '10:00 AM' }, policy, nowMs: NOW.getTime(), lock, deps: deps() });
+    for (let i = 1; i <= 5; i += 1) assert.equal((await req(`CD1-AP${i}`)).ok, true, `customer ${i}`);
+    assert.equal((await req('CD1-AP1')).idempotent, true, 'a duplicate submission uses no extra place');
+    const sixth = await req('CD1-AP6');
+    assert.equal(sixth.error, 'request_limit_reached');
+    assert.equal(sixth.limit, 5);
+    const p = await plan(input('10:00 AM'), doc, { policy });
+    assert.equal(p.request.activeRequests, 5);
+    assert.equal(p.decision, 'fits', 'five pending requests use no confirmed capacity');
+    const two = CE.policyFromDecisions({ ...CE.APPROVED_POLICY_DECISIONS, maxRequestsPerWindow: 2 });
+    assert.equal(two.maxRequestsPerWindow, 2, 'the limit is configuration, not a constant');
+    assert.equal((await CE.reserveRequestSlot({ booking: { id: 'CD1-OTHER' }, input: { date: WEEKDAY, startTime: '12:00 PM' }, policy: two, nowMs: NOW.getTime(), lock, deps: deps() })).ok, true);
+  });
+
+  it('approved policy: confirmation frees the request place exactly once', async () => {
+    const policy = CE.policyFromDecisions();
+    const req = (id) => CE.reserveRequestSlot({ booking: { id }, input: { date: WEEKDAY, startTime: '8:00 AM' }, policy, nowMs: NOW.getTime(), lock, deps: deps() });
+    for (let i = 1; i <= 5; i += 1) {
+      const id = `CD1-CR${i}`;
+      await req(id);
+      bookings.set(id, { id, preferredDate: WEEKDAY, preferredTime: '8:00 AM', appointmentStatus: 'pending_review' });
+    }
+    assert.equal((await req('CD1-CR6')).error, 'request_limit_reached');
+    const c1 = await CE.reserveConfirmedInterval({ booking: { id: 'CD1-CR3' }, input: input('8:00 AM'), nowMs: NOW.getTime(), lock, deps: deps() });
+    assert.equal(c1.ok, true);
+    bookings.get('CD1-CR3').appointmentStatus = 'confirmed';
+    const c2 = await CE.reserveConfirmedInterval({ booking: { id: 'CD1-CR3' }, input: input('8:00 AM'), nowMs: NOW.getTime(), lock, deps: deps() });
+    assert.equal(c2.idempotent, true, 'a repeated confirmation is a no-op');
+    assert.equal((await plan(input('8:00 AM'), doc, { policy })).request.activeRequests, 4, 'freed once, not twice');
+    assert.equal((await req('CD1-CR6')).ok, true, 'exactly one new place opened');
+    assert.equal((await req('CD1-CR7')).error, 'request_limit_reached');
+    const overlap = await CE.reserveConfirmedInterval({ booking: { id: 'CD1-CR1' }, input: input('8:00 AM'), nowMs: NOW.getTime(), lock, deps: deps() });
+    assert.equal(overlap.error, 'capacity_conflict', 'one team: no second overlapping confirmation');
+  });
+
   it('fails closed when the request ledger cannot be read', async () => {
     store.list = async () => { throw new Error('down'); };
     assert.equal((await request('CD1-RF')).error, 'occupancy_read_failed');
@@ -952,6 +991,26 @@ describe('cross-instance lock (real PostgreSQL)', { skip: !LOCAL_DB && 'DATABASE
     const run = (id) => CE.reserveRequestSlot({ booking: { id }, input: { date: WEEKDAY, startTime: '12:00 PM' }, policy: { maxRequestsPerWindow: 3 }, nowMs: NOW.getTime(), lock, deps: { availabilityConfig: AVAIL, now: NOW, store } });
     const results = await Promise.all(Array.from({ length: 8 }, (_, i) => run(`CD1-PGR${i}`)));
     assert.equal(results.filter((r) => r.ok).length, 3, JSON.stringify(results));
+  });
+
+  it('approved policy on PostgreSQL: 5 sequential accepted, 6th refused, 8 concurrent → exactly 5, confirmation frees one place', async () => {
+    const lock = CE.createPostgresLock({ prisma });
+    const policy = CE.policyFromDecisions();
+    const deps = { doc, availabilityConfig: AVAIL, now: NOW, store };
+    const req = (id, t) => CE.reserveRequestSlot({ booking: { id }, input: { date: WEEKDAY, startTime: t }, policy, nowMs: NOW.getTime(), lock, deps });
+    for (let i = 1; i <= 5; i += 1) assert.equal((await req(`CD1-PS${i}`, '8:00 AM')).ok, true);
+    assert.equal((await req('CD1-PS6', '8:00 AM')).error, 'request_limit_reached');
+    assert.equal((await req('CD1-PS1', '8:00 AM')).idempotent, true);
+    const burst = await Promise.all(Array.from({ length: 8 }, (_, i) => req(`CD1-PB${i}`, '2:00 PM')));
+    assert.equal(burst.filter((r) => r.ok).length, 5, JSON.stringify(burst));
+    for (let i = 1; i <= 5; i += 1) bookings.set(`CD1-PS${i}`, { id: `CD1-PS${i}`, preferredDate: WEEKDAY, preferredTime: '8:00 AM', appointmentStatus: 'pending_review' });
+    const plan8 = await CE.planBookingCapacity({ date: WEEKDAY, startTime: '8:00 AM', vehicles: [car('wash', 'small')] }, { ...deps, policy, nowMs: NOW.getTime() });
+    assert.equal(plan8.decision, 'fits', 'pending requests use no confirmed capacity');
+    const conf = await Promise.all([1, 2].map(() => CE.reserveConfirmedInterval({ booking: { id: 'CD1-PS2' }, input: { date: WEEKDAY, startTime: '8:00 AM', vehicles: [car('wash', 'small')] }, nowMs: NOW.getTime(), lock, deps })));
+    assert.ok(conf.every((r) => r.ok));
+    assert.equal(conf.filter((r) => r.idempotent).length, 1, 'a concurrent repeat confirms once');
+    const after = await Promise.all(['CD1-PN1', 'CD1-PN2'].map((id) => req(id, '8:00 AM')));
+    assert.equal(after.filter((r) => r.ok).length, 1, 'exactly one place was freed');
   });
 
   it('releases the lock when the work throws (transaction rollback)', async () => {

@@ -363,14 +363,104 @@ describe('customer acceptance (orchestration with injected dependencies)', () =>
     assert.equal(offers.get(offer.offerId).status, 'awaiting_customer');
   });
 
-  it('a failure after acceptance marks it failed, releases the hold, keeps the request pending, alerts the owner', async () => {
+  const slotKeysOn = (id, date) => ownKeys(id).filter((k) => k.startsWith(`${date}/`));
+  const ledgerOn = (id, date) => ownKeys(id).filter((k) => k.startsWith(`${CE.REQUEST_PREFIX}${date}/`));
+  const revert = { revertAcceptedTime: async ({ bookingId, original }) => {
+    const b = bookings.get(bookingId);
+    bookings.set(bookingId, { ...b, preferredDate: original.date, preferredTime: original.startTime, preferredArrivalWindow: original.arrivalWindow });
+    return { ok: true };
+  } };
+
+  it('a confirmation failure rolls back to a consistent pending request (no orphan capacity)', async () => {
     const { offer, token, booking } = await sentOffer('CD1-AC4');
-    const r = await O.acceptOffer({ offerId: offer.offerId, presentedToken: token, now: NOW, lock, deps: deps({ confirmAppointment: async () => ({ ok: false, error: 'confirm_failed' }) }) });
+    const r = await O.acceptOffer({ offerId: offer.offerId, presentedToken: token, now: NOW, lock, deps: deps({ ...revert, confirmAppointment: async () => ({ ok: false, error: 'confirm_failed' }) }) });
     assert.equal(r.ok, false);
     assert.equal(r.error, 'confirm_failed');
+    assert.equal(r.reconciliation, null);
     assert.equal(offers.get(offer.offerId).status, 'acceptance_failed');
     assert.deepEqual(r.notifications.map((n) => n.template), ['offer_acceptance_failed']);
-    assert.ok(!ownKeys(booking.id).some((k) => k.includes('/draft/')), 'no hold left behind');
+    assert.deepEqual(slotKeysOn(booking.id, NEXT), [], 'no confirmed interval and no hold left on the offered date');
+    assert.equal(store._data.has(CE.recordKey(NEXT, booking.id)), false);
+    assert.equal(ledgerOn(booking.id, DATE).length, 1, 'original request place intact');
+    const b = bookings.get(booking.id);
+    assert.equal(b.preferredDate, DATE, 'booking time reverted');
+    assert.equal(CE.commitmentOfBooking(b), 'requested');
+  });
+
+  it('a booking-update failure rolls the confirmed interval back', async () => {
+    const { offer, token, booking } = await sentOffer('CD1-AC5');
+    const r = await O.acceptOffer({ offerId: offer.offerId, presentedToken: token, now: NOW, lock, deps: deps({ applyAcceptedTime: async () => ({ ok: false }) }) });
+    assert.equal(r.error, 'booking_update_failed');
+    assert.deepEqual(slotKeysOn(booking.id, NEXT), []);
+    assert.equal(ledgerOn(booking.id, DATE).length, 1);
+    assert.equal(confirmCalls, 0);
+  });
+
+  it('when compensation cannot complete, capacity stays (fail closed) and reconciliation is flagged', async () => {
+    const { offer, token, booking } = await sentOffer('CD1-AC6');
+    const r = await O.acceptOffer({ offerId: offer.offerId, presentedToken: token, now: NOW, lock, deps: deps({ revertAcceptedTime: async () => ({ ok: false }), confirmAppointment: async () => ({ ok: false, error: 'confirm_failed' }) }) });
+    assert.equal(r.reconciliation, 'booking_time_moved_not_confirmed');
+    assert.equal(offers.get(offer.offerId).reconciliation, 'booking_time_moved_not_confirmed');
+    assert.ok(slotKeysOn(booking.id, NEXT).some((k) => k.includes('/booked/')), 'never a moved booking without held capacity');
+    assert.deepEqual(r.notifications.map((n) => n.template), ['offer_acceptance_failed']);
+  });
+
+  it('releases the original request place exactly once, also for a same-day alternative', async () => {
+    const { offer, token, booking } = await sentOffer('CD1-AC7', { date: DATE, startTime: '12:00 PM' });
+    const r = await O.acceptOffer({ offerId: offer.offerId, presentedToken: token, now: NOW, lock, deps: deps() });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.requestPlaceReleased, true);
+    assert.deepEqual(ledgerOn(booking.id, DATE), []);
+    assert.deepEqual(slotKeysOn(booking.id, DATE).map((k) => k.split('/').slice(1, 3).join('/')), ['12:00 PM/booked']);
+    const again = await O.acceptOffer({ offerId: offer.offerId, presentedToken: token, now: NOW, lock, deps: deps() });
+    assert.equal(again.idempotent, true);
+    assert.equal(confirmCalls, 1);
+  });
+
+  it('withdraw, decline, another-time and expiry release the hold and keep the request place (idempotent)', async () => {
+    for (const [id, event, needsSend] of [['CD1-CL1', 'withdraw', false], ['CD1-CL2', 'decline', true], ['CD1-CL3', 'request_another_time', true], ['CD1-CL4', 'expire', true]]) {
+      const b = pending(id);
+      bookings.set(id, b);
+      await CE.reserveRequestSlot({ booking: b, input: { date: DATE, startTime: '8:00 AM' }, policy: { maxRequestsPerWindow: 5 }, nowMs: NOW.getTime(), lock, deps: capDeps() });
+      const created = O.createOffer({ booking: b, proposed: { date: NEXT, startTime: id === 'CD1-CL1' ? '8:00 AM' : id === 'CD1-CL2' ? '10:00 AM' : id === 'CD1-CL3' ? '12:00 PM' : '2:00 PM' }, now: NOW });
+      await O.holdOfferInterval({ booking: b, offer: created.offer, lock, deps: capDeps(), nowMs: NOW.getTime() });
+      const stored = needsSend ? O.transitionOffer(created.offer, 'send', { now: NOW }).offer : created.offer;
+      offers.set(stored.offerId, stored);
+      assert.equal(slotKeysOn(id, NEXT).length > 0, true, `${event}: hold taken`);
+      const r = await O.closeOffer({ offerId: stored.offerId, event, by: event === 'withdraw' || event === 'expire' ? 'owner' : 'customer', now: NOW, lock, deps: deps() });
+      assert.equal(r.ok, true, `${event}: ${JSON.stringify(r)}`);
+      assert.deepEqual(slotKeysOn(id, NEXT), [], `${event}: hold released`);
+      assert.equal(ledgerOn(id, DATE).length, 1, `${event}: request place kept`);
+      const again = await O.closeOffer({ offerId: stored.offerId, event, now: NOW, lock, deps: deps() });
+      assert.equal(again.idempotent, true);
+      assert.deepEqual(again.notifications, []);
+    }
+  });
+
+  it('replacing an offer never leaves two holds, even across dates', async () => {
+    const { offer, token, booking } = await sentOffer('CD1-RP1', { date: NEXT, startTime: '10:00 AM' });
+    let newOffers = [];
+    const r = await O.replaceOffer({ previousOfferId: offer.offerId, booking, proposed: { date: DATE, startTime: '2:00 PM' }, now: NOW, lock, deps: deps({ saveNewOffer: async (o) => { newOffers.push(o); offers.set(o.offerId, o); return { ok: true }; } }) });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual(slotKeysOn(booking.id, NEXT), [], 'old hold released');
+    assert.deepEqual(slotKeysOn(booking.id, DATE).filter((k) => k.includes('/draft/')).map((k) => k.split('/')[1]), ['2:00 PM'], 'exactly one hold');
+    assert.equal(offers.get(offer.offerId).status, 'replaced');
+    assert.equal(O.verifyOfferToken(offers.get(offer.offerId), token, NOW.getTime()).error, 'token_used', 'old link stops working');
+    assert.equal(newOffers.length, 1);
+    await CE.reserveConfirmedInterval({ booking: { id: 'CD1-BLK' }, input: { date: NEXT, startTime: '8:00 AM', vehicles: booking.vehicles }, nowMs: NOW.getTime(), lock, deps: capDeps() });
+    const blocked = await O.replaceOffer({ previousOfferId: r.offer.offerId, booking, proposed: { date: NEXT, startTime: '8:00 AM' }, now: NOW, lock, deps: deps({ saveNewOffer: async () => ({ ok: true }) }) });
+    assert.equal(blocked.error, 'capacity_conflict');
+    assert.equal(ownKeys(booking.id).filter((k) => k.includes('/draft/')).length, 0, 'a failed replacement leaves no hold at all');
+  });
+
+  it('never extends the 24 h request through a 4 h offer', async () => {
+    const b = pending('CD1-EXP', { requestExpiresAt: new Date(NOW.getTime() + 2 * H).toISOString() });
+    const c = O.createOffer({ booking: b, proposed: { date: NEXT, startTime: '10:00 AM' }, now: NOW });
+    assert.equal(c.offer.expiresAt, b.requestExpiresAt, 'offer ends with the request');
+    assert.equal(c.offer.holdExpiresAt, b.requestExpiresAt);
+    const full = O.createOffer({ booking: pending('CD1-EXQ', { requestExpiresAt: new Date(NOW.getTime() + 20 * H).toISOString() }), proposed: { date: NEXT, startTime: '10:00 AM' }, now: NOW });
+    assert.equal(Date.parse(full.offer.expiresAt) - NOW.getTime(), 4 * H);
+    assert.equal(O.createOffer({ booking: pending('CD1-EXR', { requestExpiresAt: new Date(NOW.getTime() - 1).toISOString() }), proposed: { date: NEXT, startTime: '10:00 AM' }, now: NOW }).error, 'request_expired');
   });
 });
 
