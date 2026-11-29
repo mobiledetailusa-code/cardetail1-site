@@ -1118,6 +1118,32 @@ async function releaseCapacityInterval({ bookingId, dates, lock, deps = {} }) {
 }
 
 /**
+ * Withdrawn / declined / expired alternative offer: remove ONLY this booking's
+ * offer-hold keys and record on the offered date. Its request place and any
+ * confirmed occupancy stay untouched. Idempotent.
+ */
+async function releaseOfferHold({ bookingId, date, lock, deps = {} }) {
+  const id = String(bookingId || '').trim();
+  const d = availability.isoDateParts(date);
+  if (!id) return { ok: false, error: 'missing_booking_id' };
+  if (!d) return { ok: false, error: 'invalid_date' };
+  if (!lock || typeof lock.withLock !== 'function') return { ok: false, error: 'capacity_lock_unavailable' };
+  try {
+    return await lock.withLock([d.iso], async () => {
+      const store = deps.store || await strongIndexStore();
+      const rec = await store.get(recordKey(d.iso, id), { type: 'json' });
+      if (rec && rec.commitment && rec.commitment !== COMMITMENT.OFFER_HOLD) return { ok: true, released: 0, kept: rec.commitment };
+      const holds = (await ownKeysOn(store, d.iso, id)).filter((e) => e.state === SlotIndex.STATE_DRAFT);
+      for (const e of holds) await store.delete(e.key);
+      if (rec) await store.delete(recordKey(d.iso, id));
+      return { ok: true, released: holds.length };
+    });
+  } catch (err) {
+    return lockFailure(err, id, 'offer_release');
+  }
+}
+
+/**
  * Reschedule a confirmed commitment, or accept an alternative offer on another
  * date: reserve the new interval first (the old one is excluded as the same
  * booking), then drop the old keys, record and request place. A failure keeps
@@ -1251,7 +1277,7 @@ async function shadowEvaluateBooking(booking, deps = {}) {
 
 /* ------------------------------------------------------- admin action */
 
-const CAPACITY_ACTIONS = Object.freeze(['preview_capacity', 'preview_request_groups', 'preview_confirmed_schedule']);
+const CAPACITY_ACTIONS = Object.freeze(['preview_capacity', 'preview_request_groups', 'preview_confirmed_schedule', 'preview_alternative_times']);
 
 /** ops-settings action: read-only capacity preview. Auth and origin are checked by the caller. */
 async function capacityAction(action, body = {}, deps = {}) {
@@ -1269,6 +1295,23 @@ async function capacityAction(action, body = {}, deps = {}) {
     availabilityConfig = loaded.config;
   } catch {
     return { statusCode: 503, body: { ok: false, error: 'availability_read_failed', userMessage: 'Availability could not be read. No capacity is assumed.' } };
+  }
+  if (action === 'preview_alternative_times') {
+    const id = String(body.bookingId || '').trim();
+    if (!id) return { statusCode: 400, body: { ok: false, error: 'missing_booking_id' } };
+    let booking = null;
+    try {
+      const found = await readBookingsForOccupancy([id]);
+      booking = found.get(normalizeId(id)) || found.get(id) || null;
+    } catch {
+      return { statusCode: 503, body: { ok: false, error: 'booking_read_failed' } };
+    }
+    if (!booking) return { statusCode: 404, body: { ok: false, error: 'booking_not_found' } };
+    if (commitmentOfBooking(booking) !== COMMITMENT.REQUESTED) return { statusCode: 409, body: { ok: false, error: 'booking_not_pending', userMessage: 'Alternatives are proposed only for pending requests. A confirmed appointment moves only with the customer consent flow.' } };
+    const Offers = require('./appointment-offers');
+    const found = await Offers.findCompatibleAlternatives({ booking, from: String(body.from || ''), days: Number(body.days) || 3 }, { ...deps, availabilityConfig });
+    if (!found.ok) return { statusCode: found.error === 'invalid_input' ? 400 : 503, body: { ok: false, error: found.error } };
+    return { statusCode: 200, body: { ok: true, bookingRef: bookingRef(id), alternatives: found.alternatives, offersActive: false } };
   }
   if (action === 'preview_request_groups' || action === 'preview_confirmed_schedule') {
     const Groups = require('./booking-request-groups');
@@ -1316,6 +1359,7 @@ module.exports = {
   releaseRequestSlot,
   reserveConfirmedInterval,
   buildConfirmedSchedule,
+  releaseOfferHold,
   requestKey,
   releaseCapacityInterval,
   relocateCapacityInterval,

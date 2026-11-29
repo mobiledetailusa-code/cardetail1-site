@@ -379,6 +379,7 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/service-durations.js',
     'netlify/lib/capacity-engine.js',
     'netlify/lib/booking-request-groups.js',
+    'netlify/lib/appointment-offers.js',
     'netlify/lib/site-access.js',
     'netlify/lib/site-access-client.js',
     'netlify/lib/sync-response.js',
