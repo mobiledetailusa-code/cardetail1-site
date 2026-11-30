@@ -191,7 +191,9 @@ describe('limits', () => {
 
 describe('synthetic lock isolation', () => {
   it('every diagnostic key is fixed, namespaced and can never be a booking date', () => {
-    assert.equal(Diag.ALL_KEYS.length, 5);
+    assert.equal(Diag.ALL_KEYS.length, 7);
+    assert.equal(Diag.OP_KEYS.length, 5);
+    assert.equal(Diag.SLOT_KEYS.length, 2);
     for (const k of Diag.ALL_KEYS) {
       assert.ok(Diag.isSyntheticKey(k), k);
       assert.doesNotMatch(k, /^\d{4}-\d{2}-\d{2}$/);
@@ -214,7 +216,7 @@ describe('redaction', () => {
     const secretUrl = 'prisma+postgres://accelerate.prisma-data.net/?api_key=SECRET-KEY-123';
     const failing = {
       async $queryRawUnsafe() { const e = new Error(`connect failed ${secretUrl} password=hunter2 host db.prisma.io 10.1.2.3:5432 postgres://stub/stub`); e.code = 'P1001'; throw e; },
-      async $transaction() { throw new Error('tx failed token=abc'); },
+      async $transaction(work) { return work({ $queryRawUnsafe: async () => [{ got: true }] }); },
       async $disconnect() {},
     };
     fn.setTestOverrides({
@@ -231,7 +233,7 @@ describe('redaction', () => {
       console.log = orig;
     }
     const text = r.body + logs.join('\n');
-    for (const secret of ['SECRET-KEY-123', 'hunter2', 'accelerate.prisma-data.net', 'db.prisma.io', '10.1.2.3', 'token=abc', 'postgres://stub/stub']) {
+    for (const secret of ['SECRET-KEY-123', 'hunter2', 'accelerate.prisma-data.net', 'db.prisma.io', '10.1.2.3', 'postgres://stub/stub']) {
       assert.ok(!text.includes(secret), `leaked ${secret}`);
     }
     const body = parse(r);
@@ -245,6 +247,42 @@ describe('redaction', () => {
     const r = await post({ operation: 'basic', acknowledge: ACK });
     assert.doesNotMatch(r.body, /DATABASE_URL|postgres:\/\/|booking|customer|email|phone/i);
     assert.equal(r.headers['Cache-Control'], 'no-store');
+  });
+});
+
+describe('global slot and activation window', () => {
+  it('slot acquisition failure (database unavailable) → 503 with a redacted reason, nothing else runs', async () => {
+    const secret = 'prisma+postgres://accelerate.prisma-data.net/?api_key=SLOT-SECRET';
+    let ran = 0;
+    const dead = { async $transaction() { throw new Error('cannot connect ' + secret + ' token=abc'); }, async $queryRawUnsafe() { ran += 1; return []; }, async $disconnect() {} };
+    fn.setTestOverrides({ verifyAdminKey: async () => ({ ok: true }), deps: () => ({ prisma: dead, createIsolatedClient: () => dead, createLock: () => ({ withLock: async () => { ran += 1; } }), lockPrefix: CE.LOCK_PREFIX, mechanism: () => 'prisma_accelerate' }) });
+    const r = await post({ operation: 'basic', acknowledge: ACK });
+    assert.equal(r.statusCode, 503);
+    assert.equal(parse(r).error, 'database_unavailable');
+    assert.ok(!r.body.includes('SLOT-SECRET') && !r.body.includes('token=abc') && !r.body.includes('accelerate.prisma-data.net'));
+    assert.equal(ran, 0);
+  });
+
+  it('no free global slot → 429 diagnostic_capacity_reached without running the operation', async () => {
+    let ran = 0;
+    const busy = { async $transaction(work) { return work({ $queryRawUnsafe: async () => [{ got: false }] }); }, async $queryRawUnsafe() { ran += 1; return []; }, async $disconnect() {} };
+    fn.setTestOverrides({ verifyAdminKey: async () => ({ ok: true }), deps: () => ({ prisma: busy, createIsolatedClient: () => busy, createLock: () => ({ withLock: async () => { ran += 1; } }), lockPrefix: CE.LOCK_PREFIX, mechanism: () => 'direct_postgres' }) });
+    const r = await post({ operation: 'hold', acknowledge: ACK });
+    assert.equal(r.statusCode, 429);
+    assert.equal(parse(r).error, 'diagnostic_capacity_reached');
+    assert.equal(ran, 0);
+  });
+
+  it('the activation window closing during a request stops further scenarios', async () => {
+    const spy = spyDeps();
+    let calls = 0;
+    const deps = { ...spy.deps(), gateOpen: () => { calls += 1; return calls <= 2; } };
+    const out = await Diag.runBasic(deps);
+    const closed = out.scenarios.filter((s) => s.reason === 'activation_window_closed');
+    assert.ok(closed.length >= 5, JSON.stringify(out.scenarios));
+    assert.equal(out.result, 'inconclusive');
+    const hold = await Diag.runHold({ ...spy.deps(), gateOpen: () => false });
+    assert.equal(hold.reason, 'activation_window_closed');
   });
 });
 
@@ -305,7 +343,7 @@ describe('real PostgreSQL (verified disposable database)', { skip: !PG_OK && 'no
       Diag.ALL_KEYS,
     );
     assert.equal(rows[0].days, 73049);
-    assert.equal(rows[0].diag, 5);
+    assert.equal(rows[0].diag, 7);
     assert.equal(rows[0].collisions, 0);
   });
 
@@ -371,6 +409,47 @@ describe('real PostgreSQL (verified disposable database)', { skip: !PG_OK && 'no
     } finally {
       await dead.$disconnect().catch(() => null);
     }
+  });
+
+  it('global limit: three simultaneous operations → exactly two run, one refused at once; slots free afterwards', async () => {
+    const deps = realDeps();
+    const started = Date.now();
+    const rs = await Promise.all([1, 2, 3].map(() => Diag.withGlobalSlot(deps, async () => { await new Promise((r) => setTimeout(r, 600)); return 'ran'; })));
+    assert.equal(rs.filter((r) => r.ok).length, 2, JSON.stringify(rs));
+    const refused = rs.find((r) => !r.ok);
+    assert.equal(refused.error, 'diagnostic_capacity_reached');
+    assert.ok(Date.now() - started < 3000, 'the refused request never waits');
+    const again = await Diag.withGlobalSlot(deps, async () => 'ran');
+    assert.equal(again.ok, true);
+  });
+
+  it('two SEPARATE OS processes run hold concurrently: real lock contention, distinct instance ids, not blocked by the limiter', async () => {
+    setEnv({ ADMIN_DASH_PASSWORD: 'Test-Admin-99', ADMIN_SESSION_SECRET: 's'.repeat(40) });
+    const { createAdminSession } = require('../netlify/lib/admin-security');
+    const session = await createAdminSession('admin');
+    const path = require('path');
+    const { spawn } = require('child_process');
+    const run = () => new Promise((resolve) => {
+      const child = spawn(process.execPath, ['--require', path.join(__dirname, 'support', 'test-isolation.cjs'), path.join(__dirname, 'helpers', 'lock-diagnostic-child.js')], {
+        env: { ...process.env, LOCK_DIAG_TEST_TOKEN: session.token, LOCK_DIAG_TEST_OP: 'hold', NODE_TEST_CONTEXT: '' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let out = '';
+      child.stdout.on('data', (d) => { out += d; });
+      child.on('close', () => {
+        const line = out.split(/\r?\n/).reverse().find((l) => l.startsWith('{"statusCode"'));
+        try { resolve(JSON.parse(line)); } catch { resolve({ statusCode: 0, raw: out.slice(0, 200) }); }
+      });
+    });
+    const [a, b] = await Promise.all([run(), run()]);
+    assert.equal(a.statusCode, 200, JSON.stringify(a));
+    assert.equal(b.statusCode, 200, JSON.stringify(b));
+    assert.notEqual(a.body.instance.instanceId, b.body.instance.instanceId);
+    assert.notEqual(a.body.globalSlot, b.body.globalSlot, 'each process holds its own global slot');
+    const e = Diag.evaluateCrossInvocation(a.body, b.body);
+    assert.equal(e.crossInvocation, 'pass', JSON.stringify(e));
+    assert.equal(e.crossInstance, 'pass', JSON.stringify(e));
+    assert.ok(e.secondWaitMs >= Diag.LIMITS.crossHoldMs - 400, JSON.stringify(e));
   });
 
   it('end to end through the handler with a real admin session', async () => {

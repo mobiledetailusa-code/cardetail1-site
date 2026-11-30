@@ -13,6 +13,8 @@
  *   5. explicit acknowledgement + fixed operation   → 400
  *   6. per-instance limits (1 in flight, 6/min)     → 429
  *   7. Postgres configured                          → 503
+ *   8. global limit: 2 operations across ALL instances (synthetic slot
+ *      locks, non-blocking try)                     → 429 diagnostic_capacity_reached
  * Responses carry no URL, host, credential, customer or booking data.
  */
 
@@ -86,21 +88,32 @@ exports.handler = async (event) => {
   try {
     const deps = overrides.deps ? overrides.deps() : productionDeps();
     if (!deps.prisma) return respond(503, { ok: false, error: 'database_unconfigured' });
+    deps.gateOpen = () => Diag.diagnosticGate(process.env, Date.now()).open;
     const instance = Diag.instanceInfo(handlerStart);
-    let out;
+    const runOp = async () => {
+      try {
+        if (body.operation === 'basic') return await Diag.runBasic(deps);
+        if (body.operation === 'contention') return await Diag.runContention(deps);
+        return await Diag.runHold(deps);
+      } catch (err) {
+        return { op: body.operation, result: 'fail', error: Diag.redact(err) };
+      }
+    };
+    let slot;
     try {
-      if (body.operation === 'basic') out = await Diag.runBasic(deps);
-      else if (body.operation === 'contention') out = await Diag.runContention(deps);
-      else out = await Diag.runHold(deps);
+      slot = await Diag.withGlobalSlot(deps, runOp);
     } catch (err) {
-      out = { op: body.operation, result: 'fail', error: Diag.redact(err) };
+      return respond(503, { ok: false, error: 'database_unavailable', detail: Diag.redact(err) });
     }
+    if (!slot.ok) return respond(429, { ok: false, error: slot.error });
+    const out = slot.value;
     const totalMs = Date.now() - handlerStart;
     console.log('[lock-diagnostic]', JSON.stringify({ op: out.op, result: out.result, totalMs, statuses: (out.scenarios || []).map((s) => `${s.name}:${s.status}`) }));
     return respond(200, {
       ok: true,
       gateExpiresAt: new Date(gate.untilMs).toISOString(),
       instance,
+      globalSlot: slot.slot,
       ...out,
       timings: { ...(out.timings || {}), functionInitMs: instance.functionInitMs, handlerTotalMs: totalMs },
     });

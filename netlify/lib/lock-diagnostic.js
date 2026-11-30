@@ -27,7 +27,10 @@ const SYNTHETIC_KEYS = Object.freeze({
   timeoutD: `${KEY_NAMESPACE}timeout-d`,
   crossX: `${KEY_NAMESPACE}cross-invocation-x`,
 });
-const ALL_KEYS = Object.freeze(Object.values(SYNTHETIC_KEYS));
+/** Global concurrency slots: at most SLOT_KEYS.length diagnostic operations run at once, across all instances. */
+const SLOT_KEYS = Object.freeze([`${KEY_NAMESPACE}slot-1`, `${KEY_NAMESPACE}slot-2`]);
+const OP_KEYS = Object.freeze(Object.values(SYNTHETIC_KEYS));
+const ALL_KEYS = Object.freeze([...OP_KEYS, ...SLOT_KEYS]);
 const OPERATIONS = Object.freeze(['basic', 'contention', 'hold']);
 
 const LIMITS = Object.freeze({
@@ -100,7 +103,7 @@ async function probeReleased(client, prefix, key, retryMs = LIMITS.probeRetryMs)
 
 async function residualLocks(client, prefix) {
   let n = 0;
-  for (const key of ALL_KEYS) {
+  for (const key of OP_KEYS) {
     const rows = await client.$queryRawUnsafe(
       `SELECT count(*)::int AS n FROM pg_locks l
          CROSS JOIN (SELECT hashtextextended($1, 0) AS h) k
@@ -114,7 +117,7 @@ async function residualLocks(client, prefix) {
   return n;
 }
 
-function makeRun(budgetMs) {
+function makeRun(budgetMs, gateOpen = () => true) {
   const started = Date.now();
   const scenarios = [];
   return {
@@ -124,6 +127,11 @@ function makeRun(budgetMs) {
     async step(name, fn) {
       if (budgetMs - (Date.now() - started) < 300) {
         scenarios.push({ name, status: 'inconclusive', reason: 'time_budget_exhausted' });
+        return null;
+      }
+      // The activation window can close during a request: stop starting new scenarios.
+      if (!gateOpen()) {
+        scenarios.push({ name, status: 'inconclusive', reason: 'activation_window_closed' });
         return null;
       }
       const t0 = Date.now();
@@ -155,7 +163,7 @@ function overall(scenarios) {
  *   capacity-engine.createPostgresLock / LOCK_PREFIX / connectionMechanism.
  */
 async function runBasic(deps) {
-  const run = makeRun(LIMITS.budgetMs);
+  const run = makeRun(LIMITS.budgetMs, deps.gateOpen);
   const { prisma, lockPrefix: P } = deps;
   const lock = deps.createLock({ prisma });
   let probe = null;
@@ -222,7 +230,7 @@ async function runBasic(deps) {
 }
 
 async function runContention(deps) {
-  const run = makeRun(LIMITS.budgetMs);
+  const run = makeRun(LIMITS.budgetMs, deps.gateOpen);
   const { prisma, lockPrefix: P } = deps;
   const other = deps.createIsolatedClient();
   const timings = {};
@@ -303,6 +311,7 @@ async function runContention(deps) {
 
 /** One participant of the cross-invocation test (two concurrent POSTs). */
 async function runHold(deps) {
+  if (deps.gateOpen && !deps.gateOpen()) return { op: 'hold', result: 'inconclusive', reason: 'activation_window_closed' };
   const lock = deps.createLock({ prisma: deps.prisma });
   const requestedAt = Date.now();
   const ev = {};
@@ -340,6 +349,25 @@ function evaluateCrossInvocation(a, b) {
   };
 }
 
+/**
+ * GLOBAL limit (all instances): the operation runs inside a short transaction
+ * that holds one of two synthetic slot locks, taken with the NON-blocking
+ * pg_try_advisory_xact_lock. No free slot -> refused at once (never waits).
+ * The slot is released by commit/rollback, or server-side when the
+ * transaction's connection ends. Two slots = exactly what the two-participant
+ * cross-invocation test needs.
+ */
+async function withGlobalSlot(deps, work) {
+  const prefix = deps.lockPrefix;
+  return deps.prisma.$transaction(async (tx) => {
+    for (const key of SLOT_KEYS) {
+      const rows = await tx.$queryRawUnsafe('SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS got', lockText(prefix, key));
+      if (rows && rows[0] && rows[0].got === true) return { ok: true, slot: key.slice(KEY_NAMESPACE.length), value: await work() };
+    }
+    return { ok: false, error: 'diagnostic_capacity_reached' };
+  }, { maxWait: 5000, timeout: 12000 });
+}
+
 /** Per-instance limits: one request at a time, at most 6 per minute. */
 const recent = [];
 let inFlight = false;
@@ -366,6 +394,8 @@ function instanceInfo(handlerStartMs) {
 module.exports = {
   KEY_NAMESPACE,
   SYNTHETIC_KEYS,
+  SLOT_KEYS,
+  OP_KEYS,
   ALL_KEYS,
   OPERATIONS,
   LIMITS,
@@ -376,6 +406,7 @@ module.exports = {
   runContention,
   runHold,
   evaluateCrossInvocation,
+  withGlobalSlot,
   admit,
   release,
   instanceInfo,
