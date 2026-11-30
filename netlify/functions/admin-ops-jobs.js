@@ -1546,7 +1546,14 @@ async function handleAdminAction(body, testOpts = {}) {
   if (action === 'create_appointment') {
     const store = await blobsStore('cd1-bookings');
     const result = await createAdminAppointment(store, body);
-    if (!result.ok) return jsonCors(400, { ok: false, error: result.error });
+    if (!result.ok) {
+      return jsonCors(result.statusCode || 400, {
+        ok: false,
+        error: result.error,
+        ...(result.statusCode === 409 ? { userMessage: 'That time is not available. Choose another window.' } : {}),
+        ...(result.statusCode === 503 ? { userMessage: 'Availability could not be verified. Nothing was created; try again.' } : {}),
+      });
+    }
     await appendAudit(auditEntry({
       bookingId: result.bookingId,
       actorType: 'admin',

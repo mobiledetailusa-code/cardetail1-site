@@ -359,9 +359,12 @@ exports.handler = async (event) => {
     const emailResults = {};
     if (wantsConfirm) {
       // Do not unconditional-write confirm fields — CAS owns the transition.
+      // A confirmation that did not happen produces NOTHING: no customer
+      // notice, no revenue event, no history, no portal state, no field edits.
+      let transition;
       try {
         const { confirmBookingTransition } = require('../lib/booking-confirm');
-        const transition = await confirmBookingTransition({
+        transition = await confirmBookingTransition({
           bookingId,
           now,
           by: 'admin',
@@ -373,7 +376,26 @@ exports.handler = async (event) => {
             eventLog,
           },
         });
-        const confirmedBooking = transition.ok ? transition.booking : patched;
+      } catch (e) {
+        console.error('[update-booking] confirm_unavailable', bookingId, String(e && e.message || e).slice(0, 120));
+        return json(503, { ok: false, confirmed: false, error: 'confirmation_unavailable', bookingId });
+      }
+      if (!transition || !transition.ok) {
+        const error = (transition && transition.error) || 'confirm_failed';
+        const statusCode = (transition && transition.statusCode) || 409;
+        console.warn('[update-booking] confirm_rejected', bookingId, error);
+        return json(statusCode, {
+          ok: false,
+          confirmed: false,
+          error,
+          bookingId,
+          ...(error === 'capacity_conflict'
+            ? { userMessage: 'This time is already fully booked by confirmed appointments. The request stays pending.' }
+            : {}),
+        });
+      }
+      try {
+        const confirmedBooking = transition.booking;
         patched = confirmedBooking;
         const { notifyConfirmed } = require('../lib/appointment-lifecycle-notifications');
         const notified = await notifyConfirmed(confirmedBooking, { event, store, source: 'lifecycle_mutation' });

@@ -431,9 +431,13 @@ function setCapacityBookingReaderOverride(fn) { _bookingReaderOverride = typeof 
  */
 async function strongIndexStore() {
   if (_storeOverride) return _storeOverride;
+  const inFunction = !!(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  // Test processes never reach production storage (fail closed, before any client).
+  require('./test-isolation').assertBlobsAccessAllowed({
+    siteID: !inFunction && process.env.NETLIFY_AUTH_TOKEN ? String(process.env.NETLIFY_SITE_ID || '') : '',
+  });
   const { getStore } = await import('@netlify/blobs');
   const opts = { name: SlotIndex.SLOT_INDEX_STORE, consistency: 'strong' };
-  const inFunction = !!(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
   if (!inFunction && process.env.NETLIFY_SITE_ID && process.env.NETLIFY_AUTH_TOKEN) {
     opts.siteID = process.env.NETLIFY_SITE_ID;
     opts.token = process.env.NETLIFY_AUTH_TOKEN;

@@ -20,7 +20,11 @@
  *                          request ledger — BLOCKED until confirmed capacity
  *                          enforcement is active (manual confirmation must not
  *                          bypass operational capacity)
- *   confirmedCapacity    CD1_CONFIRMED_CAPACITY_ENFORCEMENT — not implemented
+ *   confirmedCapacity    CD1_CONFIRMED_CAPACITY_ENFORCEMENT — every confirmation
+ *                        (Confirm, Confirm & Assign, QuickOps, Jobs Board,
+ *                        update-booking, offer acceptance) acquires the
+ *                        booking's cells under the day lock before the
+ *                        #436 transition. Requires atomic request capacity.
  *   alternativeOffers    CD1_ALTERNATIVE_OFFERS            — not implemented
  *   autoConfirmation     CD1_AUTO_CONFIRMATION             — not implemented;
  *                        eligibility criteria and durations unapproved
@@ -31,7 +35,7 @@
 const IMPLEMENTED = Object.freeze({
   requestCapacityAtomic: true,
   requestCapacityPolicy: false,
-  confirmedCapacity: false,
+  confirmedCapacity: true,
   alternativeOffers: false,
   autoConfirmation: false,
 });
@@ -66,7 +70,12 @@ function boolGate(env, key, implemented, extraBlockers = []) {
  * @param {{ policyApproved?: boolean }} ctx
  */
 function resolveRuntimeGates(env = process.env, ctx = {}) {
-  const confirmedCapacity = boolGate(env, 'confirmedCapacity', IMPLEMENTED.confirmedCapacity);
+  const rawMode = String((env && env[ENV.requestCapacity]) || '').trim().toLowerCase();
+  const requestCapacityOn = rawMode === 'atomic' || rawMode === 'policy';
+  // Activation order: atomic request capacity first (checkout + admin
+  // creation under the lock), then confirmed capacity.
+  const confirmedCapacity = boolGate(env, 'confirmedCapacity', IMPLEMENTED.confirmedCapacity,
+    requestCapacityOn ? [] : ['requires_atomic_request_capacity']);
   const alternativeOffers = boolGate(env, 'alternativeOffers', IMPLEMENTED.alternativeOffers,
     confirmedCapacity.effective ? [] : ['requires_confirmed_capacity_enforcement']);
   const autoConfirmation = boolGate(env, 'autoConfirmation', IMPLEMENTED.autoConfirmation, [
