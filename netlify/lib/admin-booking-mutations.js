@@ -33,7 +33,7 @@ function isQaFixture(body) {
   return body.qaFixture === true || String(body.id || '').startsWith('QA-OPSCORE');
 }
 
-async function createAdminAppointment(store, body) {
+async function createAdminAppointment(store, body, opts = {}) {
   const firstName = sanitizeText(body.firstName, 80);
   const phone = normalizePhone(body.phone || '');
   const zipCode = String(body.zipCode || body.zip || '').replace(/\D/g, '').slice(0, 5);
@@ -100,8 +100,16 @@ async function createAdminAppointment(store, body) {
     eventLog: [{ action: 'admin_create_appointment', by: 'admin', at: now }],
   });
 
-  await store.setJSON(id, booking);
-  return { ok: true, bookingId: id, booking };
+  const write = async () => {
+    await store.setJSON(id, booking);
+    return { ok: true, bookingId: id, booking };
+  };
+  // Atomic request capacity (CD1_REQUEST_CAPACITY_MODE=atomic, off by default):
+  // the span is reserved under the day lock before the record is written.
+  // Off: write() exactly as before — legacy admin appointments carry no
+  // slot-index keys until a later commit re-syncs the index.
+  const create = opts.createWithCapacity || require('./checkout-capacity').createWithCapacity;
+  return create({ booking, write, env: opts.env || process.env, deps: opts.capacityDeps || {} });
 }
 
 function updateCustomerContact(booking, body) {

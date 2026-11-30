@@ -32,6 +32,8 @@ let _strongStoreFactory = null;
 /** Test seams. */
 function setCheckoutLockFactory(fn) { _lockFactory = typeof fn === 'function' ? fn : null; }
 function setCheckoutStrongStoreFactory(fn) { _strongStoreFactory = typeof fn === 'function' ? fn : null; }
+let _availabilityLoader = null;
+function setAvailabilityLoaderOverride(fn) { _availabilityLoader = typeof fn === 'function' ? fn : null; }
 
 function mode(env = process.env) {
   return Gates.requestCapacityMode(env);
@@ -88,7 +90,7 @@ async function atomically(dates, work) {
 async function holdDraft(draft, { previous = null, config = null, env = process.env, nowMs = Date.now() } = {}) {
   if (mode(env) === 'off') return SlotIndex.syncSlotIndex(draft, { previous });
   const id = String(draft && (draft.id || draft.bookingId) || '');
-  return atomically(datesOf(draft, previous), async () => {
+  return lockedOnce(datesOf(draft, previous), async () => {
     const { writes } = SlotIndex.spanWritesFor(draft);
     try {
       for (const slot of writes) {
@@ -110,7 +112,7 @@ async function reserveFinal(booking, nowMs = Date.now(), opts = {}) {
   if (mode(env) === 'off') {
     return Object.keys(opts).length ? SlotIndex.reserveBookedSpan(booking, nowMs, stripEnv(opts)) : SlotIndex.reserveBookedSpan(booking, nowMs);
   }
-  return atomically(datesOf(booking), () => SlotIndex.reserveBookedSpan(booking, nowMs, stripEnv(opts)));
+  return lockedOnce(datesOf(booking), () => SlotIndex.reserveBookedSpan(booking, nowMs, stripEnv(opts)));
 }
 
 /** Span readiness check: strongly consistent in atomic mode (no lock needed). */
@@ -125,7 +127,7 @@ async function finalReady(booking, env = process.env) {
 async function relocate({ previous, next, config = null, nowMs, env = process.env } = {}) {
   const args = { previous, next, ...(config ? { config } : {}), ...(nowMs ? { nowMs } : {}) };
   if (mode(env) === 'off') return SlotIndex.relocateBookedSpan(args);
-  return atomically(datesOf(previous, next), () => SlotIndex.relocateBookedSpan(args));
+  return lockedOnce(datesOf(previous, next), () => SlotIndex.relocateBookedSpan(args));
 }
 
 function stripEnv(opts) {
@@ -173,8 +175,327 @@ async function releaseRequestPlace(booking, { deps = {} } = {}) {
   return CE.releaseRequestSlot({ bookingId: booking.id || booking.bookingId, dates: datesOf(booking), lock: deps.lock || lock(), deps });
 }
 
+/* ------------------------------------------------------------------------
+ * Confirmed capacity (manual confirmation) and administrative creation.
+ * Same day lock, same strongly consistent slot-index store, same cells as
+ * checkout: one protocol for every operation that consumes capacity.
+ *
+ * Cells are the booking's reserved span (spanWritesFor): the start window
+ * plus any span its own recorded duration already implies (ceramic, RV).
+ * No duration is invented; approved Service Duration Manager values stay
+ * evaluation-only until a separate duration-enforcement release.
+ * ------------------------------------------------------------------------ */
+
+const UNAVAILABLE = Object.freeze({ ok: false, error: 'booking_verification_unavailable', statusCode: 503 });
+
+function confirmedCapacityActive(env = process.env) {
+  return Gates.resolveRuntimeGates(env).confirmedCapacity.effective === true;
+}
+
+/** Strong reads by key. Throws when the store cannot answer (fail closed). */
+async function readBookingsById(ids, deps = {}) {
+  if (deps.readBookings) return deps.readBookings(ids);
+  const { getBookingRecord } = require('./booking-repository');
+  const out = new Map();
+  for (const id of ids) {
+    const rec = await getBookingRecord(id, { requireStrong: true });
+    out.set(id, rec && rec.exists ? rec.booking : null);
+  }
+  return out;
+}
+
+async function readOne(id, deps) {
+  return (await readBookingsById([id], deps)).get(id) || null;
+}
+
+function commitmentOf(booking) {
+  return require('./capacity-engine').commitmentOfBooking(booking);
+}
+
+const isConfirmed = (b) => commitmentOf(b) === 'confirmed';
+
+/** The booking as it will be once confirmed: its span is what confirmation consumes. */
+function asConfirmed(booking) {
+  return {
+    ...booking,
+    isDraft: false,
+    kind: 'booking',
+    appointmentStatus: 'confirmed',
+    jobStatus: 'confirmed',
+    status: 'Confirmed',
+  };
+}
+
+/**
+ * Other bookings holding this cell that are CONFIRMED. A holder whose record
+ * cannot be found counts as confirmed (fail closed). Pending requests do not
+ * count: they compete for confirmation, they do not occupy the team.
+ * Cancelled / archived holders (residual keys) do not count.
+ */
+async function confirmedHoldersOn(slot, bookingId, nowMs, deps) {
+  const holds = await SlotIndex.readSlotHolds(slot.slotDate, slot.slotTime, { excludeId: bookingId, nowMs, bookedOnly: true });
+  if (!holds.length) return 0;
+  const ids = [...new Set(holds.map((h) => String(h.bookingId)))];
+  const records = await readBookingsById(ids, deps);
+  return ids.filter((holder) => {
+    const b = records.get(holder);
+    if (!b) return true;
+    const c = commitmentOf(b);
+    return c === 'confirmed' || c === 'unknown';
+  }).length;
+}
+
+async function availabilityConfig(config, deps) {
+  if (config) return { ok: true, config };
+  try {
+    const loaded = await (deps.loadAvailability || _availabilityLoader || require('./ops-config').loadOperationalAvailability)();
+    return loaded && loaded.ok ? { ok: true, config: loaded.config } : { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/* ---- exact ownership of index keys (cleanup touches only this attempt) ---- */
+
+async function ownKeys(bookingId, dates) {
+  const store = await SlotIndex.slotIndexStore();
+  const keys = new Set();
+  for (const date of dates) {
+    const paged = store.list({ prefix: `${date}/`, paginate: true });
+    const iterable = paged && typeof paged.then === 'function' ? await paged : paged;
+    const pages = iterable && typeof iterable[Symbol.asyncIterator] === 'function' ? iterable : [iterable];
+    for await (const page of pages) {
+      for (const blob of (page && page.blobs) || []) {
+        const e = SlotIndex.parseSlotIndexKey(blob.key);
+        if (e && String(e.bookingId) === String(bookingId)) keys.add(blob.key);
+      }
+    }
+  }
+  return keys;
+}
+
+/**
+ * Put this booking's keys on `dates` back to the snapshot taken before the
+ * attempt: keys the attempt added are deleted, keys it removed (its own draft
+ * holds) are written back. Other bookings' keys are never touched.
+ */
+async function restoreOwnKeys(bookingId, dates, before) {
+  try {
+    const store = await SlotIndex.slotIndexStore();
+    const now = await ownKeys(bookingId, dates);
+    for (const key of now) if (!before.has(key)) await store.delete(key);
+    for (const key of before) if (!now.has(key)) await store.setJSON(key, 1);
+    return { ok: true };
+  } catch (err) {
+    console.warn('[checkout-capacity] restore_failed', err && err.message);
+    return { ok: false };
+  }
+}
+
+/* ---- lock re-entrancy: a nested capacity operation on dates already held
+ *      runs inside the outer lock; partial overlap is refused (never waits on
+ *      itself, never takes locks out of order). ---- */
+
+const { AsyncLocalStorage } = require('async_hooks');
+const _held = new AsyncLocalStorage();
+
+async function lockedOnce(dates, work) {
+  const held = _held.getStore();
+  if (held) {
+    if (dates.every((d) => held.has(d))) return work();
+    return { ok: false, error: 'nested_capacity_lock_refused', statusCode: 503 };
+  }
+  return atomically(dates, () => _held.run(new Set(dates), work));
+}
+
+function normalizeFailure(result) {
+  if (result && result.ok === false && result.error === 'booking_verification_unavailable' && !result.statusCode) return UNAVAILABLE;
+  return result;
+}
+
+/**
+ * Manual confirmation under the confirmed-capacity gate. booking-confirm
+ * wraps its #436 CAS transition (`run`) with this. Off: `run()` exactly.
+ *
+ * Inside the day lock, against the strong store:
+ *   1. re-read the booking; already confirmed → run() (idempotent, no capacity work)
+ *   2. every cell of its span (as confirmed) must have fewer CONFIRMED holders
+ *      than the cell's capacity, otherwise `capacity_conflict` and it stays pending
+ *   3. its own booked keys are present (a pending booking already holds them;
+ *      missing ones are reserved through the checkout reservation)
+ *   4. run() — the authoritative transition, still inside the lock
+ *   5. success: the span is verified (repaired if the commit's own index sync
+ *      failed). Failure: if the booking is in fact confirmed (ambiguous response)
+ *      nothing is released; otherwise this booking's keys go back to the snapshot.
+ * Notifications, revenue, history and assignment happen only after `ok`, in
+ * the callers.
+ */
+async function protectConfirmation({ bookingId, run, env = process.env, nowMs = Date.now(), config = null, deps = {} }) {
+  if (!confirmedCapacityActive(env)) return run();
+  const id = String(bookingId || '').trim();
+  let booking;
+  try {
+    booking = await readOne(id, deps);
+  } catch {
+    return UNAVAILABLE;
+  }
+  if (!booking || isConfirmed(booking)) return run();
+  const cfg = await availabilityConfig(config, deps);
+  if (!cfg.ok) return UNAVAILABLE;
+  const target = asConfirmed(booking);
+  const dates = datesOf(booking, target);
+  if (!dates.length) return run(); // no schedule: consumes no capacity
+  const result = await lockedOnce(dates, async () => {
+    let fresh;
+    try {
+      fresh = (await readOne(id, deps)) || booking;
+    } catch {
+      return UNAVAILABLE;
+    }
+    if (isConfirmed(fresh)) return run();
+    const projected = asConfirmed(fresh);
+    const { writes } = SlotIndex.spanWritesFor(projected);
+    if (!writes.length) return run();
+    try {
+      for (const slot of writes) {
+        const held = await confirmedHoldersOn(slot, id, nowMs, deps);
+        if (held >= capacityForSlot(slot.slotDate, slot.slotTime, cfg.config, new Date(nowMs))) {
+          return { ok: false, error: 'capacity_conflict', statusCode: 409, cell: `${slot.slotDate} ${slot.slotTime}` };
+        }
+      }
+    } catch {
+      return UNAVAILABLE;
+    }
+    let before;
+    try {
+      before = await ownKeys(id, dates);
+    } catch {
+      return UNAVAILABLE;
+    }
+    const ready = await SlotIndex.bookedSpanReady(projected, nowMs);
+    if (!ready.ok) return UNAVAILABLE;
+    let wrote = false;
+    if (!ready.complete) {
+      const r = await SlotIndex.reserveBookedSpan(projected, nowMs, { config: cfg.config });
+      wrote = true;
+      if (!r || !r.ok) {
+        await restoreOwnKeys(id, dates, before);
+        return r && r.error === 'booking_slot_unavailable'
+          ? { ok: false, error: 'capacity_conflict', statusCode: 409 }
+          : UNAVAILABLE;
+      }
+    }
+    let out;
+    try {
+      out = await run();
+    } catch (err) {
+      out = { ok: false, error: 'confirm_failed', statusCode: 500, thrown: true };
+    }
+    if (out && out.ok) {
+      // The #436 commit re-syncs the index; verify and repair inside the lock.
+      const after = await SlotIndex.bookedSpanReady(projected, nowMs);
+      if (!after.ok || !after.complete) {
+        const repaired = await SlotIndex.reserveBookedSpan(projected, nowMs, { config: cfg.config });
+        if (!repaired || !repaired.ok) {
+          console.warn('[checkout-capacity] confirmed_span_repair_failed', repaired && repaired.error);
+          return { ...out, occupancyRepairNeeded: true };
+        }
+      }
+      return out;
+    }
+    if (!wrote) return out;
+    // Ambiguous outcome guard: never release capacity of a booking that is
+    // in fact confirmed. Unreadable → keep the reservation (fail safe).
+    let now;
+    try {
+      now = await readOne(id, deps);
+    } catch {
+      return { ...out, capacityRetained: 'outcome_unknown' };
+    }
+    if (now && isConfirmed(now)) {
+      return { ok: false, error: 'confirmation_outcome_ambiguous', statusCode: 503, capacityRetained: 'confirmed' };
+    }
+    await restoreOwnKeys(id, dates, before);
+    return out;
+  });
+  return normalizeFailure(result);
+}
+
+/**
+ * Administrative booking creation under the atomic request-capacity gate.
+ * Off: `write()` exactly as before (legacy: the record is written with no
+ * index keys). A booking without a date and time consumes no capacity and is
+ * written as before. Otherwise the start must be an offered window whose span
+ * fits the day (closed dates, holidays and exceeding spans are refused), live
+ * holds (drafts and booked) are counted like checkout, the span is reserved
+ * inside the day lock, and only then the record is written. A failed write
+ * releases only what this attempt reserved, unless the record turns out to
+ * exist (ambiguous response): then the reservation stays and the result is ok.
+ */
+async function createWithCapacity({ booking, write, config = null, env = process.env, nowMs = Date.now(), deps = {} }) {
+  if (mode(env) === 'off') return write();
+  const schedule = require('./booking-schedule');
+  const parts = availability.isoDateParts(booking && booking.preferredDate);
+  const time = schedule.normalizePreferredTime(booking && booking.preferredTime);
+  const multiDay = booking && booking.appointmentSchedule && Array.isArray(booking.appointmentSchedule.days) && booking.appointmentSchedule.days.length;
+  const rawTime = String((booking && booking.preferredTime) || '').trim();
+  if (!parts && !rawTime && !multiDay) return write();
+  if (parts && rawTime && !time) return { ok: false, error: 'booking_time_unavailable', statusCode: 409 };
+  if (!parts || !time) return { ok: false, error: 'schedule_incomplete', statusCode: 400 };
+  const id = String(booking.id || booking.bookingId || '').trim();
+  if (!id) return { ok: false, error: 'missing_booking_id', statusCode: 400 };
+  const cfg = await availabilityConfig(config, deps);
+  if (!cfg.ok) return UNAVAILABLE;
+  const span = schedule.spannedSlotTimes(parts.iso, time, booking.appointmentDurationMinutes, cfg.config);
+  if (!span.ok) return { ok: false, error: span.error || 'booking_time_unavailable', statusCode: 409 };
+  const dates = datesOf(booking);
+  const result = await lockedOnce(dates, async () => {
+    const { writes } = SlotIndex.spanWritesFor({ ...booking, isDraft: false, kind: 'booking' });
+    if (!writes.length) return { ok: false, error: 'booking_time_unavailable', statusCode: 409 };
+    let before;
+    try {
+      for (const slot of writes) {
+        const holds = await SlotIndex.readSlotHolds(slot.slotDate, slot.slotTime, { excludeId: id, nowMs });
+        if (holds.length >= capacityForSlot(slot.slotDate, slot.slotTime, cfg.config, new Date(nowMs))) {
+          return { ok: false, error: 'booking_slot_unavailable', statusCode: 409, cell: `${slot.slotDate} ${slot.slotTime}` };
+        }
+      }
+      before = await ownKeys(id, dates);
+    } catch {
+      return UNAVAILABLE;
+    }
+    const r = await SlotIndex.reserveBookedSpan({ ...booking, isDraft: false, kind: 'booking' }, nowMs, { config: cfg.config });
+    if (!r || !r.ok) {
+      await restoreOwnKeys(id, dates, before);
+      return r && r.error === 'booking_slot_unavailable'
+        ? { ok: false, error: 'booking_slot_unavailable', statusCode: 409 }
+        : UNAVAILABLE;
+    }
+    let out;
+    try {
+      out = await write();
+    } catch {
+      out = { ok: false, error: 'booking_store_failed', statusCode: 500 };
+    }
+    if (out && out.ok) return out;
+    let existing;
+    try {
+      existing = await readOne(id, deps);
+    } catch {
+      return { ...out, capacityRetained: 'outcome_unknown' };
+    }
+    if (existing) return { ok: true, bookingId: id, booking: existing, recoveredAmbiguousWrite: true };
+    await restoreOwnKeys(id, dates, before);
+    return out;
+  });
+  return normalizeFailure(result);
+}
+
 module.exports = {
   mode,
+  confirmedCapacityActive,
+  protectConfirmation,
+  createWithCapacity,
   holdDraft,
   reserveFinal,
   finalReady,
@@ -184,4 +505,5 @@ module.exports = {
   releaseRequestPlace,
   setCheckoutLockFactory,
   setCheckoutStrongStoreFactory,
+  setAvailabilityLoaderOverride,
 };

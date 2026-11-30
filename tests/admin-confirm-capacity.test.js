@@ -1,0 +1,730 @@
+'use strict';
+
+/**
+ * Atomic administrative booking + manual confirmation protection.
+ *
+ * Confirmed capacity (CD1_CONFIRMED_CAPACITY_ENFORCEMENT, requires
+ * CD1_REQUEST_CAPACITY_MODE=atomic) and admin creation under the atomic gate
+ * use the same day lock and strong slot index as checkout. Everything is off
+ * by default and the off path is byte-for-byte the previous behavior.
+ */
+
+const { describe, it, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+
+// Revenue spy must be installed before booking-confirm captures the export.
+const Revenue = require('../netlify/lib/revenue-authoritative-confirm');
+const revenueCalls = [];
+Revenue.settleAuthoritativeConfirmation = async (b) => { revenueCalls.push(b && b.id); };
+
+const Gates = require('../netlify/lib/booking-runtime-gates');
+const CC = require('../netlify/lib/checkout-capacity');
+const CE = require('../netlify/lib/capacity-engine');
+const SlotIndex = require('../netlify/lib/slot-index');
+const BookingRepo = require('../netlify/lib/booking-repository');
+const BookingConfirm = require('../netlify/lib/booking-confirm');
+const Notifications = require('../netlify/lib/appointment-lifecycle-notifications');
+const QuickOpsAssign = require('../netlify/lib/quick-ops-assign');
+const { createAdminAppointment } = require('../netlify/lib/admin-booking-mutations');
+const { createCasMemoryStore } = require('./helpers/cas-memory-store');
+
+const DATE = '2099-06-16'; // Tuesday
+const DATE2 = '2099-06-17';
+const AVAIL = { version: 1, businessTimezone: 'America/New_York', weekendMode: 'legacy', supervisedEffectiveDate: null, dateOverrides: {} };
+const withCapacity = (n) => ({ ...AVAIL, dateOverrides: { [DATE]: { enabled: true, capacity: n, arrivalWindows: ['8:00 AM', '10:00 AM', '12:00 PM', '2:00 PM'] } } });
+const NOW = Date.parse('2099-06-01T15:00:00.000Z');
+const ON = { CD1_REQUEST_CAPACITY_MODE: 'atomic', CD1_CONFIRMED_CAPACITY_ENFORCEMENT: 'true', DATABASE_URL: 'postgres://ci/db' };
+const ATOMIC_ONLY = { CD1_REQUEST_CAPACITY_MODE: 'atomic', DATABASE_URL: 'postgres://ci/db' };
+const OFF = {};
+
+function memoryStore() {
+  const data = new Map();
+  return {
+    data,
+    failWrites: false,
+    list({ prefix = '', paginate } = {}) {
+      const blobs = [...data.keys()].filter((k) => k.startsWith(prefix)).sort().map((key) => ({ key }));
+      if (paginate) return (async function* pages() { yield { blobs }; })();
+      return Promise.resolve({ blobs });
+    },
+    async get(key, opts = {}) {
+      if (!data.has(key)) return null;
+      const v = data.get(key);
+      return opts.type === 'json' ? JSON.parse(v) : v;
+    },
+    async setJSON(key, value, opts = {}) {
+      if (this.failWrites) throw new Error('index_write_failed');
+      if (opts.onlyIfNew && data.has(key)) return { modified: false };
+      data.set(key, JSON.stringify(value));
+      return { modified: true };
+    },
+    async set(key, value, opts = {}) {
+      if (opts.onlyIfNew && data.has(key)) return { modified: false };
+      data.set(key, typeof value === 'string' ? value : JSON.stringify(value));
+      return { modified: true };
+    },
+    async delete(key) { data.delete(key); },
+  };
+}
+
+const pending = (id, time = '10:00 AM', extra = {}) => ({
+  id, preferredDate: DATE, preferredTime: time, isDraft: false, kind: 'booking',
+  appointmentStatus: 'pending_review', jobStatus: 'not_started', status: 'Pending Review', bookingVersion: 1, ...extra,
+});
+const confirmed = (id, time = '10:00 AM', extra = {}) => pending(id, time, { appointmentStatus: 'confirmed', jobStatus: 'confirmed', status: 'Confirmed', ...extra });
+const holders = (store, date = DATE, time = '10:00 AM', state = 'booked') => [...store.data.keys()]
+  .map(SlotIndex.parseSlotIndexKey).filter((e) => e && e.slotDate === date && e.slotTime === time && e.state === state).map((e) => e.bookingId).sort();
+const keysOf = (store, id) => [...store.data.keys()].filter((k) => k.endsWith(`/${id}`)).sort();
+
+let index;
+let bookings;
+let config;
+function seed(...list) {
+  for (const b of list) bookings._data.set(b.id, { value: JSON.stringify(b), etag: `seed-${b.id}` });
+}
+async function keyFor(b) { await SlotIndex.reserveBookedSpan(b, NOW, { config }); }
+async function stored(id) { return bookings.get(id, { type: 'json' }); }
+
+beforeEach(() => {
+  index = memoryStore();
+  bookings = createCasMemoryStore({});
+  config = withCapacity(1);
+  revenueCalls.length = 0;
+  SlotIndex.setSlotIndexStoreOverride(index);
+  BookingRepo.setBookingStoreOverride(bookings);
+  CC.setCheckoutStrongStoreFactory(async () => index);
+  const lock = CE.createMemoryLock();
+  CC.setCheckoutLockFactory(() => lock);
+  CC.setAvailabilityLoaderOverride(async () => ({ ok: true, config }));
+});
+afterEach(() => {
+  SlotIndex.setSlotIndexStoreOverride(null);
+  BookingRepo.setBookingStoreOverride(null);
+  CC.setCheckoutStrongStoreFactory(null);
+  CC.setCheckoutLockFactory(null);
+  CC.setAvailabilityLoaderOverride(null);
+});
+
+/* --------------------------------------------------------------- gates */
+
+describe('runtime gates: everything off by default', () => {
+  it('no env → all off; confirmed capacity implemented but inactive', () => {
+    const g = Gates.resolveRuntimeGates({});
+    assert.equal(g.requestCapacity.effective, 'off');
+    assert.equal(g.confirmedCapacity.effective, false);
+    assert.equal(g.alternativeOffers.effective, false);
+    assert.equal(g.autoConfirmation.effective, false);
+    assert.equal(g.adminActivationAvailable, false);
+    assert.equal(g.historicalAutoConfirmFlag.read, false);
+    assert.equal(Gates.IMPLEMENTED.confirmedCapacity, true);
+    assert.equal(CC.confirmedCapacityActive({}), false);
+  });
+
+  it('confirmed capacity alone is blocked until atomic request capacity is on', () => {
+    const g = Gates.resolveRuntimeGates({ CD1_CONFIRMED_CAPACITY_ENFORCEMENT: 'true' });
+    assert.equal(g.confirmedCapacity.effective, false);
+    assert.deepEqual(g.confirmedCapacity.blockers, ['requires_atomic_request_capacity']);
+    assert.equal(CC.confirmedCapacityActive(ON), true);
+  });
+
+  it('offers and auto-confirmation stay unimplemented even with confirmed capacity on', () => {
+    const g = Gates.resolveRuntimeGates({ ...ON, CD1_ALTERNATIVE_OFFERS: 'true', CD1_AUTO_CONFIRMATION: 'true' });
+    assert.equal(g.alternativeOffers.effective, false);
+    assert.equal(g.autoConfirmation.effective, false);
+    assert.equal(g.requestCapacity.effective, 'atomic');
+  });
+});
+
+/* ------------------------------------------------------------ off path */
+
+describe('gates off: identical legacy behavior', () => {
+  it('protectConfirmation runs the transition directly: no reads, no lock, no keys', async () => {
+    let lockUsed = false;
+    CC.setCheckoutLockFactory(() => { lockUsed = true; return CE.createMemoryLock(); });
+    let reads = 0;
+    const out = await CC.protectConfirmation({ bookingId: 'CD1-X', env: OFF, run: async () => ({ ok: true, marker: 1 }), deps: { readBookings: async () => { reads += 1; return new Map(); } } });
+    assert.deepEqual(out, { ok: true, marker: 1 });
+    assert.equal(lockUsed, false);
+    assert.equal(reads, 0);
+    assert.equal(index.data.size, 0);
+  });
+
+  it('createWithCapacity writes the record with no index keys (documented legacy invisibility)', async () => {
+    let writes = 0;
+    const out = await CC.createWithCapacity({ booking: pending('CD1-ADM'), env: OFF, write: async () => { writes += 1; return { ok: true }; } });
+    assert.equal(out.ok, true);
+    assert.equal(writes, 1);
+    assert.equal(index.data.size, 0, 'legacy admin creation writes no occupancy');
+  });
+
+  it('confirmation with gates off still confirms over a full window (legacy), via the same transition', async () => {
+    seed(confirmed('CD1-A'), pending('CD1-B'));
+    await keyFor(confirmed('CD1-A'));
+    const prev = process.env.CD1_CONFIRMED_CAPACITY_ENFORCEMENT;
+    delete process.env.CD1_CONFIRMED_CAPACITY_ENFORCEMENT;
+    const r = await BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-B' });
+    if (prev !== undefined) process.env.CD1_CONFIRMED_CAPACITY_ENFORCEMENT = prev;
+    assert.equal(r.ok, true);
+    assert.equal(r.transitioned, true);
+  });
+});
+
+/* ------------------------------------------------ confirmation protection */
+
+describe('confirmed capacity: manual confirmation', () => {
+  it('refuses a confirmation when confirmed appointments fill the window; booking untouched', async () => {
+    seed(confirmed('CD1-A'), pending('CD1-B'));
+    await keyFor(confirmed('CD1-A'));
+    let ran = 0;
+    const out = await CC.protectConfirmation({ bookingId: 'CD1-B', env: ON, run: async () => { ran += 1; return { ok: true }; } });
+    assert.equal(out.ok, false);
+    assert.equal(out.error, 'capacity_conflict');
+    assert.equal(out.statusCode, 409);
+    assert.equal(ran, 0, 'transition never ran');
+    assert.deepEqual(keysOf(index, 'CD1-B'), []);
+    assert.deepEqual(holders(index), ['CD1-A']);
+  });
+
+  it('pending requests do not occupy the team: a pending holder does not block confirmation (hybrid compatibility)', async () => {
+    config = withCapacity(1);
+    seed(pending('CD1-P1'), pending('CD1-P2'));
+    // Legacy/policy overflow: both pending requests hold the window.
+    await index.setJSON(SlotIndex.slotIndexKey({ ...SlotIndex.slotHoldForBooking(pending('CD1-P1')), slotDate: DATE, slotTime: '10:00 AM', bookingId: 'CD1-P1' }), 1);
+    await index.setJSON(SlotIndex.slotIndexKey({ ...SlotIndex.slotHoldForBooking(pending('CD1-P2')), slotDate: DATE, slotTime: '10:00 AM', bookingId: 'CD1-P2' }), 1);
+    const first = await withEnv(ON, () => BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-P1' }));
+    assert.equal(first.ok, true);
+    const second = await withEnv(ON, () => BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-P2' }));
+    assert.equal(second.ok, false);
+    assert.equal(second.error, 'capacity_conflict');
+    assert.equal((await stored('CD1-P2')).appointmentStatus, 'pending_review');
+  });
+
+  it('competing pending requests confirmed concurrently → exactly capacity many', async () => {
+    config = withCapacity(2);
+    const ids = ['CD1-C1', 'CD1-C2', 'CD1-C3', 'CD1-C4', 'CD1-C5'];
+    seed(...ids.map((id) => pending(id)));
+    const results = await withEnv(ON, () => Promise.all(ids.map((id) => BookingConfirm.confirmBookingTransition({ bookingId: id }))));
+    assert.equal(results.filter((r) => r.ok).length, 2, JSON.stringify(results.map((r) => r.error || 'ok')));
+    assert.equal(results.filter((r) => r.error === 'capacity_conflict').length, 3);
+    const confirmedIds = [];
+    for (const id of ids) if ((await stored(id)).appointmentStatus === 'confirmed') confirmedIds.push(id);
+    assert.equal(confirmedIds.length, 2);
+    assert.deepEqual(holders(index), confirmedIds.sort());
+  });
+
+  it('two confirmations of the same booking → one transition, one revenue settlement per success', async () => {
+    seed(pending('CD1-S'));
+    const [a, b] = await withEnv(ON, () => Promise.all([
+      BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-S' }),
+      BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-S' }),
+    ]));
+    assert.equal(a.ok && b.ok, true);
+    assert.equal([a, b].filter((r) => r.transitioned).length, 1);
+    assert.equal([a, b].filter((r) => r.idempotent).length, 1);
+    assert.deepEqual(keysOf(index, 'CD1-S').length, 1);
+  });
+
+  it('a failed confirmation emits no revenue, no history, no portal state', async () => {
+    seed(confirmed('CD1-A'), pending('CD1-B', '10:00 AM', { eventLog: [] }));
+    await keyFor(confirmed('CD1-A'));
+    const before = await stored('CD1-B');
+    const r = await withEnv(ON, () => BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-B' }));
+    assert.equal(r.error, 'capacity_conflict');
+    assert.deepEqual(revenueCalls, []);
+    assert.deepEqual(await stored('CD1-B'), before, 'record byte-identical');
+  });
+
+  it('already confirmed → idempotent run, no capacity work even if the window is now full', async () => {
+    seed(confirmed('CD1-A'), confirmed('CD1-B'));
+    await keyFor(confirmed('CD1-A'));
+    let ran = 0;
+    const out = await CC.protectConfirmation({ bookingId: 'CD1-B', env: ON, run: async () => { ran += 1; return { ok: true, idempotent: true }; } });
+    assert.equal(out.ok, true);
+    assert.equal(ran, 1);
+  });
+
+  it('a pending booking without keys (legacy admin) gets its span reserved before confirmation', async () => {
+    seed(pending('CD1-L'));
+    const r = await withEnv(ON, () => BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-L' }));
+    assert.equal(r.ok, true);
+    assert.deepEqual(holders(index), ['CD1-L']);
+  });
+
+  it('missing keys blocked by another booking’s booked key → conflict, nothing written', async () => {
+    seed(pending('CD1-P'), pending('CD1-L'));
+    await keyFor(pending('CD1-P'));
+    const r = await withEnv(ON, () => BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-L' }));
+    assert.equal(r.error, 'capacity_conflict');
+    assert.deepEqual(keysOf(index, 'CD1-L'), []);
+    assert.deepEqual(holders(index), ['CD1-P'], 'existing valid hold untouched');
+  });
+
+  it('transition failure releases only what this attempt wrote and restores the booking’s own draft hold', async () => {
+    seed(pending('CD1-F'), confirmed('CD1-O', '2:00 PM'));
+    await keyFor(confirmed('CD1-O', '2:00 PM'));
+    const draftKey = SlotIndex.slotIndexKey({ slotDate: DATE, slotTime: '10:00 AM', state: SlotIndex.STATE_DRAFT, expiresAtMs: NOW + 600000, bookingId: 'CD1-F' });
+    await index.setJSON(draftKey, 1);
+    const before = keysOf(index, 'CD1-F');
+    const out = await CC.protectConfirmation({ bookingId: 'CD1-F', env: ON, nowMs: NOW, run: async () => ({ ok: false, error: 'commit_failed', statusCode: 500 }) });
+    assert.equal(out.error, 'commit_failed');
+    assert.deepEqual(keysOf(index, 'CD1-F'), before, 'exact snapshot restored');
+    assert.deepEqual(holders(index, DATE, '2:00 PM'), ['CD1-O'], 'other bookings untouched');
+  });
+
+  it('ambiguous outcome: transition throws but the booking is confirmed → capacity retained', async () => {
+    seed(pending('CD1-AMB'));
+    const out = await CC.protectConfirmation({
+      bookingId: 'CD1-AMB',
+      env: ON,
+      run: async () => {
+        const cur = await stored('CD1-AMB');
+        await bookings.setJSON('CD1-AMB', { ...cur, appointmentStatus: 'confirmed', jobStatus: 'confirmed', status: 'Confirmed' });
+        throw new Error('socket hang up after commit');
+      },
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.error, 'confirmation_outcome_ambiguous');
+    assert.deepEqual(holders(index), ['CD1-AMB'], 'confirmed booking keeps its cells');
+    const retry = await withEnv(ON, () => BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-AMB' }));
+    assert.equal(retry.ok, true);
+    assert.equal(retry.idempotent, true);
+  });
+
+  it('ambiguous outcome with unreadable store → capacity retained (fail safe)', async () => {
+    seed(pending('CD1-U'));
+    let reads = 0;
+    const out = await CC.protectConfirmation({
+      bookingId: 'CD1-U',
+      env: ON,
+      run: async () => { throw new Error('timeout'); },
+      deps: { readBookings: async (ids) => { reads += 1; if (reads >= 3) throw new Error('store down'); const m = new Map(); for (const id of ids) m.set(id, await stored(id)); return m; } },
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.capacityRetained, 'outcome_unknown');
+    assert.deepEqual(holders(index), ['CD1-U']);
+  });
+
+  it('commit succeeded but its index re-sync failed → span repaired inside the lock', async () => {
+    seed(pending('CD1-R'));
+    const out = await CC.protectConfirmation({
+      bookingId: 'CD1-R',
+      env: ON,
+      run: async () => {
+        for (const k of keysOf(index, 'CD1-R')) await index.delete(k);
+        return { ok: true, transitioned: true };
+      },
+    });
+    assert.equal(out.ok, true);
+    assert.deepEqual(holders(index), ['CD1-R']);
+  });
+
+  it('storage, lock and configuration failures fail closed (503) and never run the transition', async () => {
+    seed(pending('CD1-Z'));
+    const run = async () => { throw new Error('must not run'); };
+    const readFail = await CC.protectConfirmation({ bookingId: 'CD1-Z', env: ON, run, deps: { readBookings: async () => { throw new Error('down'); } } });
+    assert.equal(readFail.statusCode, 503);
+    CC.setAvailabilityLoaderOverride(async () => ({ ok: false }));
+    const cfgFail = await CC.protectConfirmation({ bookingId: 'CD1-Z', env: ON, run });
+    assert.equal(cfgFail.statusCode, 503);
+    CC.setAvailabilityLoaderOverride(async () => ({ ok: true, config }));
+    CC.setCheckoutLockFactory(() => ({ withLock: async () => { const e = new Error('capacity_lock_unavailable'); e.code = 'capacity_lock_unavailable'; throw e; } }));
+    const lockFail = await CC.protectConfirmation({ bookingId: 'CD1-Z', env: ON, run });
+    assert.equal(lockFail.statusCode, 503);
+    assert.equal(lockFail.error, 'booking_verification_unavailable');
+    CC.setCheckoutLockFactory(() => CE.createMemoryLock());
+    CC.setCheckoutStrongStoreFactory(async () => { throw new Error('blobs down'); });
+    const storeFail = await CC.protectConfirmation({ bookingId: 'CD1-Z', env: ON, run });
+    assert.equal(storeFail.statusCode, 503);
+    assert.equal((await stored('CD1-Z')).appointmentStatus, 'pending_review');
+  });
+
+  it('cancelled and archived holders and expired holds do not consume confirmed capacity', async () => {
+    seed(pending('CD1-X', '10:00 AM', { appointmentStatus: 'cancelled' }), pending('CD1-T', '10:00 AM', { status: 'archived_test' }), pending('CD1-N'));
+    await index.setJSON(SlotIndex.slotIndexKey({ slotDate: DATE, slotTime: '10:00 AM', state: SlotIndex.STATE_BOOKED, expiresAtMs: 0, bookingId: 'CD1-N' }), 1);
+    await index.setJSON(SlotIndex.slotIndexKey({ slotDate: DATE, slotTime: '10:00 AM', state: SlotIndex.STATE_BOOKED, expiresAtMs: 0, bookingId: 'CD1-X' }), 1);
+    await index.setJSON(SlotIndex.slotIndexKey({ slotDate: DATE, slotTime: '10:00 AM', state: SlotIndex.STATE_DRAFT, expiresAtMs: NOW - 1, bookingId: 'CD1-EXP' }), 1);
+    config = withCapacity(2);
+    await index.setJSON(SlotIndex.slotIndexKey({ slotDate: DATE, slotTime: '10:00 AM', state: SlotIndex.STATE_BOOKED, expiresAtMs: 0, bookingId: 'CD1-T' }), 1);
+    let ran = 0;
+    const out = await CC.protectConfirmation({ bookingId: 'CD1-N', env: ON, nowMs: NOW, run: async () => { ran += 1; return { ok: true }; } });
+    assert.equal(out.ok, true);
+    assert.equal(ran, 1);
+  });
+
+  it('residual booked keys still block NEW reservations (legacy fail-safe phantom occupancy)', async () => {
+    seed(pending('CD1-X', '10:00 AM', { appointmentStatus: 'cancelled' }), pending('CD1-N2'));
+    await index.setJSON(SlotIndex.slotIndexKey({ slotDate: DATE, slotTime: '10:00 AM', state: SlotIndex.STATE_BOOKED, expiresAtMs: 0, bookingId: 'CD1-X' }), 1);
+    const out = await CC.protectConfirmation({ bookingId: 'CD1-N2', env: ON, run: async () => ({ ok: true }) });
+    assert.equal(out.error, 'capacity_conflict', 'never over-admits; residual keys need a separate authorized cleanup');
+  });
+
+  it('a holder whose record cannot be found counts as confirmed (fail closed)', async () => {
+    seed(pending('CD1-N'));
+    await index.setJSON(SlotIndex.slotIndexKey({ slotDate: DATE, slotTime: '10:00 AM', state: SlotIndex.STATE_BOOKED, expiresAtMs: 0, bookingId: 'CD1-GHOST' }), 1);
+    const out = await CC.protectConfirmation({ bookingId: 'CD1-N', env: ON, run: async () => ({ ok: true }) });
+    assert.equal(out.error, 'capacity_conflict');
+  });
+
+  it('configuration changes apply to the next confirmation (capacity raised, then lowered)', async () => {
+    seed(confirmed('CD1-A'), pending('CD1-B'), pending('CD1-C'));
+    await keyFor(confirmed('CD1-A'));
+    config = withCapacity(2);
+    assert.equal((await withEnv(ON, () => BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-B' }))).ok, true);
+    config = withCapacity(1);
+    assert.equal((await withEnv(ON, () => BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-C' }))).error, 'capacity_conflict');
+  });
+
+  it('unknown duration → only the start window is checked (no invented duration); recorded long duration → whole span', async () => {
+    seed(confirmed('CD1-A', '12:00 PM'), pending('CD1-SHORT', '10:00 AM'), pending('CD1-LONG', '8:00 AM', { appointmentDurationMinutes: 600 }));
+    await keyFor(confirmed('CD1-A', '12:00 PM'));
+    const short = await CC.protectConfirmation({ bookingId: 'CD1-SHORT', env: ON, run: async () => ({ ok: false, error: 'stop' }) });
+    assert.equal(short.error, 'stop', 'start window free → reached the transition');
+    const long = await CC.protectConfirmation({ bookingId: 'CD1-LONG', env: ON, run: async () => ({ ok: true }) });
+    assert.equal(long.error, 'capacity_conflict', '600-minute span overlaps the confirmed 12:00 PM');
+  });
+
+  it('multi-day schedules lock every date, sorted, once', async () => {
+    const seen = [];
+    CC.setCheckoutLockFactory(() => ({ withLock: async (keys, work) => { seen.push([...keys]); return work(); } }));
+    seed(pending('CD1-MD', '8:00 AM', { appointmentSchedule: { days: [{ date: DATE2, slots: ['8:00 AM'] }, { date: DATE, slots: ['8:00 AM'] }] } }));
+    await CC.protectConfirmation({ bookingId: 'CD1-MD', env: ON, run: async () => ({ ok: true }) });
+    assert.equal(seen.length, 1);
+    assert.deepEqual([...new Set(seen[0])].sort(), [DATE, DATE2]);
+  });
+
+  it('nested capacity operation on held dates runs inside the outer lock (no self-deadlock); partial overlap is refused', async () => {
+    seed(pending('CD1-NEST'));
+    const out = await CC.protectConfirmation({
+      bookingId: 'CD1-NEST',
+      env: ON,
+      run: async () => {
+        const inner = await CC.reserveFinal(pending('CD1-INNER', '2:00 PM'), NOW, { config, env: ON });
+        const cross = await CC.reserveFinal(pending('CD1-CROSS', '2:00 PM', { preferredDate: DATE2 }), NOW, { config, env: ON });
+        return { ok: true, inner, cross };
+      },
+    });
+    assert.equal(out.ok, true);
+    assert.equal(out.inner.ok, true);
+    assert.equal(out.cross.error, 'nested_capacity_lock_refused');
+  });
+});
+
+/* ------------------------------------------------------ admin creation */
+
+describe('atomic admin creation', () => {
+  const adminBody = (time = '10:00 AM', extra = {}) => ({ firstName: 'Test', phone: '2015550100', zipCode: '07601', vehicles: [{ cat: 'cars', pkgId: 'maint', tierKey: 'small', addons: [] }], preferredDate: DATE, preferredTime: time, ...extra });
+
+  it('reserves the span before the record and refuses a full window (409), nothing written', async () => {
+    seed(confirmed('CD1-A'));
+    await keyFor(confirmed('CD1-A'));
+    const r = await createAdminAppointment(bookings, adminBody(), { env: ATOMIC_ONLY, capacityDeps: { loadAvailability: async () => ({ ok: true, config }) } });
+    assert.equal(r.ok, false);
+    assert.equal(r.statusCode, 409);
+    assert.equal(bookings._data.size, 1, 'no admin record');
+    const ok = await createAdminAppointment(bookings, adminBody('2:00 PM'), { env: ATOMIC_ONLY, capacityDeps: { loadAvailability: async () => ({ ok: true, config }) } });
+    assert.equal(ok.ok, true);
+    assert.deepEqual(holders(index, DATE, '2:00 PM'), [ok.bookingId]);
+  });
+
+  it('a live checkout draft also blocks admin creation (customer mid-payment keeps the window)', async () => {
+    await index.setJSON(SlotIndex.slotIndexKey({ slotDate: DATE, slotTime: '10:00 AM', state: SlotIndex.STATE_DRAFT, expiresAtMs: Date.now() + 600000, bookingId: 'CD1-DRAFT' }), 1);
+    const r = await createAdminAppointment(bookings, adminBody(), { env: ATOMIC_ONLY });
+    assert.equal(r.statusCode, 409);
+  });
+
+  it('two concurrent admin creations of one window → exactly one', async () => {
+    const rs = await Promise.all([1, 2, 3, 4].map(() => createAdminAppointment(bookings, adminBody(), { env: ATOMIC_ONLY })));
+    assert.equal(rs.filter((r) => r.ok).length, 1);
+    assert.equal(holders(index).length, 1);
+  });
+
+  it('admin creation vs checkout finalization of one window → exactly one', async () => {
+    const [a, c] = await Promise.all([
+      createAdminAppointment(bookings, adminBody(), { env: ATOMIC_ONLY }),
+      CC.reserveFinal(pending('CD1-CHK'), NOW, { config, env: ATOMIC_ONLY }),
+    ]);
+    assert.equal([a.ok, c.ok].filter(Boolean).length, 1, JSON.stringify([a.error, c.error]));
+    assert.equal(holders(index).length, 1);
+  });
+
+  it('closed dates, holidays and windows that are not offered are refused; incomplete schedules are 400', async () => {
+    config = { ...AVAIL, dateOverrides: { [DATE]: { enabled: false } } };
+    assert.equal((await createAdminAppointment(bookings, adminBody(), { env: ATOMIC_ONLY })).statusCode, 409);
+    config = withCapacity(1);
+    assert.equal((await createAdminAppointment(bookings, adminBody('9:00 AM'), { env: ATOMIC_ONLY })).statusCode, 409);
+    assert.equal((await createAdminAppointment(bookings, adminBody('', { preferredTime: '' }), { env: ATOMIC_ONLY })).statusCode, 400);
+    assert.equal(index.data.size, 0);
+  });
+
+  it('no date and no time → no capacity consumed, written as before', async () => {
+    const r = await createAdminAppointment(bookings, adminBody('', { preferredDate: '', preferredTime: '' }), { env: ATOMIC_ONLY });
+    assert.equal(r.ok, true);
+    assert.equal(index.data.size, 0);
+  });
+
+  it('record write fails → only this attempt’s reservation is released', async () => {
+    seed(confirmed('CD1-O', '2:00 PM'));
+    await keyFor(confirmed('CD1-O', '2:00 PM'));
+    const out = await CC.createWithCapacity({ booking: pending('CD1-NEWF'), env: ATOMIC_ONLY, write: async () => ({ ok: false, error: 'write_failed' }) });
+    assert.equal(out.error, 'write_failed');
+    assert.deepEqual(keysOf(index, 'CD1-NEWF'), []);
+    assert.deepEqual(holders(index, DATE, '2:00 PM'), ['CD1-O']);
+  });
+
+  it('record write throws but the record exists (ambiguous) → ok, reservation kept', async () => {
+    const out = await CC.createWithCapacity({
+      booking: pending('CD1-NEWA'),
+      env: ATOMIC_ONLY,
+      write: async () => { await bookings.setJSON('CD1-NEWA', pending('CD1-NEWA')); throw new Error('response lost'); },
+    });
+    assert.equal(out.ok, true);
+    assert.equal(out.recoveredAmbiguousWrite, true);
+    assert.deepEqual(holders(index), ['CD1-NEWA']);
+  });
+
+  it('index failure or lock failure → 503, no record', async () => {
+    index.failWrites = true;
+    const r1 = await createAdminAppointment(bookings, adminBody(), { env: ATOMIC_ONLY });
+    assert.equal(r1.ok, false);
+    index.failWrites = false;
+    CC.setCheckoutLockFactory(() => ({ withLock: async () => { throw new Error('pg down'); } }));
+    const r2 = await createAdminAppointment(bookings, adminBody(), { env: ATOMIC_ONLY });
+    assert.equal(r2.statusCode, 503);
+    assert.equal(bookings._data.size, 0);
+  });
+
+  it('admin-created booking then confirmed: same cells, no double count', async () => {
+    const created = await createAdminAppointment(bookings, adminBody(), { env: ON });
+    assert.equal(created.ok, true);
+    const r = await withEnv(ON, () => BookingConfirm.confirmBookingTransition({ bookingId: created.bookingId }));
+    assert.equal(r.ok, true);
+    assert.deepEqual(holders(index), [created.bookingId]);
+  });
+});
+
+/* --------------------------------------------- callers: no side effects */
+
+describe('callers produce no side effects on a refused confirmation', () => {
+  let notifyCalls;
+  let origNotify;
+  beforeEach(() => {
+    notifyCalls = 0;
+    origNotify = Notifications.notifyConfirmed;
+    Notifications.notifyConfirmed = async (b) => { notifyCalls += 1; return b; };
+  });
+  afterEach(() => { Notifications.notifyConfirmed = origNotify; QuickOpsAssign.resetQuickOpsTechRoster(); });
+
+  it('confirmAppointment (Jobs Board / QuickOps): no notice on capacity conflict', async () => {
+    seed(confirmed('CD1-A'), pending('CD1-B'));
+    await keyFor(confirmed('CD1-A'));
+    const r = await withEnv(ON, () => BookingConfirm.confirmAppointment({ bookingId: 'CD1-B', notifyOnIdempotent: true, deps: { notifyConfirmed: async () => { notifyCalls += 1; } } }));
+    assert.equal(r.ok, false);
+    assert.equal(r.statusCode, 409);
+    assert.equal(notifyCalls, 0);
+    assert.deepEqual(revenueCalls, []);
+  });
+
+  it('Confirm & Assign: conflict → no assignment, no notice', async () => {
+    seed(confirmed('CD1-A'), pending('CD1-B'));
+    await keyFor(confirmed('CD1-A'));
+    QuickOpsAssign.setQuickOpsTechRoster(() => [{ techId: 'tech-1', fullName: 'Tech One', phone: '+12015550111', active: true }]);
+    const before = await stored('CD1-B');
+    const r = await withEnv(ON, () => QuickOpsAssign.confirmAndAssignQuickOpsTech(before, { techId: 'tech-1' }));
+    assert.equal(r.ok, false);
+    assert.equal(r.confirmed, false);
+    assert.equal(r.stage, 'confirm');
+    assert.equal(r.error, 'capacity_conflict');
+    assert.equal(notifyCalls, 0);
+    const after = await stored('CD1-B');
+    assert.equal(after.assignedTechId, before.assignedTechId);
+    assert.deepEqual(after, before);
+  });
+});
+
+/* -------------------------------------------- update-booking (gate-independent) */
+
+describe('update-booking: a failed confirmation sends nothing (independent of gates)', () => {
+  const updateBooking = require('../netlify/functions/update-booking');
+  const { createAdminSession } = require('../netlify/lib/admin-security');
+  let notifyCalls;
+  let origNotify;
+  let origTransition;
+  let origFetch;
+  let fetchCalls;
+  const saved = {};
+  beforeEach(() => {
+    for (const k of ['ADMIN_DASH_PASSWORD', 'ADMIN_SESSION_SECRET', 'RESEND_API_KEY']) saved[k] = process.env[k];
+    process.env.ADMIN_DASH_PASSWORD = 'Test-Admin-99';
+    process.env.ADMIN_SESSION_SECRET = 's'.repeat(40);
+    process.env.RESEND_API_KEY = 'test-key-not-real';
+    notifyCalls = 0;
+    origNotify = Notifications.notifyConfirmed;
+    Notifications.notifyConfirmed = async (b) => { notifyCalls += 1; return b; };
+    origTransition = BookingConfirm.confirmBookingTransition;
+    origFetch = globalThis.fetch;
+    fetchCalls = 0;
+    globalThis.fetch = async () => { fetchCalls += 1; return { ok: true, json: async () => ({}) }; };
+    updateBooking.setBookingStoreOverride(bookings);
+  });
+  afterEach(() => {
+    Notifications.notifyConfirmed = origNotify;
+    BookingConfirm.confirmBookingTransition = origTransition;
+    globalThis.fetch = origFetch;
+    updateBooking.setBookingStoreOverride(null);
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  });
+  const post = async (token, updates) => updateBooking.handler({ httpMethod: 'POST', headers: { 'x-admin-key': token }, body: JSON.stringify({ bookingId: 'CD1-UB', updates }) });
+
+  for (const [label, transition, status] of [
+    ['version conflict (gates off)', async () => ({ ok: false, error: 'version_conflict', statusCode: 409 }), 409],
+    ['capacity conflict', async () => ({ ok: false, error: 'capacity_conflict', statusCode: 409 }), 409],
+    ['verification unavailable', async () => ({ ok: false, error: 'booking_verification_unavailable', statusCode: 503 }), 503],
+    ['transition throws', async () => { throw new Error('boom'); }, 503],
+  ]) {
+    it(`${label} → ${status}, no notice, no email, record unchanged`, async () => {
+      seed(pending('CD1-UB', '10:00 AM', { email: 'customer@example.test', adminNotes: 'n' }));
+      const before = await stored('CD1-UB');
+      BookingConfirm.confirmBookingTransition = transition;
+      const session = await createAdminSession('admin');
+      const res = await post(session.token, { appointmentStatus: 'confirmed', adminNotes: 'changed' });
+      const body = JSON.parse(res.body);
+      assert.equal(res.statusCode, status, res.body);
+      assert.equal(body.ok, false);
+      assert.equal(body.confirmed, false);
+      assert.equal(notifyCalls, 0);
+      assert.equal(fetchCalls, 0, 'no fallback confirmation email');
+      assert.deepEqual(await stored('CD1-UB'), before);
+    });
+  }
+
+  it('successful confirmation still notifies once (unchanged)', async () => {
+    seed(pending('CD1-UB'));
+    const session = await createAdminSession('admin');
+    const res = await post(session.token, { appointmentStatus: 'confirmed' });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(notifyCalls, 1);
+    assert.equal((await stored('CD1-UB')).appointmentStatus, 'confirmed');
+  });
+});
+
+/* ---------------------------------------------------- real PostgreSQL */
+
+const Isolation = require('../netlify/lib/test-isolation');
+const PG_OK = Isolation.disposableDatabase(process.env.DATABASE_URL).ok && !Isolation.disposableDatabase(process.env.DATABASE_URL).stub;
+
+describe('real PostgreSQL day lock (verified disposable database)', { skip: !PG_OK && 'no verified disposable PostgreSQL configured' }, () => {
+  let prisma;
+  beforeEach(() => {
+    prisma = require('../netlify/lib/prisma').getPrisma();
+    CC.setCheckoutLockFactory(() => CE.createPostgresLock({ prisma }));
+  });
+
+  it('8 concurrent confirmations of competing requests, capacity 1 → exactly 1', async () => {
+    const ids = Array.from({ length: 8 }, (_, i) => `CD1-PGC${i}`);
+    seed(...ids.map((id) => pending(id, '8:00 AM')));
+    // Hybrid overflow: every pending request already holds the window, so the
+    // day lock is the only thing between them and over-confirmation.
+    for (const id of ids) await ownKey(id, DATE, '8:00 AM');
+    const rs = await withEnv(ON, () => Promise.all(ids.map((id) => BookingConfirm.confirmBookingTransition({ bookingId: id }))));
+    assert.equal(rs.filter((r) => r.ok).length, 1, JSON.stringify(rs.map((r) => r.error || 'ok')));
+    let confirmedCount = 0;
+    for (const id of ids) if ((await stored(id)).appointmentStatus === 'confirmed') confirmedCount += 1;
+    assert.equal(confirmedCount, 1, 'exactly one confirmed occupant; the other requests stay pending');
+  });
+
+  it('two independent database clients (two function instances) still serialize confirmations', async () => {
+    const { PrismaClient } = require('@prisma/client');
+    const { PrismaPg } = require('@prisma/adapter-pg');
+    const second = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+    try {
+      const locks = [CE.createPostgresLock({ prisma }), CE.createPostgresLock({ prisma: second })];
+      let n = 0;
+      CC.setCheckoutLockFactory(() => locks[(n++) % 2]);
+      const ids = Array.from({ length: 6 }, (_, i) => `CD1-PGI${i}`);
+      seed(...ids.map((id) => pending(id, '10:00 AM', { preferredDate: DATE2 })));
+      for (const id of ids) await ownKey(id, DATE2, '10:00 AM');
+      const rs = await withEnv(ON, () => Promise.all(ids.map((id) => BookingConfirm.confirmBookingTransition({ bookingId: id }))));
+      assert.equal(rs.filter((r) => r.ok).length, 1, JSON.stringify(rs.map((r) => r.error || 'ok')));
+    } finally {
+      await second.$disconnect();
+    }
+  });
+
+  it('checkout finalizations vs admin creations of one window → exactly 1', async () => {
+    const body = { firstName: 'T', phone: '2015550100', zipCode: '07601', vehicles: [{ cat: 'cars', pkgId: 'maint', tierKey: 'small', addons: [] }], preferredDate: DATE, preferredTime: '12:00 PM' };
+    const rs = await Promise.all([
+      ...Array.from({ length: 4 }, (_, i) => CC.reserveFinal(pending(`CD1-PGK${i}`, '12:00 PM'), NOW, { config, env: ATOMIC_ONLY })),
+      ...Array.from({ length: 4 }, () => createAdminAppointment(bookings, body, { env: ATOMIC_ONLY })),
+    ]);
+    assert.equal(rs.filter((r) => r.ok).length, 1, JSON.stringify(rs.map((r) => r.error || 'ok')));
+    assert.equal(holders(index, DATE, '12:00 PM').length, 1);
+  });
+
+  it('checkout vs manual confirmation of a keyless pending booking → never two booked holders', async () => {
+    seed(pending('CD1-PGL', '2:00 PM'));
+    const [conf, chk] = await Promise.all([
+      withEnv(ON, () => BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-PGL' })),
+      CC.reserveFinal(pending('CD1-PGCHK', '2:00 PM'), NOW, { config, env: ON }),
+    ]);
+    assert.equal([conf.ok, chk.ok].filter(Boolean).length, 1, JSON.stringify([conf.error, chk.error]));
+    assert.equal(holders(index, DATE, '2:00 PM').length, 1);
+  });
+
+  it('two admins confirming the same booking and a competitor concurrently → one confirmed occupant', async () => {
+    seed(pending('CD1-PGS', '10:00 AM'), pending('CD1-PGT', '10:00 AM'));
+    const rs = await withEnv(ON, () => Promise.all([
+      BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-PGS' }),
+      BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-PGS' }),
+      BookingConfirm.confirmBookingTransition({ bookingId: 'CD1-PGT' }),
+    ]));
+    const winners = new Set();
+    for (const id of ['CD1-PGS', 'CD1-PGT']) if ((await stored(id)).appointmentStatus === 'confirmed') winners.add(id);
+    assert.equal(winners.size, 1, JSON.stringify(rs.map((r) => r.error || (r.transitioned ? 't' : 'i'))));
+    assert.equal(rs.filter((r) => r.transitioned).length, 1);
+  });
+
+  it('nested acquisition of the held date inside a confirmation completes (no advisory-lock self-deadlock)', async () => {
+    seed(pending('CD1-PGN', '8:00 AM', { preferredDate: DATE2 }));
+    const started = Date.now();
+    const out = await CC.protectConfirmation({
+      bookingId: 'CD1-PGN',
+      env: ON,
+      run: async () => {
+        const inner = await CC.reserveFinal(pending('CD1-PGNI', '10:00 AM', { preferredDate: DATE2 }), NOW, { config, env: ON });
+        return { ok: inner.ok };
+      },
+    });
+    assert.equal(out.ok, true);
+    assert.ok(Date.now() - started < 4000, 'well below the 5 s lock wait');
+  });
+
+  it('without the lock the same race over-confirms (control: the lock is what protects)', async () => {
+    CC.setCheckoutLockFactory(() => ({ withLock: async (keys, work) => work() }));
+    const ids = Array.from({ length: 6 }, (_, i) => `CD1-PGX${i}`);
+    seed(...ids.map((id) => pending(id, '12:00 PM', { preferredDate: DATE2 })));
+    for (const id of ids) await ownKey(id, DATE2, '12:00 PM');
+    const slowRead = async (list) => { await new Promise((r) => setTimeout(r, 15)); const m = new Map(); for (const id of list) m.set(id, await stored(id)); return m; };
+    const rs = await Promise.all(ids.map((id) => CC.protectConfirmation({
+      bookingId: id,
+      env: ON,
+      deps: { readBookings: slowRead },
+      run: async () => { await new Promise((r) => setTimeout(r, 20)); return { ok: true }; },
+    })));
+    assert.ok(rs.filter((r) => r.ok).length > 1, 'race reproduces without the lock');
+  });
+});
+
+async function ownKey(id, date, time) {
+  await index.setJSON(SlotIndex.slotIndexKey({ slotDate: date, slotTime: time, state: SlotIndex.STATE_BOOKED, expiresAtMs: 0, bookingId: id }), 1);
+}
+
+async function withEnv(env, fn) {
+  const keys = ['CD1_REQUEST_CAPACITY_MODE', 'CD1_CONFIRMED_CAPACITY_ENFORCEMENT'];
+  const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  for (const k of keys) { if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k]; }
+  try {
+    return await fn();
+  } finally {
+    for (const k of keys) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
+  }
+}

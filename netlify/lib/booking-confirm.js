@@ -68,10 +68,28 @@ async function confirmBookingTransition({
   now = new Date().toISOString(),
   by = 'admin',
   extraPatch = null,
+  env = process.env,
+  deps = {},
 } = {}) {
   const id = String(bookingId || '').trim();
   if (!id) return { ok: false, error: 'missing_booking_id' };
 
+  // Confirmed-capacity enforcement (CD1_CONFIRMED_CAPACITY_ENFORCEMENT, off by
+  // default): the transition runs inside the day lock after the booking's
+  // cells are verified and held. Off: casConfirm() exactly as before.
+  const protect = deps.protectConfirmation || require('./checkout-capacity').protectConfirmation;
+  const result = await protect({
+    bookingId: id,
+    env,
+    run: () => casConfirm({ id, now, by, extraPatch }),
+  });
+  // Revenue is emitted only for a booking that is confirmed (never on failure).
+  if (result && result.ok && result.booking) await settleConfirmationAnalytics(result.booking);
+  return result;
+}
+
+/** #436 CAS transition. No side effects beyond the booking commit. */
+async function casConfirm({ id, now, by, extraPatch }) {
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
     const current = await getBookingRecord(id);
     if (!current.exists || !current.booking) {
@@ -80,7 +98,6 @@ async function confirmBookingTransition({
 
     const booking = current.booking;
     if (isConfirmedBooking(booking)) {
-      await settleConfirmationAnalytics(booking);
       return {
         ok: true,
         idempotent: true,
@@ -122,7 +139,6 @@ async function confirmBookingTransition({
     });
 
     if (committed.ok) {
-      await settleConfirmationAnalytics(committed.booking);
       return {
         ok: true,
         idempotent: false,
@@ -144,7 +160,6 @@ async function confirmBookingTransition({
 
   const finalRec = await getBookingRecord(id);
   if (finalRec.exists && isConfirmedBooking(finalRec.booking)) {
-    await settleConfirmationAnalytics(finalRec.booking);
     return {
       ok: true,
       idempotent: true,

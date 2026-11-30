@@ -32,8 +32,10 @@ function tryGetPrisma() {
     return null;
   }
   try {
-    const { PrismaClient } = require('@prisma/client');
     const url = String(process.env.DATABASE_URL).trim();
+    // Test processes accept only a verified disposable database (fail closed).
+    require('./test-isolation').assertDatabaseAllowed(url);
+    const { PrismaClient } = require('@prisma/client');
     if (isAccelerateUrl(url)) {
       _prisma = new PrismaClient({ accelerateUrl: url });
     } else if (url.startsWith('postgres://') || url.startsWith('postgresql://')) {

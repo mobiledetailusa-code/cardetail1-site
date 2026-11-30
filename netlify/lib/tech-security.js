@@ -40,6 +40,12 @@ async function blobsStore(name) {
   const storeName = String(name || '').trim();
   if (!storeName) throw new Error('blob_store_name_required');
 
+  const siteIDForGuard = String(process.env.NETLIFY_SITE_ID || '').trim();
+  // Test processes never reach production storage (fail closed).
+  require('./test-isolation').assertBlobsAccessAllowed({
+    siteID: process.env.NETLIFY_AUTH_TOKEN ? siteIDForGuard : '',
+  });
+
   // In deployed functions, prefer the runtime execution context (no PAT override).
   if (runningInNetlifyFunction()) {
     try {
