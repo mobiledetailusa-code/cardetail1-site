@@ -1446,6 +1446,7 @@ module.exports = {
   capacityRecordFields,
   createMemoryLock,
   createPostgresLock,
+  LOCK_PREFIX,
   COMMITMENT,
   REQUEST_PREFIX,
   commitmentOfBooking,
