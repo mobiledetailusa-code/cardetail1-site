@@ -32,22 +32,7 @@ function tryGetPrisma() {
     return null;
   }
   try {
-    const url = String(process.env.DATABASE_URL).trim();
-    // Test processes accept only a verified disposable database (fail closed).
-    require('./test-isolation').assertDatabaseAllowed(url);
-    const { PrismaClient } = require('@prisma/client');
-    if (isAccelerateUrl(url)) {
-      _prisma = new PrismaClient({ accelerateUrl: url });
-    } else if (url.startsWith('postgres://') || url.startsWith('postgresql://')) {
-      // Direct TCP — Prisma 7 client engine requires a driver adapter.
-      const { PrismaPg } = require('@prisma/adapter-pg');
-      const adapter = new PrismaPg({ connectionString: url });
-      _prisma = new PrismaClient({ adapter });
-    } else {
-      // Both supported shapes are handled above; anything else is a config error
-      // and must fail closed rather than be guessed at.
-      throw new Error('unsupported_database_url_scheme');
-    }
+    _prisma = buildPrismaClient(String(process.env.DATABASE_URL).trim());
     return _prisma;
   } catch (err) {
     _initFailed = true;
@@ -56,6 +41,47 @@ function tryGetPrisma() {
     console.warn('[prisma] init_failed', msg.split('\n')[0].slice(0, 160));
     return null;
   }
+}
+
+/**
+ * The one way this codebase builds a Prisma client from DATABASE_URL.
+ * Throws on an unsupported scheme or (inside tests) a non-disposable database.
+ */
+function buildPrismaClient(url) {
+  // Test processes accept only a verified disposable database (fail closed).
+  require('./test-isolation').assertDatabaseAllowed(url);
+  const { PrismaClient } = require('@prisma/client');
+  if (isAccelerateUrl(url)) {
+    return new PrismaClient({ accelerateUrl: url });
+  }
+  if (url.startsWith('postgres://') || url.startsWith('postgresql://')) {
+    // Direct TCP — Prisma 7 client engine requires a driver adapter.
+    const { PrismaPg } = require('@prisma/adapter-pg');
+    const adapter = new PrismaPg({ connectionString: url });
+    return new PrismaClient({ adapter });
+  }
+  // Both supported shapes are handled above; anything else is a config error
+  // and must fail closed rather than be guessed at.
+  throw new Error('unsupported_database_url_scheme');
+}
+
+/**
+ * A second, independent client built exactly like the singleton (same URL,
+ * same construction). Used only by the temporary lock diagnostic to prove
+ * serialization between independent clients. Caller must $disconnect().
+ */
+function createIsolatedPrismaClient() {
+  if (!prismaConfigured()) return null;
+  return buildPrismaClient(String(process.env.DATABASE_URL).trim());
+}
+
+/** Connection mechanism without disclosing the URL. */
+function connectionMechanism() {
+  if (!prismaConfigured()) return 'unconfigured';
+  const url = String(process.env.DATABASE_URL).trim();
+  if (isAccelerateUrl(url)) return 'prisma_accelerate';
+  if (url.startsWith('postgres://') || url.startsWith('postgresql://')) return 'direct_postgres';
+  return 'unsupported';
 }
 
 function getPrisma() {
@@ -76,4 +102,6 @@ module.exports = {
   getPrisma,
   _resetPrismaForTests,
   isAccelerateUrl,
+  createIsolatedPrismaClient,
+  connectionMechanism,
 };
