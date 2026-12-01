@@ -281,7 +281,11 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
     return { ok: false, error: legacy.error || 'booking_time_unavailable', statusCode: 409, userMessage: legacy.message || null, nextValidStart: legacy.nextValidStart || null };
   }
   const legacyCells = legacyCellsOf(legacy, parts.iso);
-  const grid = Schedule.slotsForDate(parts.iso, config);
+  // Cells come from the full slot inventory, not only the windows offered on
+  // this date: a window the owner opens later inside the interval is already
+  // held (no false opening after a calendar change). Holding a start nobody
+  // can book costs nothing.
+  const inventory = availability.KNOWN_OPERATIONAL_SLOTS;
   const start = slotMinutes(time);
   const fingerprint = canonicalInputsFingerprint(booking);
   const prior = booking && booking.durationSnapshot && booking.durationSnapshot.schemaVersion === SNAPSHOT_SCHEMA_VERSION
@@ -309,7 +313,11 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
       vehicles: resolution.vehicles,
     };
   }
-  const kept = priorSameInputs ? snapshotDurations(prior) : null;
+  // The stored snapshot is a floor for every operation except an explicit,
+  // revalidated service change (which records the replaced snapshot): a
+  // confirmation or a move never shortens a reservation, even when the
+  // service inputs changed while enforcement was off.
+  const kept = prior && reuseSnapshot && (priorSameInputs || reason !== 'service_change') ? snapshotDurations(prior) : null;
   let keptSnapshot = false;
   if (kept) {
     const occ = (d) => d.serviceMinutes + d.prepCleanupMinutes + d.travelBufferMinutes;
@@ -340,12 +348,12 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
       return failure('outside_working_hours', 409, OUTSIDE_HOURS_MESSAGE);
     }
     interval = { ...interval, completionMinutes: completion, occupiedEndMinutes: end };
-    const approvedCells = grid.filter((c) => { const m = slotMinutes(c); return m !== null && m >= start && m < end; });
+    const approvedCells = inventory.filter((c) => { const m = slotMinutes(c); return m !== null && m >= start && m < end; });
     cells = sortCells([...approvedCells, ...legacyCells]);
   } else {
     // Unknown / unapproved / unsupported: never a false opening.
     source = SOURCE.UNKNOWN_UNTIL_DAY_END;
-    const dayCells = grid.filter((c) => { const m = slotMinutes(c); return m !== null && m >= start; });
+    const dayCells = inventory.filter((c) => { const m = slotMinutes(c); return m !== null && m >= start; });
     cells = sortCells([...dayCells, ...legacyCells]);
     interval = { ...interval, occupiedEndMinutes: workday.endMinutes !== null ? Math.max(workday.endMinutes, start) : null };
   }
@@ -436,7 +444,6 @@ function historyWith(prior, cells, interval, nowIso, reason, sameInputs) {
 function planFromSnapshotOnly({ booking, date, startTime, config, reason, nowIso }) {
   const snap = booking && booking.durationSnapshot;
   if (!snap || snap.enforced !== true || !snapshotDurations(snap)) return null;
-  if (snap.inputsFingerprint !== canonicalInputsFingerprint(booking)) return null;
   return planEnforcedOccupancy({ booking, date, startTime, config, ctx: null, reason, reuseSnapshot: true, nowIso });
 }
 

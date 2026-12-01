@@ -179,17 +179,17 @@ describe('approved interval → occupancy cells', () => {
     const p = plan([car('interior', 'small')], '10:00 AM');
     assert.equal(p.durationSnapshot.source, 'unknown_until_day_end');
     assert.equal(p.durationSnapshot.manualReview, 'duration_not_approved');
-    assert.deepEqual(p.cells, ['10:00 AM', '12:00 PM', '2:00 PM']);
+    assert.deepEqual(p.cells, ['10:00 AM', '12:00 PM', '2:00 PM', '4:00 PM']);
     assert.equal(p.durationSnapshot.autoConfirmEligible, false);
   });
 
   it('unsupported categories and commercial vehicles are manual and conservative', () => {
     const boat = plan([{ cat: 'boats', pkgId: 'wash', tierKey: 'b20' }], '12:00 PM');
     assert.equal(boat.durationSnapshot.manualReview, 'unsupported_category');
-    assert.deepEqual(boat.cells, ['12:00 PM', '2:00 PM']);
+    assert.deepEqual(boat.cells, ['12:00 PM', '2:00 PM', '4:00 PM']);
     const fleet = plan([{ cat: 'fleet', pkgId: 'wash', tierKey: 'cv_box' }], '8:00 AM');
     assert.equal(fleet.durationSnapshot.manualReview, 'commercial_vehicle');
-    assert.equal(fleet.cells.length, 4);
+    assert.equal(fleet.cells.length, 5, 'every inventory start from 8:00, including the optional 4:00 PM');
   });
 
   it('ceramic keeps the existing ceramic policy and cells (manual review, not enforced)', () => {
@@ -211,7 +211,15 @@ describe('approved interval → occupancy cells', () => {
   it('no vehicles at all is treated as unknown (until the end of the day)', () => {
     const p = DE.planEnforcedOccupancy({ booking: { id: 'X' }, date: DATE, startTime: '12:00 PM', config: AVAIL, ctx: ctxOf(approvedDoc()), reason: 'test' });
     assert.equal(p.durationSnapshot.source, 'unknown_until_day_end');
-    assert.deepEqual(p.cells, ['12:00 PM', '2:00 PM']);
+    assert.deepEqual(p.cells, ['12:00 PM', '2:00 PM', '4:00 PM']);
+  });
+
+  it('cells come from the full slot inventory: a window opened later inside the interval is already held', () => {
+    const twoWindows = { ...AVAIL, dateOverrides: { [DATE]: { enabled: true, capacity: 1, arrivalWindows: ['8:00 AM', '2:00 PM'] } } };
+    const p = DE.planEnforcedOccupancy({ booking: { id: 'X', vehicles: [car()] }, date: DATE, startTime: '8:00 AM', config: twoWindows, ctx: ctxOf(approvedDoc({ fullSmall: 240 })), reason: 't' });
+    assert.deepEqual(p.cells, ['8:00 AM', '10:00 AM', '12:00 PM'], 'job until 12:45 holds 10:00 and 12:00 although they are not offered today');
+    const late = plan([car()], '2:00 PM');
+    assert.deepEqual(late.cells, ['2:00 PM', '4:00 PM'], 'team busy until 5:15 PM also holds the optional 4:00 PM start');
   });
 
   it('a closed date or an offered-nowhere start is refused', () => {
@@ -249,7 +257,7 @@ describe('versioned snapshots: configuration changes never silently shorten a re
   });
 
   it('a service change re-resolves and records the replaced snapshot in history', () => {
-    const p = plan([car('full', 'small', [{ id: 'pethair' }])], '8:00 AM', approvedDoc({ fullSmall: 60, version: 4 }), { durationSnapshot: first() });
+    const p = DE.planEnforcedOccupancy({ booking: { id: 'CD1-P', vehicles: [car('full', 'small', [{ id: 'pethair' }])], durationSnapshot: first() }, date: DATE, startTime: '8:00 AM', config: AVAIL, ctx: ctxOf(approvedDoc({ fullSmall: 60, version: 4 })), reason: 'service_change' });
     assert.equal(p.durationSnapshot.serviceMinutes, 90);
     assert.equal(p.durationSnapshot.history.length, 1);
     assert.equal(p.durationSnapshot.history[0].replacedFor, 'service_change');
@@ -266,7 +274,18 @@ describe('versioned snapshots: configuration changes never silently shorten a re
   it('the snapshot alone can plan a move after a gate rollback', () => {
     const p = DE.planFromSnapshotOnly({ booking: { id: 'X', vehicles: [car()], durationSnapshot: first() }, date: DATE, startTime: '10:00 AM', config: AVAIL, reason: 'reschedule' });
     assert.deepEqual(p.cells, ['10:00 AM', '12:00 PM']);
-    assert.equal(DE.planFromSnapshotOnly({ booking: { id: 'X', vehicles: [car('wash')], durationSnapshot: first() }, date: DATE, startTime: '10:00 AM', config: AVAIL }), null, 'changed service: no reuse');
+    const changed = DE.planFromSnapshotOnly({ booking: { id: 'X', vehicles: [car('wash')], durationSnapshot: first() }, date: DATE, startTime: '10:00 AM', config: AVAIL, reason: 'reschedule' });
+    assert.deepEqual(changed.cells, ['10:00 AM', '12:00 PM'], 'a service changed while the gate was off still keeps the snapshot as a floor');
+    assert.equal(changed.durationSnapshot.occupiedMinutes, 195);
+  });
+
+  it('confirmation and moves keep the snapshot floor even when the service changed; only a service change re-resolves', () => {
+    const shorter = [car('wash', 'small')];
+    const confirm = DE.planEnforcedOccupancy({ booking: { id: 'X', vehicles: shorter, durationSnapshot: first() }, date: DATE, startTime: '8:00 AM', config: AVAIL, ctx: ctxOf(approvedDoc()), reason: 'confirm' });
+    assert.equal(confirm.durationSnapshot.occupiedMinutes, 195);
+    const change = DE.planEnforcedOccupancy({ booking: { id: 'X', vehicles: shorter, durationSnapshot: first() }, date: DATE, startTime: '8:00 AM', config: AVAIL, ctx: ctxOf(approvedDoc()), reason: 'service_change' });
+    assert.equal(change.durationSnapshot.occupiedMinutes, 105);
+    assert.equal(change.durationSnapshot.history.at(-1).replacedFor, 'service_change');
   });
 
   it('a raw record and its normalized aggregate have the same service fingerprint', () => {

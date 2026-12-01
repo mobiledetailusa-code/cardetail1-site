@@ -11,8 +11,11 @@ When the gate is `enforce`, a booking's occupancy is its owner-approved occupied
 start       = the booking's internal operational slot (8:00, 10:00, 12:00, 2:00, 4:00)
 completion  = start + service minutes + prep/cleanup        (must be <= approved workday end)
 occupiedEnd = completion + travel                           (team free again)
-cells       = the 2-hour grid starts s with start <= s < occupiedEnd
+cells       = every start s in the full slot inventory (8:00, 10:00, 12:00, 2:00, 4:00)
+              with start <= s < occupiedEnd
 ```
+
+Cells come from the full inventory, not only the windows offered on that date. If the owner later opens a window inside a booked interval (for example 12:00 on a day that offered only 8:00 and 2:00), it is already held. Holding a start nobody can book costs nothing.
 
 Rules:
 - **Service minutes:**
@@ -80,7 +83,7 @@ The cells are stored on the booking as an explicit `appointmentSchedule.days` en
 ```
 
 **Configuration changes never shorten a reservation silently:**
-- an unchanged service keeps the **longer** of its snapshot and the current approval;
+- the stored snapshot is a **floor** for every operation except an explicit, revalidated service change: a confirmation or a move keeps the **longer** of the snapshot and the current approval, also when the service inputs changed while the gate was off;
 - it also keeps its snapshot when the approval becomes incomplete;
 - a service change re-resolves and records the replaced snapshot in `history` (`replacedFor: 'service_change'`);
 - a move records the previous date and start.
@@ -115,6 +118,7 @@ There are two stores: the booking record (Blobs `cd1-bookings`) and the occupanc
 
 **Rollback:** set `CD1_DURATION_ENFORCEMENT=off` (or unset it) and deploy.
 - Every reservation made during enforcement keeps all its cells. Explicit schedule days are read by every writer, including code from before this PR.
+- A move after rollback keeps the snapshot duration as a floor, even if the service was edited while the gate was off. A service edit with the gate off never re-plans, so the cells stay as reserved.
 - New bookings return to the legacy span and still respect the enforced cells.
 - No data migration and no cleanup is needed.
 
