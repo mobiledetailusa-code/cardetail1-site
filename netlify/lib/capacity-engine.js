@@ -1000,12 +1000,25 @@ function createPostgresLock({ prisma = null, timeoutMs = 14000, maxWaitMs = 5000
         const started = clock();
         const detail = (reason, acquired) => ({ reason, acquired, keys: sorted.length, elapsedMs: Math.round(clock() - started), budgetMs: budget });
         let acquired = 0;
+        let previous = null;
         for (const key of sorted) {
           const remaining = Math.floor(budget - (clock() - started));
+          // remaining >= 1 ms here, so lock_timeout is never set to 0 (= unlimited).
           if (remaining < LOCK_TIMEOUT_MIN_MS) throw lockBusyError(detail('budget_exhausted', acquired));
           try {
             // set_config(name, value, true) == SET LOCAL: this transaction only, parameterized.
-            await tx.$queryRawUnsafe("SELECT set_config('lock_timeout', $1, true) AS lock_timeout", `${remaining}ms`);
+            if (previous === null) {
+              // First lock: capture the value in force (role / database / session
+              // default) in the SAME round trip, before overriding it. The
+              // MATERIALIZED CTE is evaluated before the outer set_config.
+              const rows = await tx.$queryRawUnsafe(
+                "WITH prev AS MATERIALIZED (SELECT current_setting('lock_timeout') AS v) SELECT prev.v AS previous, set_config('lock_timeout', $1, true) AS applied FROM prev",
+                `${remaining}ms`,
+              );
+              previous = String((rows && rows[0] && rows[0].previous) || '0');
+            } else {
+              await tx.$queryRawUnsafe("SELECT set_config('lock_timeout', $1, true) AS lock_timeout", `${remaining}ms`);
+            }
             await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))::text AS lock_acquired', `${LOCK_PREFIX}${key}`);
           } catch (err) {
             if (isLockTimeoutError(err)) {
@@ -1017,8 +1030,10 @@ function createPostgresLock({ prisma = null, timeoutMs = 14000, maxWaitMs = 5000
           }
           acquired += 1;
         }
-        // The work after acquisition is not part of the acquisition budget.
-        await tx.$queryRawUnsafe("SELECT set_config('lock_timeout', '0', true) AS lock_timeout");
+        // The work after acquisition is not part of the acquisition budget:
+        // restore exactly the value that was in force before (not a blanket 0),
+        // so a role- or database-level lock_timeout policy still applies to it.
+        if (previous !== null) await tx.$queryRawUnsafe("SELECT set_config('lock_timeout', $1, true) AS lock_timeout", previous);
         if (typeof onAcquired === 'function') onAcquired(detail('acquired', acquired));
         return work();
       }, { maxWait: maxWaitMs, timeout: timeoutMs });

@@ -117,6 +117,7 @@ function fakeClient({ failOnLockCall = null, clockSteps = [] } = {}) {
         lockCalls += 1;
         if (failOnLockCall && lockCalls === failOnLockCall.n) throw failOnLockCall.error;
       }
+      if (/AS previous/.test(sql)) return [{ previous: '7s', applied: params[0] }];
       return [{}];
     },
   };
@@ -185,11 +186,13 @@ describe('bounded acquisition mechanics (no database)', () => {
     await lock.withLock(['2099-06-18', '2099-06-16', '2099-06-17', '2099-06-16'], async () => { ran = true; });
     assert.equal(ran, true);
     const sets = f.log.filter((e) => e.sql && /set_config\('lock_timeout', \$1, true\)/.test(e.sql)).map((e) => e.params[0]);
-    assert.deepEqual(sets, ['4000ms', '2500ms', '800ms'], 'never a fresh 4 s per date');
+    assert.deepEqual(sets, ['4000ms', '2500ms', '800ms', '7s'], 'never a fresh 4 s per date; previous value restored last');
+    assert.match(f.log.find((e) => e.sql).sql, /WITH prev AS MATERIALIZED \(SELECT current_setting\('lock_timeout'\)/, 'previous value captured before the first override');
     const locks = f.log.filter((e) => e.sql && /pg_advisory_xact_lock/.test(e.sql)).map((e) => e.params[0]);
     assert.deepEqual(locks, ['cd1-capacity-day:2099-06-16', 'cd1-capacity-day:2099-06-17', 'cd1-capacity-day:2099-06-18']);
-    const reset = f.log.findIndex((e) => e.sql && /set_config\('lock_timeout', '0', true\)/.test(e.sql));
-    assert.ok(reset > f.log.findLastIndex((e) => e.sql && /pg_advisory_xact_lock/.test(e.sql)), 'reset only after every lock');
+    const restore = f.log.findLastIndex((e) => e.sql && /set_config/.test(e.sql));
+    assert.ok(restore > f.log.findLastIndex((e) => e.sql && /pg_advisory_xact_lock/.test(e.sql)), 'restored only after every lock');
+    assert.equal(f.log.filter((e) => e.sql && /'0'/.test(e.sql)).length, 0, 'no blanket reset to 0');
     assert.deepEqual(f.log[0].tx, { maxWait: 5000, timeout: 14000 }, 'transaction and pool limits unchanged');
     for (const e of f.log) if (e.sql) assert.ok(!/\$\{|'\d+ms'/.test(e.sql), 'no interpolated values in SQL');
   });
@@ -429,7 +432,8 @@ describe('real PostgreSQL bounded wait (verified disposable database)', { skip: 
 
   it('contention past the budget: PostgreSQL ends the wait (55P03) before the holder releases; reacquisition succeeds afterwards', async () => {
     const holderEv = {};
-    const h = hold(CE.createPostgresLock({ prisma: client() }), [K('t1')], 3000, holderEv);
+    // 2.5 s holder: the same maximum the production diagnostic uses.
+    const h = hold(CE.createPostgresLock({ prisma: client() }), [K('t1')], 2500, holderEv);
     await sleep(100);
     const waiterClient = client();
     const waiter = CE.createPostgresLock({ prisma: waiterClient, acquireBudgetMs: 1000 });
@@ -439,7 +443,7 @@ describe('real PostgreSQL bounded wait (verified disposable database)', { skip: 
     try { await waiter.withLock([K('t1')], async () => { ran = true; }); } catch (e) { err = e; }
     const elapsed = Date.now() - t;
     const holderStillHolding = !holderEv.releasing;
-    timing('timeout_past_budget', { elapsedMs: elapsed, budgetMs: 1000, holderMs: 3000, holderStillHolding, lockWait: err && err.lockWait, rawShape: err && err.cause && { name: err.cause.name, code: err.cause.code, metaCode: err.cause.meta && err.cause.meta.code, adapterCode: err.cause.meta && err.cause.meta.driverAdapterError && err.cause.meta.driverAdapterError.cause && err.cause.meta.driverAdapterError.cause.originalCode, message: String(err.cause.message).slice(0, 160) } });
+    timing('timeout_past_budget', { elapsedMs: elapsed, budgetMs: 1000, holderMs: 2500, holderStillHolding, lockWait: err && err.lockWait, rawShape: err && err.cause && { name: err.cause.name, code: err.cause.code, metaCode: err.cause.meta && err.cause.meta.code, adapterCode: err.cause.meta && err.cause.meta.driverAdapterError && err.cause.meta.driverAdapterError.cause && err.cause.meta.driverAdapterError.cause.originalCode, message: String(err.cause.message).slice(0, 160) } });
     assert.ok(err, 'timed out');
     assert.equal(err.code, 'capacity_lock_busy');
     assert.equal(err.lockWait.reason, 'lock_timeout');
@@ -491,6 +495,25 @@ describe('real PostgreSQL bounded wait (verified disposable database)', { skip: 
     assert.equal(inside, true);
     assert.equal(afterTimeout, baseline);
     assert.equal(afterSuccess, baseline);
+  });
+
+  it('a pre-existing lock_timeout policy (role/session default) is restored for the work after acquisition and afterwards', async () => {
+    const single = client({ max: 1 });
+    await single.$executeRawUnsafe("SET lock_timeout = '7s'"); // session default on the only pooled connection
+    try {
+      let txRef = null;
+      const proxied = { $transaction: (fn, opts) => single.$transaction((tx) => { txRef = tx; return fn(tx); }, opts) };
+      let duringWork;
+      await CE.createPostgresLock({ prisma: proxied }).withLock([K('p1'), K('p2')], async () => {
+        duringWork = (await txRef.$queryRawUnsafe("SELECT current_setting('lock_timeout') AS v"))[0].v;
+      });
+      const after = await lockTimeoutInNewTx(single);
+      timing('policy_restore', { sessionDefault: '7s', duringWork, after });
+      assert.equal(duringWork, '7s', 'the work keeps the policy that was in force, not a blanket 0');
+      assert.equal(after, '7s');
+    } finally {
+      await single.$executeRawUnsafe('RESET lock_timeout');
+    }
   });
 
   it('a failed acquisition rolls back: earlier statements of the transaction leave nothing behind', async () => {
