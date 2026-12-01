@@ -451,13 +451,17 @@ function scheduleRejectResponse(status, error, meta = {}) {
     preferredArrivalWindow: meta.preferredArrivalWindow || null,
     phase: meta.phase || null,
   });
-  return json(status, {
+  const busy = meta.reason === 'capacity_lock_busy';
+  const res = json(status, {
     ok: false,
     bookingCreated: false,
     error,
-    userMessage,
+    userMessage: busy ? 'Another booking is being saved for this day right now. Nothing was booked. Please try again in a moment.' : userMessage,
     nextValidStart: meta.nextValidStart || null,
+    ...(busy ? { reason: 'capacity_lock_busy', retryable: true } : {}),
   });
+  if (busy) res.headers['Retry-After'] = String(meta.retryAfterSeconds || 2);
+  return res;
 }
 
 let blobsStoreOverride = null;
@@ -919,6 +923,24 @@ function mergeNotificationFields(latest, notified) {
 
 let bookingNotificationAttempts = 0;
 const NOTIFICATION_CLAIM_MS = 2 * 60 * 1000;
+
+/**
+ * Occupancy failure response. A bounded capacity-lock timeout (atomic mode,
+ * `reason: capacity_lock_busy`) is the same 503 "not booked" outcome with a
+ * retry hint and Retry-After; it is never a 409 slot conflict.
+ */
+function occupancyFailureResponse(status, bookingId, error, result) {
+  const body = occupancyFailureBody(bookingId, error);
+  if (!(result && result.reason === 'capacity_lock_busy')) return json(status, body);
+  const res = json(503, {
+    ...body,
+    reason: 'capacity_lock_busy',
+    retryable: true,
+    userMessage: 'Another booking is being saved for this day right now. The appointment was not confirmed and no payment was collected. Please submit again in a moment.',
+  });
+  res.headers['Retry-After'] = String(result.retryAfterSeconds || 2);
+  return res;
+}
 
 function occupancyFailureBody(bookingId, error) {
   const conflict = error === 'booking_slot_unavailable';
@@ -1395,6 +1417,8 @@ exports.handler = async (event) => {
         preferredDate: b.preferredDate || null,
         preferredTime: b.preferredTime || null,
         phase: 'draft',
+        reason: indexed.reason || null,
+        retryAfterSeconds: indexed.retryAfterSeconds || null,
       });
     }
     const multiDay = !!(draft.appointmentSchedule && draft.appointmentSchedule.multiDay);
@@ -1455,7 +1479,7 @@ exports.handler = async (event) => {
           if (!repaired || repaired.ok === false) {
             const error = (repaired && repaired.error) || 'occupancy_incomplete';
             const status = error === 'booking_slot_unavailable' ? 409 : 503;
-            return json(status, occupancyFailureBody(existing.id || rawDraftId, error));
+            return occupancyFailureResponse(status, existing.id || rawDraftId, error, repaired);
           }
           ready = await checkoutCapacity.finalReady(existing);
           if (!ready.ok || !ready.complete) {
@@ -1736,8 +1760,9 @@ exports.handler = async (event) => {
       console.warn('[submit-booking] finalize occupancy incomplete', {
         draftBookingId: rawDraftId,
         error,
+        reason: (indexed && indexed.reason) || null,
       });
-      return json(status, occupancyFailureBody(rawDraftId, error));
+      return occupancyFailureResponse(status, rawDraftId, error, indexed);
     }
 
     return withConfirmationGate(rawDraftId, async () => {

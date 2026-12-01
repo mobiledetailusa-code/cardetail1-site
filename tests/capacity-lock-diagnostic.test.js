@@ -186,13 +186,28 @@ describe('limits', () => {
     assert.ok(Diag.LIMITS.budgetMs <= 7000);
     assert.ok(Diag.LIMITS.holdMs + Diag.LIMITS.timeoutHoldMs + Diag.LIMITS.probeRetryMs < Diag.LIMITS.budgetMs);
     assert.ok(Diag.LIMITS.crossHoldMs <= 2000);
+    // Bounded-wait extension: no holding time above the original 2.5 s maximum,
+    // and every holder exceeds the 1 s test budget by a clear margin.
+    for (const k of ['holdMs', 'timeoutHoldMs', 'cumulativeFirstHoldMs', 'cumulativeSecondHoldMs', 'crossHoldMs']) assert.ok(Diag.LIMITS[k] <= 2500, k);
+    assert.ok(Diag.LIMITS.timeoutHoldMs >= Diag.LIMITS.waiterTimeoutMs + Diag.LIMITS.boundedSlackMs + 500);
+    assert.ok(Diag.LIMITS.cumulativeSecondHoldMs >= Diag.LIMITS.waiterTimeoutMs + Diag.LIMITS.boundedSlackMs);
+    assert.ok(Diag.LIMITS.waiterTimeoutMs < CE.LOCK_ACQUIRE_BUDGET_MS);
+    assert.deepEqual([...Diag.OPERATIONS], ['basic', 'contention', 'cumulative', 'hold']);
+  });
+
+  it('classifies which layer ended a wait: PostgreSQL lock_timeout vs Prisma transaction timeout', () => {
+    const busy = Object.assign(new Error('capacity_lock_busy'), { code: 'capacity_lock_busy', lockWait: { reason: 'lock_timeout', sqlState: '55P03', acquired: 0, keys: 1, elapsedMs: 1003, budgetMs: 1000 } });
+    assert.equal(Diag.classifyLockFailure(busy).source, 'postgres_lock_timeout');
+    assert.equal(Diag.classifyLockFailure({ ...busy, code: 'capacity_lock_busy', lockWait: { reason: 'budget_exhausted' } }).source, 'acquisition_budget_exhausted');
+    assert.equal(Diag.classifyLockFailure({ code: 'P2028' }).source, 'prisma_transaction_timeout');
+    assert.equal(Diag.classifyLockFailure(null).source, 'none');
   });
 });
 
 describe('synthetic lock isolation', () => {
   it('every diagnostic key is fixed, namespaced and can never be a booking date', () => {
-    assert.equal(Diag.ALL_KEYS.length, 7);
-    assert.equal(Diag.OP_KEYS.length, 5);
+    assert.equal(Diag.ALL_KEYS.length, 9);
+    assert.equal(Diag.OP_KEYS.length, 7);
     assert.equal(Diag.SLOT_KEYS.length, 2);
     for (const k of Diag.ALL_KEYS) {
       assert.ok(Diag.isSyntheticKey(k), k);
@@ -343,7 +358,7 @@ describe('real PostgreSQL (verified disposable database)', { skip: !PG_OK && 'no
       Diag.ALL_KEYS,
     );
     assert.equal(rows[0].days, 73049);
-    assert.equal(rows[0].diag, 7);
+    assert.equal(rows[0].diag, 9);
     assert.equal(rows[0].collisions, 0);
   });
 
@@ -368,24 +383,34 @@ describe('real PostgreSQL (verified disposable database)', { skip: !PG_OK && 'no
     assert.ok(out.timings.totalMs < Diag.LIMITS.budgetMs, String(out.timings.totalMs));
   });
 
-  it('timeout scenario reports the real engine behavior on direct PostgreSQL: the transaction timeout is NOT enforced while blocked on the lock', async () => {
-    // Confirmed finding (2026-11-30): with the pg driver adapter, Prisma's
-    // interactive-transaction timeout fires only after the blocking
-    // pg_advisory_xact_lock returns, i.e. when the holder releases. The
-    // diagnostic must report this as a FAIL with an explicit reason rather
-    // than a pass; production (Accelerate) may differ and is what the
-    // production run measures.
+  it('bounded wait: the engine lock ends the wait in PostgreSQL (55P03) before the holder releases; reacquisition works; no leak; whole op passes', async () => {
+    // Before the fix (production 2026-11-30): a 1 s Prisma timeout waited
+    // 2.5 s, until the holder released. Now the engine's transaction-local
+    // lock_timeout bounds it inside PostgreSQL.
     const out = await Diag.runContention(realDeps());
-    const to = out.scenarios.find((s) => s.name === 'bounded_lock_timeout');
-    assert.equal(to.detail.timedOut, true);
-    assert.equal(to.detail.configuredTimeoutMs, Diag.LIMITS.waiterTimeoutMs);
-    if (to.detail.elapsedMs > Diag.LIMITS.waiterTimeoutMs + 1200) {
-      assert.equal(to.status, 'fail');
-      assert.equal(to.detail.reason, 'timeout_not_enforced_while_blocked');
-      assert.equal(out.result, 'fail');
-    } else {
-      assert.equal(to.status, 'pass');
-    }
+    const by = Object.fromEntries(out.scenarios.map((s) => [s.name, s]));
+    const to = by.bounded_lock_timeout;
+    assert.equal(to.status, 'pass', JSON.stringify(out.scenarios));
+    assert.equal(to.detail.source, 'postgres_lock_timeout');
+    assert.equal(to.detail.sqlState, '55P03');
+    assert.equal(to.detail.endedBeforeHolderReleased, true);
+    assert.equal(to.detail.workRan, false);
+    assert.ok(to.detail.elapsedMs <= Diag.LIMITS.waiterTimeoutMs + Diag.LIMITS.boundedSlackMs, String(to.detail.elapsedMs));
+    assert.equal(by.reacquisition_after_timeout.status, 'pass');
+    assert.equal(by.lock_timeout_not_leaked.status, 'pass', JSON.stringify(by.lock_timeout_not_leaked));
+    assert.equal(out.result, 'pass', JSON.stringify(out.scenarios));
+    assert.ok(out.timings.totalMs < Diag.LIMITS.budgetMs, String(out.timings.totalMs));
+  });
+
+  it('cumulative: one budget across dates; the lock already taken is released after the later timeout', async () => {
+    const out = await Diag.runCumulative(realDeps());
+    const by = Object.fromEntries(out.scenarios.map((s) => [s.name, s]));
+    assert.equal(out.result, 'pass', JSON.stringify(out.scenarios));
+    const c = by.cumulative_budget_across_dates.detail;
+    assert.equal(c.acquired, 1);
+    assert.equal(c.firstLockReleasedAfterFailure, true);
+    assert.ok(c.elapsedMs < c.perKeyBudgetWouldFailNearMs, JSON.stringify(c));
+    assert.ok(out.timings.totalMs < Diag.LIMITS.budgetMs);
   });
 
   it('two concurrent hold invocations serialize (same process → instance claim stays inconclusive)', async () => {

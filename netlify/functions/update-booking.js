@@ -383,8 +383,9 @@ exports.handler = async (event) => {
       if (!transition || !transition.ok) {
         const error = (transition && transition.error) || 'confirm_failed';
         const statusCode = (transition && transition.statusCode) || 409;
-        console.warn('[update-booking] confirm_rejected', bookingId, error);
-        return json(statusCode, {
+        const busy = !!(transition && transition.reason === 'capacity_lock_busy');
+        console.warn('[update-booking] confirm_rejected', bookingId, error, busy ? 'capacity_lock_busy' : '');
+        const rejected = json(statusCode, {
           ok: false,
           confirmed: false,
           error,
@@ -392,7 +393,12 @@ exports.handler = async (event) => {
           ...(error === 'capacity_conflict'
             ? { userMessage: 'This time is already fully booked by confirmed appointments. The request stays pending.' }
             : {}),
+          ...(busy
+            ? { reason: 'capacity_lock_busy', retryable: true, userMessage: 'The schedule is busy with another change. Nothing was confirmed; try again in a moment.' }
+            : {}),
         });
+        if (busy) rejected.headers = { ...(rejected.headers || {}), 'Retry-After': String(transition.retryAfterSeconds || 2) };
+        return rejected;
       }
       try {
         const confirmedBooking = transition.booking;

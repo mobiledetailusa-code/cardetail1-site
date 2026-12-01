@@ -1547,12 +1547,16 @@ async function handleAdminAction(body, testOpts = {}) {
     const store = await blobsStore('cd1-bookings');
     const result = await createAdminAppointment(store, body);
     if (!result.ok) {
-      return jsonCors(result.statusCode || 400, {
+      const busy = result.reason === 'capacity_lock_busy';
+      const rejected = jsonCors(result.statusCode || 400, {
         ok: false,
         error: result.error,
         ...(result.statusCode === 409 ? { userMessage: 'That time is not available. Choose another window.' } : {}),
         ...(result.statusCode === 503 ? { userMessage: 'Availability could not be verified. Nothing was created; try again.' } : {}),
+        ...(busy ? { reason: 'capacity_lock_busy', retryable: true, userMessage: 'The schedule is busy with another change. Nothing was created; try again in a moment.' } : {}),
       });
+      if (busy) rejected.headers = { ...(rejected.headers || {}), 'Retry-After': String(result.retryAfterSeconds || 2) };
+      return rejected;
     }
     await appendAudit(auditEntry({
       bookingId: result.bookingId,

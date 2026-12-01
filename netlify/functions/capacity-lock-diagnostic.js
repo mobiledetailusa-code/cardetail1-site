@@ -94,6 +94,7 @@ exports.handler = async (event) => {
       try {
         if (body.operation === 'basic') return await Diag.runBasic(deps);
         if (body.operation === 'contention') return await Diag.runContention(deps);
+        if (body.operation === 'cumulative') return await Diag.runCumulative(deps);
         return await Diag.runHold(deps);
       } catch (err) {
         return { op: body.operation, result: 'fail', error: Diag.redact(err) };

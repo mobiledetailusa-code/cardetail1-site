@@ -414,6 +414,10 @@ function rescheduleIndexFailure(result) {
   if (error === 'partial_reservation_rejected' || error === 'occupancy_incomplete') {
     return { ok: false, error: 'occupancy_incomplete', statusCode: 503 };
   }
+  if (result && result.reason === 'capacity_lock_busy') {
+    // Bounded capacity-lock timeout: nothing moved; retryable, never a conflict.
+    return { ok: false, error: 'booking_verification_unavailable', statusCode: 503, reason: 'capacity_lock_busy', retryable: true, retryAfterSeconds: result.retryAfterSeconds || 2 };
+  }
   return { ok: false, error: 'booking_verification_unavailable', statusCode: 503 };
 }
 
