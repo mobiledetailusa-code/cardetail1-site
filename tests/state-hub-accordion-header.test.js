@@ -302,6 +302,7 @@ test('no Netlify Function files changed in this UX scope', () => {
     // Owner Studio Stage 2 Phase A — shared HttpOnly admin session cookie (multi-tab fix).
     'netlify/functions/admin-auth.js',
     'netlify/functions/ai-chat.js',
+    'netlify/lib/duration-enforcement.js',
     'netlify/functions/submit-booking.js',
     'netlify/functions/create-setup-intent.js',
     'netlify/functions/revenue-event.js',

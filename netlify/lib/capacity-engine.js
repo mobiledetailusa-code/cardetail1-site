@@ -560,6 +560,8 @@ function requestEntryActive(entry, nowMs) {
  *
  * Interval sources (operational occupants only):
  *   engine_record       interval written by the engine (exact)
+ *   duration_snapshot   interval stored on the booking by duration enforcement
+ *                       (exact; its buffers are already inside, never re-added)
  *   recorded_duration   booking's own appointmentDurationMinutes (+ approved buffers)
  *   unknown_duration    confirmed without a reliable duration: until end of day
  *   orphan_hold         hold without a readable booking: until end of day
@@ -647,6 +649,21 @@ async function readDayOccupancy(date, { nowMs = Date.now(), availabilityConfig =
       }
       if (rec && Number.isFinite(rec.startMinutes) && Number.isFinite(rec.occupiedEndMinutes)) {
         occupants.push({ ...base, source: 'engine_record', startMinutes: rec.startMinutes, endMinutes: rec.occupiedEndMinutes, serviceMinutes: rec.serviceMinutes, approvalVersion: rec.approvalVersion || null });
+        continue;
+      }
+      const snap = b && b.durationSnapshot && b.durationSnapshot.schemaVersion === 1 ? b.durationSnapshot : null;
+      const snapInterval = snap && snap.interval && snap.interval.date === iso ? snap.interval : null;
+      if (snapInterval && Number.isFinite(snapInterval.startMinutes) && Number.isFinite(snapInterval.occupiedEndMinutes)) {
+        const lastCell = cellMins.length ? cellMins[cellMins.length - 1] : snapInterval.startMinutes;
+        occupants.push({
+          ...base,
+          source: 'duration_snapshot',
+          startMinutes: Math.min(snapInterval.startMinutes, firstCell !== null ? firstCell : snapInterval.startMinutes),
+          endMinutes: Math.max(snapInterval.occupiedEndMinutes, lastCell + 1),
+          serviceMinutes: Number.isFinite(snap.serviceMinutes) ? snap.serviceMinutes : null,
+          durationSource: snap.source || null,
+          approvalVersion: snap.approvalVersion ?? null,
+        });
         continue;
       }
       const start = b ? slotMinutes(b.preferredTime) : null;
@@ -1385,7 +1402,7 @@ function buildConfirmedSchedule(occupancy, { capacity = null } = {}) {
     buffers: { prepCleanupMinutes: prep, travelBufferMinutes: travel },
     completion: Number.isFinite(o.serviceMinutes) && prep !== null ? minutesToLabel(o.startMinutes + o.serviceMinutes + prep) : null,
     expiresAtMs: o.commitment === COMMITMENT.OFFER_HOLD ? o.expiresAtMs : 0,
-    durationReliable: o.source === 'engine_record' || o.source === 'recorded_duration',
+    durationReliable: o.source === 'engine_record' || o.source === 'recorded_duration' || o.source === 'duration_snapshot',
   }));
   const conflicts = [];
   for (let i = 0; i < items.length; i += 1) {

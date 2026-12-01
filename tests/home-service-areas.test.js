@@ -180,6 +180,7 @@ test('no Netlify Function files changed in this scope', () => {
   const functionChanges = changed.filter((file) => /^netlify\/functions\//.test(file));
   const allowed = new Set([
     'netlify/functions/ai-chat.js',
+    'netlify/lib/duration-enforcement.js',
     'netlify/functions/submit-booking.js',
     'netlify/functions/create-setup-intent.js',
     'netlify/functions/revenue-event.js',

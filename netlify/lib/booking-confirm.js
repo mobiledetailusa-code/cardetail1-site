@@ -77,15 +77,39 @@ async function confirmBookingTransition({
   // Confirmed-capacity enforcement (CD1_CONFIRMED_CAPACITY_ENFORCEMENT, off by
   // default): the transition runs inside the day lock after the booking's
   // cells are verified and held. Off: casConfirm() exactly as before.
+  // Under duration enforcement the protector passes the approved span and its
+  // duration snapshot, stored by this same CAS transition.
+  await shadowConfirmation(id, env, deps);
   const protect = deps.protectConfirmation || require('./checkout-capacity').protectConfirmation;
   const result = await protect({
     bookingId: id,
     env,
-    run: () => casConfirm({ id, now, by, extraPatch }),
+    run: (durationPatch) => casConfirm({
+      id,
+      now,
+      by,
+      extraPatch: durationPatch ? { ...(extraPatch && typeof extraPatch === 'object' ? extraPatch : {}), ...durationPatch } : extraPatch,
+    }),
   });
   // Revenue is emitted only for a booking that is confirmed (never on failure).
   if (result && result.ok && result.booking) await settleConfirmationAnalytics(result.booking);
   return result;
+}
+
+/** Shadow-mode duration comparison for a confirmation. Never writes, never throws. */
+async function shadowConfirmation(id, env, deps) {
+  try {
+    const DE = require('./duration-enforcement');
+    if (DE.durationMode(env) !== DE.MODES.SHADOW || deps.skipShadow) return;
+    const current = await getBookingRecord(id);
+    const booking = current && current.exists ? current.booking : null;
+    if (!booking || isConfirmedBooking(booking)) return;
+    const loaded = await require('./ops-config').loadOperationalAvailability();
+    if (!loaded || !loaded.ok) return;
+    const { spanWritesFor } = require('./slot-index');
+    const live = spanWritesFor(booking).writes.filter((w) => w.slotDate === booking.preferredDate).map((w) => w.slotTime);
+    await DE.shadowCompare({ label: 'confirm', booking, date: booking.preferredDate, startTime: booking.preferredTime, config: loaded.config, liveCells: live, env });
+  } catch { /* shadow never affects confirmation */ }
 }
 
 /** #436 CAS transition. No side effects beyond the booking commit. */

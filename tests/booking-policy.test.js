@@ -219,7 +219,7 @@ describe('runtime gates', () => {
   });
 
   it('never reads the historical autoConfirmAppointments flag and has no activation action', () => {
-    for (const f of ['netlify/lib/booking-policy.js', 'netlify/lib/booking-runtime-gates.js', 'netlify/lib/checkout-capacity.js']) {
+    for (const f of ['netlify/lib/booking-policy.js', 'netlify/lib/booking-runtime-gates.js', 'netlify/lib/checkout-capacity.js', 'netlify/lib/duration-enforcement.js']) {
       const code = read(f).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
       assert.doesNotMatch(code, /autoConfirmAppointments|getOpsSettings/, f);
     }

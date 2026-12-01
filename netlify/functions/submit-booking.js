@@ -215,6 +215,9 @@ async function enforceScheduleFields(b, { checkSlot = false, excludeId = null, b
   } = require('../lib/arrival-windows');
   const { normalizeScheduleFlexibility } = require('../lib/schedule-flexibility');
 
+  // The duration snapshot is server-computed only; a client copy is never kept.
+  delete b.durationSnapshot;
+
   // Fail closed: never validate a booking against legacy defaults because the
   // saved schedule could not be read (that would accept closed dates).
   const loadedAvailability = await loadOperationalAvailability();
@@ -224,23 +227,45 @@ async function enforceScheduleFields(b, { checkSlot = false, excludeId = null, b
   const config = loadedAvailability.config;
   let bookingsForLock = null;
 
+  // Duration enforcement (CD1_DURATION_ENFORCEMENT, off by default). Enforce:
+  // the span is the approved occupied interval and capacity is single-team.
+  // A configuration read failure fails closed; an unapproved configuration
+  // keeps the existing span. Shadow: logged comparison only.
+  const DE = require('../lib/duration-enforcement');
+  const durationMode = DE.durationMode();
+  let durationCtx = null;
+  if (durationMode === DE.MODES.ENFORCE) {
+    const ctx = await DE.loadDurationContext();
+    if (!ctx.ok) return { ok: false, error: BOOKING_VERIFICATION_UNAVAILABLE };
+    if (ctx.ready) durationCtx = ctx;
+    else DE.noteConfigurationBlocked(ctx.blockers);
+  }
+  const capacityConfig = durationCtx ? DE.capacityConfig(config) : config;
+  const durationPlans = new Map();
+
   // Prefer the slot index; the full-store scan stays as the fallback authority
   // whenever the index cannot answer. See netlify/lib/slot-index.js.
   // A failed/timed-out scan must NOT become [] — that used to make every slot
   // look free and let a second draft finalize.
   async function slotTaken(dateIso, slot) {
     const nowMs = Date.now();
-    const indexed = await indexedSlotConflict(dateIso, slot, { excludeId, nowMs, config, bookedOnly });
+    const indexed = await indexedSlotConflict(dateIso, slot, { excludeId, nowMs, config: capacityConfig, bookedOnly });
     if (indexed.ok) return indexed.conflict;
     if (!bookingsForLock) {
       bookingsForLock = await loadSlotLockBookings().catch((err) => {
         throw verificationUnavailable(err);
       });
     }
-    return hasSlotConflict(bookingsForLock, dateIso, slot, excludeId, { nowMs, config, bookedOnly });
+    return hasSlotConflict(bookingsForLock, dateIso, slot, excludeId, { nowMs, config: capacityConfig, bookedOnly });
   }
 
   function spanFor(dateIso, startSlot) {
+    if (durationCtx) {
+      const plan = DE.planEnforcedOccupancy({ booking: b, date: dateIso, startTime: startSlot, config, ctx: durationCtx, reason: 'checkout' });
+      durationPlans.set(`${dateIso}|${startSlot}`, plan);
+      if (!plan.ok) return { ok: false, error: plan.error, message: plan.userMessage || null, nextValidStart: plan.nextValidStart || null };
+      return plan.span;
+    }
     if (bookingHasInteriorCompanion(b)) {
       return planCombinedAppointment(dateIso, startSlot, b.appointmentDurationMinutes, config);
     }
@@ -358,7 +383,12 @@ async function enforceScheduleFields(b, { checkSlot = false, excludeId = null, b
       nextValidStart: held.span && held.span.nextValidStart,
     };
   }
-  if (held.span.multiDay || held.span.extendedAppointment) {
+  if (durationCtx) {
+    const plan = durationPlans.get(`${v.preferredDate}|${v.preferredTime}`);
+    if (!plan || !plan.ok) return { ok: false, error: BOOKING_VERIFICATION_UNAVAILABLE };
+    b.appointmentSchedule = plan.appointmentSchedule || null;
+    b.durationSnapshot = plan.durationSnapshot;
+  } else if (held.span.multiDay || held.span.extendedAppointment) {
     b.appointmentSchedule = {
       multiDay: !!held.span.multiDay,
       extendedAppointment: !!held.span.extendedAppointment,
@@ -367,6 +397,9 @@ async function enforceScheduleFields(b, { checkSlot = false, excludeId = null, b
     };
   } else if (b.appointmentSchedule) {
     b.appointmentSchedule = null;
+  }
+  if (durationMode === DE.MODES.SHADOW) {
+    await DE.shadowCompare({ label: bookedOnly ? 'checkout_finalize' : 'checkout_draft', booking: b, date: v.preferredDate, startTime: v.preferredTime, config, liveCells: held.span.slots || [] });
   }
   if (checkSlot && held.taken) {
     if (bookingHasInteriorCompanion(b) && held.span && held.span.multiDay) {
@@ -400,7 +433,7 @@ async function enforceScheduleFields(b, { checkSlot = false, excludeId = null, b
     weekendMode: v.weekendMode || null,
     isWeekend: !!v.isWeekend,
     slotBookings: bookingsForLock,
-    availabilityConfig: config,
+    availabilityConfig: capacityConfig,
   };
   } catch (err) {
     if (isVerificationUnavailable(err)) {
@@ -414,6 +447,7 @@ const AVAILABILITY_UNAVAILABLE = 'availability_unavailable';
 
 function scheduleStatus(error) {
   if (error === 'booking_slot_unavailable') return 409;
+  if (error === 'outside_working_hours') return 409;
   if (error === BOOKING_VERIFICATION_UNAVAILABLE) return 503;
   if (error === AVAILABILITY_UNAVAILABLE) return 503;
   return 400;
@@ -579,8 +613,10 @@ function buildDraftRecord(b, draftId, now, existing = null) {
           extendedAppointment: !!b.appointmentSchedule.extendedAppointment,
           days: Array.isArray(b.appointmentSchedule.days) ? b.appointmentSchedule.days : [],
           message: b.appointmentSchedule.message || null,
+          ...(b.appointmentSchedule.durationEnforced === true ? { durationEnforced: true } : {}),
         }
       : null,
+    ...(b.durationSnapshot ? { durationSnapshot: b.durationSnapshot } : {}),
     serviceFamily: b.serviceFamily || null,
     companionInterior: b.companionInterior === true,
     ceramicPaymentPlan: b.ceramicPaymentPlan || null,
@@ -965,6 +1001,7 @@ function pendingOccupancyRecord(existing, prepared) {
     preferredArrivalWindow: prepared.preferredArrivalWindow,
     appointmentDurationMinutes: prepared.appointmentDurationMinutes,
     appointmentSchedule: prepared.appointmentSchedule,
+    ...(prepared.durationSnapshot ? { durationSnapshot: prepared.durationSnapshot } : {}),
     companionInterior: prepared.companionInterior,
     serviceFamily: prepared.serviceFamily,
     ceramicPaymentPlan: prepared.ceramicPaymentPlan,
@@ -975,6 +1012,8 @@ function pendingOccupancyRecord(existing, prepared) {
     occupancyStatus: 'pending',
     occupancyPendingAt: existing.occupancyPendingAt || new Date().toISOString(),
   };
+  // A draft snapshot never outlives the span it described.
+  if (!prepared.durationSnapshot) delete pending.durationSnapshot;
   delete pending.finalizedAt;
   delete pending.notificationsClaimedAt;
   delete pending.draftSaveTokenRevokedAt;

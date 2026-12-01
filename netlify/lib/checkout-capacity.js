@@ -351,6 +351,12 @@ function normalizeFailure(result) {
  *      nothing is released; otherwise this booking's keys go back to the snapshot.
  * Notifications, revenue, history and assignment happen only after `ok`, in
  * the callers.
+ *
+ * Duration enforcement (CD1_DURATION_ENFORCEMENT=enforce, which requires this
+ * gate): the span checked and held is the booking's approved occupied
+ * interval (duration-enforcement.js), and `run(patch)` stores that span and
+ * its duration snapshot in the same CAS transition. A configuration read
+ * failure is 503; an unapproved configuration keeps the existing span.
  */
 async function protectConfirmation({ bookingId, run, env = process.env, nowMs = Date.now(), config = null, deps = {} }) {
   if (!confirmedCapacityActive(env)) return run();
@@ -362,8 +368,13 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
     return UNAVAILABLE;
   }
   if (!booking || isConfirmed(booking)) return run();
-  const cfg = await availabilityConfig(config, deps);
-  if (!cfg.ok) return UNAVAILABLE;
+  const loadedCfg = await availabilityConfig(config, deps);
+  if (!loadedCfg.ok) return UNAVAILABLE;
+  const DE = require('./duration-enforcement');
+  const enforcing = DE.durationMode(env) === DE.MODES.ENFORCE;
+  // Warm the approved configuration outside the lock (cached per instance).
+  if (enforcing && !(await DE.loadDurationContext()).ok) return UNAVAILABLE;
+  const cfg = enforcing ? { ok: true, config: DE.capacityConfig(loadedCfg.config) } : loadedCfg;
   const target = asConfirmed(booking);
   const dates = datesOf(booking, target);
   if (!dates.length) return run(); // no schedule: consumes no capacity
@@ -375,7 +386,21 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
       return UNAVAILABLE;
     }
     if (isConfirmed(fresh)) return run();
-    const projected = asConfirmed(fresh);
+    let durationPatch = null;
+    if (enforcing) {
+      const resolved = await DE.resolvePlan({ booking: fresh, date: fresh.preferredDate, startTime: fresh.preferredTime, config: loadedCfg.config, reason: 'confirm', env });
+      if (!resolved.ok) return UNAVAILABLE;
+      if (resolved.plan && !resolved.plan.ok) {
+        return { ok: false, error: resolved.plan.error === 'outside_working_hours' ? 'capacity_outside_working_hours' : 'capacity_conflict', statusCode: 409, reason: resolved.plan.error, ...(resolved.plan.userMessage ? { userMessage: resolved.plan.userMessage } : {}) };
+      }
+      if (resolved.plan) {
+        // The span checked and held must be on a date this lock covers.
+        const planDates = datesOf({ ...fresh, ...DE.planFields(resolved.plan) });
+        if (!planDates.every((d) => dates.includes(d))) return UNAVAILABLE;
+        durationPatch = DE.planFields(resolved.plan);
+      }
+    }
+    const projected = asConfirmed(durationPatch ? { ...fresh, ...durationPatch } : fresh);
     const { writes } = SlotIndex.spanWritesFor(projected);
     if (!writes.length) return run();
     try {
@@ -409,7 +434,7 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
     }
     let out;
     try {
-      out = await run();
+      out = durationPatch ? await run(durationPatch) : await run();
     } catch (err) {
       out = { ok: false, error: 'confirm_failed', statusCode: 500, thrown: true };
     }
@@ -455,6 +480,7 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
  * exist (ambiguous response): then the reservation stays and the result is ok.
  */
 async function createWithCapacity({ booking, write, config = null, env = process.env, nowMs = Date.now(), deps = {} }) {
+  await shadowAdminCreate(booking, config, env, deps);
   if (mode(env) === 'off') return write();
   const schedule = require('./booking-schedule');
   const parts = availability.isoDateParts(booking && booking.preferredDate);
@@ -466,10 +492,22 @@ async function createWithCapacity({ booking, write, config = null, env = process
   if (!parts || !time) return { ok: false, error: 'schedule_incomplete', statusCode: 400 };
   const id = String(booking.id || booking.bookingId || '').trim();
   if (!id) return { ok: false, error: 'missing_booking_id', statusCode: 400 };
-  const cfg = await availabilityConfig(config, deps);
-  if (!cfg.ok) return UNAVAILABLE;
-  const span = schedule.spannedSlotTimes(parts.iso, time, booking.appointmentDurationMinutes, cfg.config);
-  if (!span.ok) return { ok: false, error: span.error || 'booking_time_unavailable', statusCode: 409 };
+  const loadedCfg = await availabilityConfig(config, deps);
+  if (!loadedCfg.ok) return UNAVAILABLE;
+  let cfg = loadedCfg;
+  const DE = require('./duration-enforcement');
+  const resolved = await DE.resolvePlan({ booking, date: parts.iso, startTime: time, config: loadedCfg.config, reason: 'admin_create', env });
+  if (!resolved.ok) return UNAVAILABLE;
+  if (resolved.plan) {
+    if (!resolved.plan.ok) return { ok: false, error: resolved.plan.error, statusCode: resolved.plan.statusCode || 409, ...(resolved.plan.userMessage ? { userMessage: resolved.plan.userMessage } : {}) };
+    // The record written by `write()` is this same object: it carries the
+    // enforced span and duration snapshot the index keys are reserved for.
+    Object.assign(booking, DE.planFields(resolved.plan));
+    cfg = { ok: true, config: DE.capacityConfig(loadedCfg.config) };
+  } else {
+    const span = schedule.spannedSlotTimes(parts.iso, time, booking.appointmentDurationMinutes, cfg.config);
+    if (!span.ok) return { ok: false, error: span.error || 'booking_time_unavailable', statusCode: 409 };
+  }
   const dates = datesOf(booking);
   const result = await lockedOnce(dates, async () => {
     const { writes } = SlotIndex.spanWritesFor({ ...booking, isDraft: false, kind: 'booking' });
@@ -513,8 +551,70 @@ async function createWithCapacity({ booking, write, config = null, env = process
   return normalizeFailure(result);
 }
 
+/** Shadow-mode comparison for an admin-created appointment. Never writes. */
+async function shadowAdminCreate(booking, config, env, deps) {
+  const DE = require('./duration-enforcement');
+  if (DE.durationMode(env) !== DE.MODES.SHADOW) return;
+  const parts = availability.isoDateParts(booking && booking.preferredDate);
+  const time = require('./booking-schedule').normalizePreferredTime(booking && booking.preferredTime);
+  if (!parts || !time) return;
+  const cfg = await availabilityConfig(config, deps);
+  if (!cfg.ok) return;
+  await DE.shadowCompare({ label: 'admin_create', booking, date: parts.iso, startTime: time, config: cfg.config, env });
+}
+
+/**
+ * Service change under duration enforcement (duration-enforcement
+ * revalidateServiceChange): reserve the new span of `next` under the day lock
+ * before its record replaces `previous`. Other bookings' holds (drafts and
+ * booked) are counted like checkout; a conflict keeps the old reservation.
+ * Returns a compensation that puts this booking's keys back to the snapshot
+ * taken before the attempt — run it if the record write does not happen.
+ */
+async function reserveServiceChange({ previous, next, config = null, env = process.env, nowMs = Date.now() } = {}) {
+  const id = String((next && (next.id || next.bookingId)) || '').trim();
+  if (!id) return { ok: false, error: 'missing_booking_id', statusCode: 400 };
+  const dates = datesOf(previous, next);
+  if (!dates.length) return { ok: true, compensate: null };
+  let before = null;
+  const result = await lockedOnce(dates, async () => {
+    const { writes } = SlotIndex.spanWritesFor({ ...next, isDraft: false, kind: 'booking' });
+    if (!writes.length) return { ok: false, error: 'booking_time_unavailable', statusCode: 409 };
+    try {
+      for (const slot of writes) {
+        const holds = await SlotIndex.readSlotHolds(slot.slotDate, slot.slotTime, { excludeId: id, nowMs });
+        if (holds.length >= capacityForSlot(slot.slotDate, slot.slotTime, config, new Date(nowMs))) {
+          return { ok: false, error: 'capacity_conflict', statusCode: 409, cell: `${slot.slotDate} ${slot.slotTime}`, userMessage: 'The changed service no longer fits this appointment time. Nothing was changed; reschedule first or choose a shorter service.' };
+        }
+      }
+      before = await ownKeys(id, dates);
+    } catch {
+      return UNAVAILABLE;
+    }
+    const r = await SlotIndex.reserveBookedSpan({ ...next, isDraft: false, kind: 'booking' }, nowMs, { config });
+    if (!r || !r.ok) {
+      await restoreOwnKeys(id, dates, before);
+      return r && r.error === 'booking_slot_unavailable'
+        ? { ok: false, error: 'capacity_conflict', statusCode: 409 }
+        : UNAVAILABLE;
+    }
+    return { ok: true };
+  });
+  const out = normalizeFailure(result);
+  if (!out || !out.ok) return out;
+  const snapshot = before;
+  return {
+    ok: true,
+    compensate: async () => {
+      if (!snapshot) return { ok: true };
+      return lockedOnce(dates, () => restoreOwnKeys(id, dates, snapshot));
+    },
+  };
+}
+
 module.exports = {
   mode,
+  reserveServiceChange,
   confirmedCapacityActive,
   protectConfirmation,
   createWithCapacity,

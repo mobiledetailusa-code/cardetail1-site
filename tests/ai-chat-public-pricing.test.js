@@ -92,6 +92,7 @@ test('ai-chat.js change is pricing guidance only with runtime logic intact', () 
 
 const REVOPS_FUNCTION_ALLOWLIST = new Set([
   'netlify/functions/ai-chat.js',
+  'netlify/lib/duration-enforcement.js',
   'netlify/functions/submit-booking.js',
   'netlify/functions/create-setup-intent.js',
   'netlify/functions/revenue-event.js',

@@ -240,6 +240,11 @@
     const minutes = demand && Number(demand.durationMinutes);
     if (minutes > 0) params.set('durationMinutes', String(Math.round(minutes)));
     if (demand && demand.companionInterior) params.set('companionInterior', '1');
+    // Cart for duration enforcement (ignored by the server unless enforcing).
+    if (demand && Array.isArray(demand.services) && demand.services.length) {
+      const encoded = JSON.stringify(demand.services);
+      if (encoded.length <= 4000) params.set('services', encoded);
+    }
   }
 
   async function nearby(fromDate, limit, demand) {
