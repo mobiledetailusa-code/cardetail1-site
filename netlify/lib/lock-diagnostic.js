@@ -26,22 +26,45 @@ const SYNTHETIC_KEYS = Object.freeze({
   contentionC: `${KEY_NAMESPACE}contention-c`,
   timeoutD: `${KEY_NAMESPACE}timeout-d`,
   crossX: `${KEY_NAMESPACE}cross-invocation-x`,
+  cumulativeE1: `${KEY_NAMESPACE}cumulative-e1`,
+  cumulativeE2: `${KEY_NAMESPACE}cumulative-e2`,
 });
 /** Global concurrency slots: at most SLOT_KEYS.length diagnostic operations run at once, across all instances. */
 const SLOT_KEYS = Object.freeze([`${KEY_NAMESPACE}slot-1`, `${KEY_NAMESPACE}slot-2`]);
 const OP_KEYS = Object.freeze(Object.values(SYNTHETIC_KEYS));
 const ALL_KEYS = Object.freeze([...OP_KEYS, ...SLOT_KEYS]);
-const OPERATIONS = Object.freeze(['basic', 'contention', 'hold']);
+const OPERATIONS = Object.freeze(['basic', 'contention', 'cumulative', 'hold']);
 
+/*
+ * Holding durations stay at or below the original maximum (2.5 s). The
+ * engine's real acquisition budget is 4 s; the diagnostic exercises the SAME
+ * code path (createPostgresLock) with a 1 s budget (`waiterBudgetMs`) so a
+ * holder of at most 2.5 s clearly exceeds it. No holding time was raised.
+ */
 const LIMITS = Object.freeze({
   budgetMs: 7000, // whole operation; stays below the default synchronous function timeout
   holdMs: 1200,
   timeoutHoldMs: 2500,
-  waiterTimeoutMs: 1000,
+  waiterTimeoutMs: 1000, // acquisition budget given to the waiter in timeout scenarios
+  boundedSlackMs: 700, // network + statement overhead allowed above the budget
+  cumulativeFirstHoldMs: 600,
+  cumulativeSecondHoldMs: 1800,
   crossHoldMs: 2000,
   probeRetryMs: 600,
   maxWindowMs: 2 * 60 * 60 * 1000, // the gate can never be open longer than 2 h
 });
+
+/** Which layer ended a lock wait: PostgreSQL lock_timeout, the Prisma transaction timeout, or something else. */
+function classifyLockFailure(err) {
+  if (!err) return { source: 'none' };
+  if (err.code === 'capacity_lock_busy') {
+    const w = err.lockWait || {};
+    return { source: w.reason === 'lock_timeout' ? 'postgres_lock_timeout' : 'acquisition_budget_exhausted', sqlState: w.sqlState || null, acquired: w.acquired, keys: w.keys, lockElapsedMs: w.elapsedMs, budgetMs: w.budgetMs };
+  }
+  const code = String((err && (err.code || err.errorCode)) || '');
+  if (code === 'P2028') return { source: 'prisma_transaction_timeout', code };
+  return { source: 'other', code: code.slice(0, 40) };
+}
 
 const INSTANCE_ID = crypto.randomUUID();
 const MODULE_LOADED_AT = Date.now();
@@ -253,9 +276,14 @@ async function runContention(deps) {
       const serialized = ev.waiterAcquired >= ev.holderReleasing - 25;
       return { status: serialized && waitMs >= LIMITS.holdMs - 400 ? 'pass' : 'fail', detail: { waitMs, serialized } };
     });
+    let baselineTimeout = null;
     await run.step('bounded_lock_timeout', async () => {
+      baselineTimeout = await readLockTimeout(other);
       const lockA = deps.createLock({ prisma });
-      const lockB = deps.createLock({ prisma: other, timeoutMs: LIMITS.waiterTimeoutMs, maxWaitMs: LIMITS.waiterTimeoutMs });
+      // The engine's bounded acquisition with a 1 s budget; the Prisma
+      // transaction timeout stays at the engine default, so only PostgreSQL
+      // can end this wait early.
+      const lockB = deps.createLock({ prisma: other, acquireBudgetMs: LIMITS.waiterTimeoutMs });
       let holderDone = null;
       const holder = lockA.withLock([SYNTHETIC_KEYS.timeoutD], async () => {
         await sleep(LIMITS.timeoutHoldMs);
@@ -263,32 +291,48 @@ async function runContention(deps) {
       });
       await sleep(150);
       const t = Date.now();
-      let timedOut = false;
-      let errorCode = '';
+      let failure = null;
+      let workRan = false;
       try {
-        await lockB.withLock([SYNTHETIC_KEYS.timeoutD], async () => null);
+        await lockB.withLock([SYNTHETIC_KEYS.timeoutD], async () => { workRan = true; });
       } catch (err) {
-        timedOut = true;
-        errorCode = redact(err).code;
+        failure = err;
       }
       const elapsed = Date.now() - t;
+      const holderStillHolding = !holderDone;
       await holder;
       timings.timeoutObservedMs = elapsed;
-      // The engine's transaction timeout is meant to bound the wait. If the
-      // waiter only fails when the holder lets go, the timeout is NOT enforced
-      // while blocked on the lock: the real bound is the holder's duration.
-      const bounded = timedOut && elapsed <= LIMITS.waiterTimeoutMs + 1200;
-      const waitedForHolder = timedOut && !!holderDone && elapsed >= LIMITS.timeoutHoldMs - 150 - 250;
+      const cls = classifyLockFailure(failure);
+      const bounded = !!failure && elapsed <= LIMITS.waiterTimeoutMs + LIMITS.boundedSlackMs && holderStillHolding;
+      const ok = bounded && cls.source === 'postgres_lock_timeout' && !workRan;
       return {
-        status: bounded ? 'pass' : 'fail',
+        status: ok ? 'pass' : 'fail',
         detail: {
-          timedOut,
+          timedOut: !!failure,
           elapsedMs: elapsed,
-          configuredTimeoutMs: LIMITS.waiterTimeoutMs,
-          errorCode,
-          ...(bounded ? {} : { reason: waitedForHolder ? 'timeout_not_enforced_while_blocked' : (timedOut ? 'timeout_late' : 'no_timeout') }),
+          configuredBudgetMs: LIMITS.waiterTimeoutMs,
+          holderHoldMs: LIMITS.timeoutHoldMs,
+          endedBeforeHolderReleased: holderStillHolding,
+          ...cls,
+          workRan,
+          ...(ok ? {} : { reason: !failure ? 'no_timeout' : (!holderStillHolding ? 'timeout_not_enforced_while_blocked' : (cls.source !== 'postgres_lock_timeout' ? 'not_a_postgres_lock_timeout' : 'timeout_late')) }),
         },
       };
+    });
+    await run.step('reacquisition_after_timeout', async () => {
+      const lockB = deps.createLock({ prisma: other, acquireBudgetMs: LIMITS.waiterTimeoutMs });
+      const t = Date.now();
+      let got = false;
+      await lockB.withLock([SYNTHETIC_KEYS.timeoutD], async () => { got = true; });
+      timings.reacquireMs = Date.now() - t;
+      return { status: got ? 'pass' : 'fail', detail: { reacquired: got, ms: timings.reacquireMs } };
+    });
+    await run.step('lock_timeout_not_leaked', async () => {
+      // Several fresh transactions on the same client (pooled connections are reused).
+      const seen = [];
+      for (let i = 0; i < 3; i += 1) seen.push(await readLockTimeout(other));
+      const leaked = seen.some((v) => v !== baselineTimeout);
+      return { status: baselineTimeout !== null && !leaked ? 'pass' : 'fail', detail: { baseline: baselineTimeout, after: seen } };
     });
     await run.step('no_orphaned_waiter_after_timeout', async () => {
       const released = await probeReleased(other, P, SYNTHETIC_KEYS.timeoutD);
@@ -307,6 +351,77 @@ async function runContention(deps) {
   }
   timings.totalMs = Date.now() - run.started;
   return { op: 'contention', result: overall(run.scenarios), scenarios: run.scenarios, timings };
+}
+
+/** lock_timeout as a NEW transaction sees it (validated shape; never caller input). */
+async function readLockTimeout(client) {
+  const rows = await client.$transaction((tx) => tx.$queryRawUnsafe("SELECT current_setting('lock_timeout') AS v"));
+  const v = String((rows && rows[0] && rows[0].v) || '');
+  return /^[0-9]+(ms|s|min)?$/.test(v) ? v : 'unreadable';
+}
+
+/**
+ * Cumulative budget across dates: the waiter needs e1 then e2 (sorted order).
+ * e1 is held ~0.6 s, e2 ~1.8 s. With ONE 1 s budget the waiter must fail at
+ * about 1 s in total; a fresh budget per key would fail only at ~1.6 s.
+ * e1, acquired by the waiter before e2 timed out, must be free right after.
+ */
+async function runCumulative(deps) {
+  const run = makeRun(LIMITS.budgetMs, deps.gateOpen);
+  const { prisma, lockPrefix: P } = deps;
+  const other = deps.createIsolatedClient();
+  const third = deps.createIsolatedClient();
+  const timings = {};
+  try {
+    await run.step('cumulative_budget_across_dates', async () => {
+      const h1 = deps.createLock({ prisma });
+      const h2 = deps.createLock({ prisma: third });
+      const waiter = deps.createLock({ prisma: other, acquireBudgetMs: LIMITS.waiterTimeoutMs });
+      const holds = [
+        h1.withLock([SYNTHETIC_KEYS.cumulativeE1], () => sleep(LIMITS.cumulativeFirstHoldMs)),
+        h2.withLock([SYNTHETIC_KEYS.cumulativeE2], () => sleep(LIMITS.cumulativeSecondHoldMs)),
+      ];
+      await sleep(150);
+      const t = Date.now();
+      let failure = null;
+      let workRan = false;
+      try {
+        await waiter.withLock([SYNTHETIC_KEYS.cumulativeE2, SYNTHETIC_KEYS.cumulativeE1], async () => { workRan = true; });
+      } catch (err) {
+        failure = err;
+      }
+      const elapsed = Date.now() - t;
+      timings.cumulativeObservedMs = elapsed;
+      // Right after the failure, while e2's holder still holds: e1 must be free.
+      const e1Free = await probeReleased(other, P, SYNTHETIC_KEYS.cumulativeE1, 0).catch(() => false);
+      await Promise.all(holds);
+      const cls = classifyLockFailure(failure);
+      const perKeyBudgetWouldBe = LIMITS.cumulativeFirstHoldMs - 150 + LIMITS.waiterTimeoutMs;
+      const cumulative = !!failure && elapsed <= LIMITS.waiterTimeoutMs + LIMITS.boundedSlackMs;
+      const ok = cumulative && !workRan && (cls.source === 'postgres_lock_timeout' || cls.source === 'acquisition_budget_exhausted') && cls.acquired === 1;
+      return {
+        status: ok ? 'pass' : 'fail',
+        detail: { elapsedMs: elapsed, configuredBudgetMs: LIMITS.waiterTimeoutMs, perKeyBudgetWouldFailNearMs: perKeyBudgetWouldBe, ...cls, workRan, firstLockReleasedAfterFailure: e1Free },
+      };
+    });
+    await run.step('previously_acquired_lock_released', async () => {
+      const free = await probeReleased(other, P, SYNTHETIC_KEYS.cumulativeE1);
+      return { status: free ? 'pass' : 'fail', detail: { released: free } };
+    });
+    await run.step('no_residual_locks', async () => {
+      try {
+        const n = await residualLocks(other, P);
+        return { status: n === 0 ? 'pass' : 'fail', detail: { residual: n } };
+      } catch (err) {
+        return { status: 'inconclusive', detail: { reason: 'pg_locks_unreadable', error: redact(err) } };
+      }
+    });
+  } finally {
+    await other.$disconnect().catch(() => null);
+    await third.$disconnect().catch(() => null);
+  }
+  timings.totalMs = Date.now() - run.started;
+  return { op: 'cumulative', result: overall(run.scenarios), scenarios: run.scenarios, timings };
 }
 
 /** One participant of the cross-invocation test (two concurrent POSTs). */
@@ -404,7 +519,9 @@ module.exports = {
   redact,
   runBasic,
   runContention,
+  runCumulative,
   runHold,
+  classifyLockFailure,
   evaluateCrossInvocation,
   withGlobalSlot,
   admit,

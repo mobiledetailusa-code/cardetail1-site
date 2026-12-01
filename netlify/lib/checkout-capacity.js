@@ -26,6 +26,18 @@ const Gates = require('./booking-runtime-gates');
 const availability = require('./operational-availability');
 const { capacityForSlot } = require('./booking-schedule');
 
+/** capacity-engine LOCK_BUSY (kept literal: the engine is loaded lazily). */
+const LOCK_BUSY = 'capacity_lock_busy';
+const RETRY_AFTER_SECONDS = 2;
+const BUSY = Object.freeze({
+  ok: false,
+  error: 'booking_verification_unavailable',
+  statusCode: 503,
+  reason: LOCK_BUSY,
+  retryable: true,
+  retryAfterSeconds: RETRY_AFTER_SECONDS,
+});
+
 let _lockFactory = null;
 let _strongStoreFactory = null;
 
@@ -76,6 +88,16 @@ async function atomically(dates, work) {
   try {
     return await lock().withLock(dates, () => SlotIndex.withSlotIndexStore(store, work));
   } catch (err) {
+    // Contention past the bounded acquisition budget: nothing ran (the work
+    // starts only after every day lock is held), the transaction rolled back.
+    // Still a 503 "verification unavailable" — never a 409 capacity answer and
+    // never a fallback to the unprotected path — tagged so callers can say
+    // "busy, retry" and send Retry-After. Not retried here: the caller's
+    // mutation may not be idempotent.
+    if (err && err.code === LOCK_BUSY) {
+      console.warn('[checkout-capacity] lock_busy', err.lockWait || {});
+      return { ...BUSY };
+    }
     console.warn('[checkout-capacity] lock_unavailable', err && (err.code || err.message));
     return { ok: false, error: 'booking_verification_unavailable' };
   }

@@ -928,9 +928,66 @@ function createMemoryLock() {
  * deadlock). Released on commit, rollback or connection loss.
  * Without Postgres the lock is unavailable and callers fail closed.
  */
-function createPostgresLock({ prisma = null, timeoutMs = 14000, maxWaitMs = 5000 } = {}) {
+/*
+ * Bounded wait (production diagnostic 2026-11-30): Prisma's interactive
+ * transaction timeout does NOT interrupt a session blocked in
+ * pg_advisory_xact_lock (a 1 s timeout waited 2.5 s, until the holder left),
+ * and Netlify's function limit does not stop the database waiter either.
+ * The bound is enforced by PostgreSQL itself: before each lock the
+ * transaction-local `lock_timeout` is set to what remains of ONE cumulative
+ * acquisition budget for all dates (monotonic clock). A wait past it fails
+ * inside PostgreSQL with SQLSTATE 55P03; the transaction rolls back and every
+ * lock taken so far is released. `work` runs only after every lock is held,
+ * so a timeout never leaves an application write or a side effect behind.
+ *
+ * The budget covers lock acquisition only. Pool acquisition (maxWait),
+ * transaction start, the work itself and rollback stay bounded by the Prisma
+ * transaction options, unchanged.
+ */
+const LOCK_ACQUIRE_BUDGET_MS = 4000;
+const LOCK_TIMEOUT_MIN_MS = 1;
+const LOCK_BUSY = 'capacity_lock_busy';
+
+const monotonicMs = () => Number(process.hrtime.bigint()) / 1e6;
+
+/** PostgreSQL lock_timeout (SQLSTATE 55P03) however Prisma, the pg adapter or Accelerate surface it. */
+function isLockTimeoutError(err) {
+  const seen = new Set();
+  const visit = (e, depth) => {
+    if (!e || typeof e !== 'object' || depth > 5 || seen.has(e)) return false;
+    seen.add(e);
+    for (const c of [e.code, e.sqlState, e.originalCode, e.meta && e.meta.code, e.meta && e.meta.sqlState]) {
+      if (String(c || '').toUpperCase() === '55P03') return true;
+    }
+    const msg = String(e.message || '');
+    if (/\b55P03\b/.test(msg) || /canceling statement due to lock timeout/i.test(msg)) return true;
+    const adapter = e.meta && e.meta.driverAdapterError;
+    return visit(e.cause, depth + 1) || visit(adapter, depth + 1) || visit(adapter && adapter.cause, depth + 1);
+  };
+  return visit(err, 0);
+}
+
+function lockBusyError(detail) {
+  const err = new Error(LOCK_BUSY);
+  err.code = LOCK_BUSY;
+  err.retryable = true;
+  err.lockWait = detail;
+  return err;
+}
+
+/**
+ * Cross-instance lock: one Postgres transaction holding a transaction-scoped
+ * advisory lock per service date (sorted, so two multi-day plans cannot
+ * deadlock). Released on commit, rollback or connection loss.
+ * Without Postgres the lock is unavailable and callers fail closed.
+ * Acquisition is bounded (see above): contention past the budget throws
+ * `capacity_lock_busy` before `work` runs.
+ */
+function createPostgresLock({ prisma = null, timeoutMs = 14000, maxWaitMs = 5000, acquireBudgetMs = LOCK_ACQUIRE_BUDGET_MS, clock = monotonicMs, onAcquired = null } = {}) {
+  const budget = Math.max(LOCK_TIMEOUT_MIN_MS, Math.floor(Number(acquireBudgetMs) || LOCK_ACQUIRE_BUDGET_MS));
   return {
     kind: 'postgres',
+    acquireBudgetMs: budget,
     async withLock(keys, work) {
       const client = prisma || require('./prisma').tryGetPrisma();
       if (!client) {
@@ -940,9 +997,44 @@ function createPostgresLock({ prisma = null, timeoutMs = 14000, maxWaitMs = 5000
       }
       const sorted = [...new Set(keys)].sort();
       return client.$transaction(async (tx) => {
+        const started = clock();
+        const detail = (reason, acquired) => ({ reason, acquired, keys: sorted.length, elapsedMs: Math.round(clock() - started), budgetMs: budget });
+        let acquired = 0;
+        let previous = null;
         for (const key of sorted) {
-          await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))::text AS lock_acquired', `${LOCK_PREFIX}${key}`);
+          const remaining = Math.floor(budget - (clock() - started));
+          // remaining >= 1 ms here, so lock_timeout is never set to 0 (= unlimited).
+          if (remaining < LOCK_TIMEOUT_MIN_MS) throw lockBusyError(detail('budget_exhausted', acquired));
+          try {
+            // set_config(name, value, true) == SET LOCAL: this transaction only, parameterized.
+            if (previous === null) {
+              // First lock: capture the value in force (role / database / session
+              // default) in the SAME round trip, before overriding it. The
+              // MATERIALIZED CTE is evaluated before the outer set_config.
+              const rows = await tx.$queryRawUnsafe(
+                "WITH prev AS MATERIALIZED (SELECT current_setting('lock_timeout') AS v) SELECT prev.v AS previous, set_config('lock_timeout', $1, true) AS applied FROM prev",
+                `${remaining}ms`,
+              );
+              previous = String((rows && rows[0] && rows[0].previous) || '0');
+            } else {
+              await tx.$queryRawUnsafe("SELECT set_config('lock_timeout', $1, true) AS lock_timeout", `${remaining}ms`);
+            }
+            await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))::text AS lock_acquired', `${LOCK_PREFIX}${key}`);
+          } catch (err) {
+            if (isLockTimeoutError(err)) {
+              const busy = lockBusyError({ ...detail('lock_timeout', acquired), sqlState: '55P03' });
+              busy.cause = err;
+              throw busy;
+            }
+            throw err;
+          }
+          acquired += 1;
         }
+        // The work after acquisition is not part of the acquisition budget:
+        // restore exactly the value that was in force before (not a blanket 0),
+        // so a role- or database-level lock_timeout policy still applies to it.
+        if (previous !== null) await tx.$queryRawUnsafe("SELECT set_config('lock_timeout', $1, true) AS lock_timeout", previous);
+        if (typeof onAcquired === 'function') onAcquired(detail('acquired', acquired));
         return work();
       }, { maxWait: maxWaitMs, timeout: timeoutMs });
     },
@@ -973,6 +1065,10 @@ async function ownRequestKeysOn(store, date, bookingId) {
 }
 
 function lockFailure(err, bookingId, op) {
+  if (err && err.code === LOCK_BUSY) {
+    console.warn(`[capacity-engine] ${op}_lock_busy`, { bookingRef: bookingRef(bookingId), ...(err.lockWait || {}) });
+    return { ok: false, error: 'capacity_lock_unavailable', reason: LOCK_BUSY, retryable: true };
+  }
   if (!(err && err.code === 'capacity_lock_unavailable')) {
     console.warn(`[capacity-engine] ${op}_failed`, { bookingRef: bookingRef(bookingId), message: err && err.message });
   }
@@ -1446,6 +1542,9 @@ module.exports = {
   capacityRecordFields,
   createMemoryLock,
   createPostgresLock,
+  isLockTimeoutError,
+  LOCK_ACQUIRE_BUDGET_MS,
+  LOCK_BUSY,
   LOCK_PREFIX,
   COMMITMENT,
   REQUEST_PREFIX,
