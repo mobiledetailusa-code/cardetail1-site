@@ -482,6 +482,7 @@ const RESCHEDULE_MUTABLE_FIELDS = new Set([
   'confirmedTimeWindow',
   'appointmentSchedule',
   'appointmentDurationMinutes',
+  'durationSnapshot',
   'companionInterior',
   'slotReleasePending',
   'rescheduleEventId',
@@ -678,15 +679,46 @@ async function prepareRescheduleMove(aggregate, cr) {
     return { ok: false, error: 'booking_verification_unavailable', statusCode: 503 };
   }
 
-  const plan = planCheckoutOccupancy(
-    aggregate,
-    schedule.preferredDate,
-    schedule.preferredTime,
-    config
-  );
-  if (!plan.ok) {
-    return { ok: false, error: plan.error || 'booking_date_unavailable', statusCode: 409 };
+  // Duration enforcement: the moved booking keeps its approved duration (the
+  // longer of its snapshot and the current approval) and the new span is
+  // revalidated under the lock of both dates before the old one is released.
+  // A booking reserved during enforcement keeps its snapshot duration even
+  // after the gate is turned off (safe rollback). Otherwise: unchanged.
+  const DE = require('./duration-enforcement');
+  const resolved = await DE.resolvePlan({
+    booking: aggregate,
+    date: schedule.preferredDate,
+    startTime: schedule.preferredTime,
+    config,
+    reason: 'reschedule',
+    preserveSnapshot: true,
+  });
+  if (!resolved.ok) return { ok: false, error: 'booking_verification_unavailable', statusCode: 503 };
+  let plan;
+  let capacityConfig = config;
+  if (resolved.plan) {
+    if (!resolved.plan.ok) {
+      return { ok: false, error: resolved.plan.error || 'booking_date_unavailable', statusCode: resolved.plan.statusCode || 409, ...(resolved.plan.userMessage ? { userMessage: resolved.plan.userMessage } : {}) };
+    }
+    plan = resolved.plan;
+    if (resolved.mode === DE.MODES.ENFORCE) capacityConfig = DE.capacityConfig(config);
+  } else {
+    plan = planCheckoutOccupancy(
+      aggregate,
+      schedule.preferredDate,
+      schedule.preferredTime,
+      config
+    );
+    if (!plan.ok) {
+      return { ok: false, error: plan.error || 'booking_date_unavailable', statusCode: 409 };
+    }
+    if (resolved.mode === DE.MODES.SHADOW) {
+      await DE.shadowCompare({ label: 'reschedule', booking: aggregate, date: schedule.preferredDate, startTime: schedule.preferredTime, config, liveCells: (plan.span && plan.span.slots) || [] });
+    }
   }
+  const durationSnapshotPatch = plan.durationSnapshot
+    ? { durationSnapshot: plan.durationSnapshot }
+    : (aggregate.durationSnapshot ? { durationSnapshot: null } : {});
 
   const bookingId = aggregate.id || aggregate.bookingId;
   const slot = normalizePreferredTime(schedule.preferredTime) || schedule.preferredTime;
@@ -698,10 +730,11 @@ async function prepareRescheduleMove(aggregate, cr) {
     appointmentDurationMinutes: plan.minutes,
     companionInterior: !!plan.companionInterior,
     appointmentSchedule: plan.appointmentSchedule,
+    ...durationSnapshotPatch,
     isDraft: false,
     kind: 'booking',
   };
-  const moved = await require('./checkout-capacity').relocate({ previous: aggregate, next: nextBooking, config });
+  const moved = await require('./checkout-capacity').relocate({ previous: aggregate, next: nextBooking, config: capacityConfig });
   if (!moved.ok) return rescheduleIndexFailure(moved);
 
   const fieldPatches = {
@@ -715,6 +748,7 @@ async function prepareRescheduleMove(aggregate, cr) {
     rescheduleEventId: canonicalRescheduleEventId(bookingId, schedule.preferredDate, slot),
     appointmentSchedule: plan.appointmentSchedule,
     appointmentDurationMinutes: plan.minutes,
+    ...durationSnapshotPatch,
     companionInterior: !!plan.companionInterior,
     slotReleasePending: moved.obsolete,
   };

@@ -63,6 +63,57 @@ function demandFromQuery(q) {
   };
 }
 
+/**
+ * Duration enforcement for the public calendar (CD1_DURATION_ENFORCEMENT).
+ *   enforce: a start is offered only when the cart's approved occupied
+ *     interval fits (single team, every touched cell free, working hours).
+ *     The cart comes from the `services` parameter; a missing or unreadable
+ *     cart is planned conservatively (until the end of the day). A
+ *     configuration read failure is 503 (never a false opening). An
+ *     unapproved configuration keeps the existing calendar.
+ *   shadow: the existing answer is returned; the enforced answer is logged.
+ *   off: unchanged.
+ * Returns { mode, ctx } where ctx is set only when enforcing.
+ */
+async function durationEnforcementFor() {
+  const DE = require('../lib/duration-enforcement');
+  const mode = DE.durationMode();
+  if (mode === DE.MODES.OFF) return { DE, mode, ctx: null };
+  const ctx = await DE.loadDurationContext();
+  if (mode === DE.MODES.ENFORCE) {
+    if (!ctx.ok) return { DE, mode, ctx: null, unavailable: true };
+    if (!ctx.ready) {
+      DE.noteConfigurationBlocked(ctx.blockers);
+      return { DE, mode, ctx: null };
+    }
+    return { DE, mode, ctx };
+  }
+  return { DE, mode, ctx: ctx.ok && ctx.ready ? ctx : null, shadow: true };
+}
+
+function enforcedFit(de, q, demand, iso, slot, occupancy, config) {
+  return de.DE.enforcedStartFits({
+    vehicles: de.DE.parseServicesParam(q.services),
+    durationMinutes: demand.durationMinutes,
+    companionInterior: demand.companionInterior,
+    date: iso,
+    slot,
+    occupancy,
+    config,
+    ctx: de.ctx,
+  });
+}
+
+function pickEnforcedStart(de, q, demand, date, eligible, occupancy, config) {
+  let firstFailure = null;
+  for (const slot of eligible || []) {
+    const fit = enforcedFit(de, q, demand, date, slot, occupancy, config);
+    if (fit.ok) return { slot, failure: null };
+    if (!firstFailure && fit.error !== 'booking_slot_unavailable') firstFailure = fit;
+  }
+  return { slot: null, failure: firstFailure };
+}
+
 /** Bound on the legacy full-store scan (same default as submit-booking). */
 const DEFAULT_OCCUPANCY_SCAN_TIMEOUT_MS = 8000;
 
@@ -194,9 +245,23 @@ exports.handler = async (event) => {
         fallback: DEFAULT_NEARBY_HORIZON_DAYS,
       });
       const demand = demandFromQuery(q);
+      const de = await durationEnforcementFor();
+      if (de.unavailable) return occupancyUnverified();
       const occ = await occupancyForDates(horizonDates(fromDate, horizonDays));
       if (!occ.ok) return occupancyUnverified();
       const occupancy = occ.occupancy;
+      if (de.mode === de.DE.MODES.ENFORCE && de.ctx) {
+        const enforcedOpenings = findNearbyOpenings(fromDate, de.DE.capacityConfig(config), {
+          limit,
+          horizonDays,
+          occupancy,
+          acceptsStart: (iso, slot) => enforcedFit(de, q, demand, iso, slot, occupancy, config).ok,
+        }).map((opening) => ({
+          ...opening,
+          preferredArrivalWindow: arrivalWindowForSlot(opening.preferredTime) || null,
+        }));
+        return publicJson(200, { ok: true, openings: enforcedOpenings });
+      }
       const openings = findNearbyOpenings(fromDate, config, {
         limit,
         horizonDays,
@@ -226,15 +291,48 @@ exports.handler = async (event) => {
       if (!resolved.ok) {
         return publicJson(200, { ok: true, available: false, error: resolved.error });
       }
+      const de = await durationEnforcementFor();
+      if (de.unavailable) return occupancyUnverified();
       const occ = await occupancyForDates(horizonDates(date, 7));
       if (!occ.ok) return occupancyUnverified();
       const occupancy = occ.occupancy;
+      if (de.mode === de.DE.MODES.ENFORCE && de.ctx) {
+        const enforced = pickEnforcedStart(de, q, demand, date, resolved.eligible, occupancy, config);
+        if (!enforced.slot) {
+          return publicJson(200, {
+            ok: true,
+            available: false,
+            error: enforced.failure ? enforced.failure.error : 'booking_slot_unavailable',
+            userMessage: (enforced.failure && enforced.failure.userMessage) || null,
+            nextValidStart: null,
+            preferredDate: date,
+            preferredArrivalWindow: window,
+          });
+        }
+        return publicJson(200, {
+          ok: true,
+          available: true,
+          preferredDate: date,
+          preferredTime: enforced.slot,
+          preferredArrivalWindow: window,
+        });
+      }
       const picked = pickEligibleStart(date, resolved.eligible, {
         durationMinutes: demand.durationMinutes,
         companionInterior: demand.companionInterior,
         occupancy,
         config,
       });
+      if (de.shadow && de.ctx) {
+        const enforced = pickEnforcedStart(de, q, demand, date, resolved.eligible, occupancy, config);
+        console.log('[duration-enforcement] shadow', {
+          label: 'availability_selection',
+          cart: q.services ? 'provided' : 'missing',
+          liveAvailable: !!picked.slot,
+          enforcedAvailable: !!enforced.slot,
+          sameStart: (picked.slot || null) === (enforced.slot || null),
+        });
+      }
       if (!picked.slot) {
         const failure = picked.durationFailure;
         return publicJson(200, {
@@ -265,6 +363,32 @@ exports.handler = async (event) => {
         return publicJson(200, { ok: true, available: false, error: v.error, validation: v });
       }
       let conflict = false;
+      const de = await durationEnforcementFor();
+      if (de.unavailable) return occupancyUnverified();
+      if (de.mode === de.DE.MODES.ENFORCE && de.ctx) {
+        const virtual = {
+          id: 'availability-probe',
+          vehicles: de.DE.parseServicesParam(q.services) || [{ cat: 'unknown' }],
+          appointmentDurationMinutes: demandFromQuery(q).durationMinutes || null,
+        };
+        const plan = de.DE.planEnforcedOccupancy({ booking: virtual, date: v.preferredDate, startTime: v.preferredTime, config, ctx: de.ctx, reason: 'availability', reuseSnapshot: false });
+        if (!plan.ok) return publicJson(200, { ok: true, available: false, error: plan.error, userMessage: plan.userMessage || null, validation: v });
+        try {
+          const { indexedSlotConflict } = require('../lib/slot-index');
+          const days = plan.appointmentSchedule && plan.appointmentSchedule.multiDay ? plan.appointmentSchedule.days : [{ date: v.preferredDate, slots: plan.cells }];
+          for (const day of days) {
+            for (const cell of day.slots || []) {
+              const indexed = await indexedSlotConflict(day.date, cell, { excludeId: q.excludeId || null, config: de.DE.capacityConfig(config) });
+              if (!indexed.ok) throw new Error('index_unavailable');
+              if (indexed.conflict) conflict = true;
+            }
+          }
+        } catch (err) {
+          console.warn('[booking-availability] check_slot_unverified', err && err.message ? String(err.message).slice(0, 120) : 'failed');
+          return occupancyUnverified();
+        }
+        return publicJson(200, { ok: true, available: !conflict, error: conflict ? 'booking_slot_unavailable' : null, validation: v });
+      }
       try {
         const { indexedSlotConflict } = require('../lib/slot-index');
         const indexed = await indexedSlotConflict(v.preferredDate, v.preferredTime, {

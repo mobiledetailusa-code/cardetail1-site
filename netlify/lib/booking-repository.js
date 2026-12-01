@@ -146,35 +146,75 @@ async function commitBooking({
     };
   }
 
-  const toWrite = { ...nextAggregate, id, bookingVersion: expected + 1 };
+  let toWrite = { ...nextAggregate, id, bookingVersion: expected + 1 };
   // Preserve unknown fields from current that were not in nextAggregate keys intentionally
   // nextAggregate should already be a full merged object from buildNextAggregate
   delete toWrite.__etag;
   delete toWrite._etag;
 
-  let writeResult;
-  if (current.etag && typeof store.setJSON === 'function') {
-    writeResult = await store.setJSON(id, toWrite, { onlyIfMatch: current.etag });
-  } else if (typeof store.setJSON === 'function') {
-    // Test memory stores: simulate CAS via __etag / bookingVersion re-read
-    const fresh = await getBookingRecord(id, { storeOverride: store });
-    const freshVersion = Math.max(0, Math.round(Number(fresh.booking?.bookingVersion) || 0));
-    if (freshVersion !== expected) {
-      return {
-        ok: false,
-        error: 'version_conflict',
-        statusCode: 409,
-        actualBookingVersion: freshVersion,
-        expectedBookingVersion: expected,
-      };
+  // Duration enforcement only (CD1_DURATION_ENFORCEMENT=enforce): a service
+  // change (package, vehicle, add-on) on a scheduled booking that has not
+  // started re-resolves its duration and reserves the new span under the day
+  // lock BEFORE this record replaces the old one. A conflict keeps the old
+  // record and reservation. Off / shadow: nothing here runs.
+  let compensateServiceChange = null;
+  if (syncSlots) {
+    const DE = require('./duration-enforcement');
+    if (DE.durationMode() === DE.MODES.ENFORCE && DE.serviceChangeNeedsRevalidation(current.booking, toWrite)) {
+      const revalidated = await DE.revalidateServiceChange({ current: current.booking, next: toWrite });
+      if (!revalidated.ok) {
+        return {
+          ok: false,
+          error: revalidated.error || 'capacity_conflict',
+          statusCode: revalidated.statusCode || 409,
+          ...(revalidated.userMessage ? { userMessage: revalidated.userMessage } : {}),
+          ...(revalidated.reason ? { reason: revalidated.reason, retryable: !!revalidated.retryable } : {}),
+        };
+      }
+      toWrite = { ...revalidated.booking, id, bookingVersion: expected + 1 };
+      delete toWrite.__etag;
+      delete toWrite._etag;
+      compensateServiceChange = revalidated.compensate;
     }
-    toWrite.__etag = `v${toWrite.bookingVersion}:${toWrite.updatedAt || Date.now()}`;
-    writeResult = await store.setJSON(id, toWrite);
-  } else {
-    return { ok: false, error: 'store_unavailable' };
+  }
+  // The new span's keys are already held; a record write that does not happen
+  // puts this booking's keys back (the stored record still names the old span).
+  const undoServiceChange = async () => {
+    if (!compensateServiceChange) return;
+    try { await compensateServiceChange(); } catch { /* fail closed: extra own keys only over-protect */ }
+  };
+
+  let writeResult;
+  try {
+    if (current.etag && typeof store.setJSON === 'function') {
+      writeResult = await store.setJSON(id, toWrite, { onlyIfMatch: current.etag });
+    } else if (typeof store.setJSON === 'function') {
+      // Test memory stores: simulate CAS via __etag / bookingVersion re-read
+      const fresh = await getBookingRecord(id, { storeOverride: store });
+      const freshVersion = Math.max(0, Math.round(Number(fresh.booking?.bookingVersion) || 0));
+      if (freshVersion !== expected) {
+        await undoServiceChange();
+        return {
+          ok: false,
+          error: 'version_conflict',
+          statusCode: 409,
+          actualBookingVersion: freshVersion,
+          expectedBookingVersion: expected,
+        };
+      }
+      toWrite.__etag = `v${toWrite.bookingVersion}:${toWrite.updatedAt || Date.now()}`;
+      writeResult = await store.setJSON(id, toWrite);
+    } else {
+      await undoServiceChange();
+      return { ok: false, error: 'store_unavailable' };
+    }
+  } catch (err) {
+    await undoServiceChange();
+    throw err;
   }
 
   if (!writeWasApplied(writeResult)) {
+    await undoServiceChange();
     return {
       ok: false,
       error: 'version_conflict',

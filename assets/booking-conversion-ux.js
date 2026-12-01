@@ -282,6 +282,36 @@
     return minutes;
   }
 
+  /**
+   * The cart the calendar asks about (same rows the booking payload uses):
+   * category, package, size class and add-ons only. The server reads it only
+   * while duration enforcement is active; otherwise it is ignored.
+   */
+  function scheduleServices() {
+    try {
+      const st = window.ST;
+      if (!st) return null;
+      const list = (Array.isArray(st.vehicles) && st.vehicles.length)
+        ? st.vehicles
+        : [(typeof window.buildCurrentVehicleItem === 'function' ? window.buildCurrentVehicleItem() : null)].filter(Boolean);
+      if (!list.length) return null;
+      return list.slice(0, 6).map(function (v) {
+        const row = {
+          cat: String((v && v.cat) || ''),
+          pkgId: String((v && v.pkgId) || ''),
+          tierKey: String((v && v.tierKey) || ''),
+          addons: (Array.isArray(v && v.addons) ? v.addons : []).slice(0, 40).map(function (a) {
+            return typeof a === 'string' ? { id: a, qty: 1 } : { id: a && a.id, qty: Number(a && a.qty) || 1 };
+          }).filter(function (a) { return !!a.id; }),
+        };
+        if (v && v.lengthFt) row.lengthFt = String(v.lengthFt);
+        return row;
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   function scheduleDemand() {
     let durationMinutes = 0;
     try {
@@ -296,6 +326,7 @@
     return {
       durationMinutes,
       companionInterior: !!(durationMinutes > 0 && window.ST && window.ST.companionInterior),
+      services: scheduleServices(),
     };
   }
 

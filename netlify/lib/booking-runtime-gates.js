@@ -25,6 +25,14 @@
  *                        update-booking, offer acceptance) acquires the
  *                        booking's cells under the day lock before the
  *                        #436 transition. Requires atomic request capacity.
+ *   durationEnforcement  CD1_DURATION_ENFORCEMENT = off | shadow | enforce
+ *                        shadow: approved-duration plan computed and logged
+ *                          next to the live decision; nothing changes
+ *                        enforce: occupancy is the approved occupied interval
+ *                          (duration-enforcement.js). Requires atomic request
+ *                          capacity AND confirmed capacity enforcement (the
+ *                          bounded Postgres day lock on every writer);
+ *                          otherwise it falls back to shadow
  *   alternativeOffers    CD1_ALTERNATIVE_OFFERS            — not implemented
  *   autoConfirmation     CD1_AUTO_CONFIRMATION             — not implemented;
  *                        eligibility criteria and durations unapproved
@@ -36,6 +44,7 @@ const IMPLEMENTED = Object.freeze({
   requestCapacityAtomic: true,
   requestCapacityPolicy: false,
   confirmedCapacity: true,
+  durationEnforcement: true,
   alternativeOffers: false,
   autoConfirmation: false,
 });
@@ -43,6 +52,7 @@ const IMPLEMENTED = Object.freeze({
 const ENV = Object.freeze({
   requestCapacity: 'CD1_REQUEST_CAPACITY_MODE',
   confirmedCapacity: 'CD1_CONFIRMED_CAPACITY_ENFORCEMENT',
+  durationEnforcement: 'CD1_DURATION_ENFORCEMENT',
   alternativeOffers: 'CD1_ALTERNATIVE_OFFERS',
   autoConfirmation: 'CD1_AUTO_CONFIRMATION',
 });
@@ -97,14 +107,42 @@ function resolveRuntimeGates(env = process.env, ctx = {}) {
     if (blockers.length) effective = 'atomic';
   }
   if (effective === 'atomic' && !postgresConfigured(env)) blockers.push('postgres_not_configured_requests_fail_closed');
+  const durationEnforcement = resolveDurationGate(env, { requestCapacityEffective: effective, confirmedCapacity });
   return {
     requestCapacity: { requested: requestedMode, effective, blockers, env: ENV.requestCapacity },
     confirmedCapacity,
+    durationEnforcement,
     alternativeOffers,
     autoConfirmation,
     historicalAutoConfirmFlag: { read: false },
     adminActivationAvailable: false,
   };
+}
+
+const DURATION_MODES = new Set(['off', 'shadow', 'enforce']);
+
+/**
+ * Duration enforcement: off | shadow | enforce. Enforce needs the atomic
+ * protection on every capacity writer (checkout and admin creation under the
+ * request-capacity gate, confirmations under the confirmed-capacity gate) and
+ * a configured Postgres for the day lock. A blocked enforce falls back to
+ * shadow, which never changes a decision or a record. A valid approved
+ * configuration is checked per request (duration-enforcement.js).
+ */
+function resolveDurationGate(env, { requestCapacityEffective, confirmedCapacity }) {
+  const raw = String((env && env[ENV.durationEnforcement]) || '').trim().toLowerCase();
+  const requested = DURATION_MODES.has(raw) ? raw : 'off';
+  const blockers = [];
+  if (raw && !DURATION_MODES.has(raw)) blockers.push('unrecognized_mode');
+  let effective = requested;
+  if (requested === 'enforce') {
+    if (!IMPLEMENTED.durationEnforcement) blockers.push('not_implemented_in_this_release');
+    if (requestCapacityEffective !== 'atomic' && requestCapacityEffective !== 'policy') blockers.push('requires_atomic_request_capacity');
+    if (!confirmedCapacity || confirmedCapacity.effective !== true) blockers.push('requires_confirmed_capacity_enforcement');
+    if (!postgresConfigured(env)) blockers.push('postgres_not_configured');
+    if (blockers.length) effective = 'shadow';
+  }
+  return { requested, effective, blockers, env: ENV.durationEnforcement };
 }
 
 /** Effective checkout request-capacity mode: 'off' | 'atomic' | 'policy'. */

@@ -383,9 +383,9 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/booking-policy.js',
     'netlify/lib/booking-runtime-gates.js',
     'netlify/lib/checkout-capacity.js',
+    // Operational Duration Enforcement V1 (gated, off by default).
+    'netlify/lib/duration-enforcement.js',
     'netlify/lib/test-isolation.js',
-    'netlify/functions/capacity-lock-diagnostic.js',
-    'netlify/lib/lock-diagnostic.js',
     'netlify/lib/appointment-offers.js',
     'netlify/lib/site-access.js',
     'netlify/lib/site-access-client.js',

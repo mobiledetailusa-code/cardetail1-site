@@ -929,9 +929,7 @@ describe('runtime isolation', () => {
   it('is referenced only by ops-settings and the gated submit-booking hook', () => {
     const refs = [...walk('netlify/functions'), ...walk('netlify/lib'), ...walk('assets')]
       .filter((f) => f !== 'netlify/lib/capacity-engine.js' && /capacity-engine/.test(read(f)));
-    // capacity-lock-diagnostic + lock-diagnostic: TEMPORARY production lock
-    // diagnostic (admin-only, gated off); remove together with the diagnostic.
-    assert.deepEqual(refs.sort(), ['netlify/functions/capacity-lock-diagnostic.js', 'netlify/functions/ops-settings.js', 'netlify/functions/submit-booking.js', 'netlify/lib/appointment-offers.js', 'netlify/lib/booking-policy.js', 'netlify/lib/booking-request-groups.js', 'netlify/lib/checkout-capacity.js', 'netlify/lib/lock-diagnostic.js']);
+    assert.deepEqual(refs.sort(), ['netlify/functions/ops-settings.js', 'netlify/functions/submit-booking.js', 'netlify/lib/appointment-offers.js', 'netlify/lib/booking-policy.js', 'netlify/lib/booking-request-groups.js', 'netlify/lib/checkout-capacity.js', 'netlify/lib/duration-enforcement.js']);
     const src = read('netlify/functions/submit-booking.js');
     const uses = src.split(/\r?\n/).filter((l) => /capacity-engine|shadowCapacityEvaluation|shadowEvaluateBooking/.test(l));
     assert.equal(uses.length, 4, uses.join('\n'));

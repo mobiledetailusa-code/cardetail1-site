@@ -55,12 +55,12 @@ const LIMITS = Object.freeze({
 const APPROVAL_ACKNOWLEDGEMENT = 'I approve these service durations as the owner';
 
 /**
- * The runtime enforcement gate for the future engine. It is deliberately not a
- * stored setting: this release has no code path that enforces configured
- * durations, and nothing in the stored document (including the historical
+ * Configuration can never activate enforcement. It is deliberately not a
+ * stored setting: nothing in the stored document (including the historical
  * autoConfirmAppointments flag in the platform settings) can turn it on.
- * Activation requires a separate, reviewed release that adds the engine and its
- * own explicit, default-off gate.
+ * Enforcement is a deployment-environment gate, CD1_DURATION_ENFORCEMENT
+ * (booking-runtime-gates / duration-enforcement.js), off by default, and it
+ * reads only the APPROVED set of this document.
  */
 const ENFORCEMENT_GATE = Object.freeze({
   key: 'serviceDurationEnforcement',
