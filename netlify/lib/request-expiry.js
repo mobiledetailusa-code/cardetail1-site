@@ -153,6 +153,9 @@ async function expireRequest({ bookingId, nowMs = Date.now(), env = process.env,
     try { fresh = await readStrong(id, deps); } catch { return { ok: false, error: 'booking_verification_unavailable' }; }
     const st = expiryState(fresh, nowMs);
     if (!st.expirable) return { ok: true, expired: false, reason: st.reason };
+    // Moved to a date this lock does not hold (rescheduled meanwhile): leave
+    // it for the next sweep, which locks the dates it occupies now.
+    if (!CC.bookingDates(fresh).every((d) => dates.includes(d))) return { ok: true, expired: false, reason: 'moved' };
     const nowIso = new Date(nowMs).toISOString();
     const commit = await (deps.commitBooking || require('./booking-repository').commitBooking)({
       bookingId: id,

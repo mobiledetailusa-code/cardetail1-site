@@ -790,6 +790,78 @@ describe('owner duration adjustment (revalidated under the day lock)', () => {
   });
 });
 
+/* ------------------------------- integration review: rollback safety fixes */
+
+describe('known-minimum requests stay protected when the duration plan is not running', () => {
+  const r = rig();
+  beforeEach(r.before);
+  afterEach(r.after);
+  const partial = async (id, time = '8:00 AM') => {
+    const base = pendingReq(id, time, [car('full', 'small', ['ozone'])]);
+    const p = DE.planEnforcedOccupancy({ booking: base, date: DATE, startTime: time, config: AVAIL, ctx: ctxOf(approvedDoc()), reason: 'checkout', nowIso: '2099-06-01T15:00:00.000Z' });
+    assert.equal(p.durationSnapshot.source, DE.SOURCE.OWNER_APPROVED_MINIMUM);
+    const b = { ...base, ...DE.planFields(p) };
+    await r.seed(b);
+    return b;
+  };
+
+  it('confirmed with only the capacity gates (duration enforcement rolled back): extended to the end of the day, checked under the lock', async () => {
+    const b = await partial('CD1-RBM1');
+    assert.deepEqual(cellsOf(r.index, b.id), ['8:00 AM', '10:00 AM']);
+    const c = await BookingConfirm.confirmBookingTransition({ bookingId: b.id, env: PROTECTED });
+    assert.equal(c.ok, true, JSON.stringify(c));
+    const rec = await r.stored(b.id);
+    assert.equal(rec.durationSnapshot.source, DE.SOURCE.UNKNOWN_UNTIL_DAY_END);
+    assert.equal(rec.durationSnapshot.computedFor, 'confirm_without_duration_plan');
+    assert.deepEqual(cellsOf(r.index, b.id), ['8:00 AM', '10:00 AM', '12:00 PM', '2:00 PM', '4:00 PM']);
+  });
+
+  it('the extension is a capacity check: a confirmed job later that day blocks the confirmation', async () => {
+    const other = pendingReq('CD1-RBM-OTH', '2:00 PM', [car('wash', 'small')]);
+    await r.seed(other);
+    assert.equal((await BookingConfirm.confirmBookingTransition({ bookingId: other.id, env: PROTECTED })).ok, true);
+    const b = await partial('CD1-RBM2');
+    const c = await BookingConfirm.confirmBookingTransition({ bookingId: b.id, env: PROTECTED });
+    assert.equal(c.ok, false);
+    assert.equal(c.error, 'capacity_conflict');
+    assert.equal((await r.stored(b.id)).appointmentStatus, 'pending_review');
+    assert.deepEqual(cellsOf(r.index, b.id), ['8:00 AM', '10:00 AM'], 'nothing added for the refused attempt');
+  });
+
+  it('with every gate off the confirmation still records the conservative span (never the minimum)', async () => {
+    const b = await partial('CD1-RBM3');
+    const c = await BookingConfirm.confirmBookingTransition({ bookingId: b.id, env: {} });
+    assert.equal(c.ok, true);
+    const rec = await r.stored(b.id);
+    assert.equal(rec.durationSnapshot.source, DE.SOURCE.UNKNOWN_UNTIL_DAY_END);
+    assert.deepEqual(rec.appointmentSchedule.days[0].slots, ['8:00 AM', '10:00 AM', '12:00 PM', '2:00 PM', '4:00 PM']);
+  });
+
+  it('an owner-adjusted or approved booking is not touched by the conservative rule', () => {
+    assert.equal(DE.conservativeConfirmFields(pendingReq('X')), null);
+    assert.equal(DE.conservativeConfirmFields({ ...pendingReq('Y'), durationSnapshot: { schemaVersion: 1, source: 'owner_approved' } }), null);
+    assert.equal(DE.conservativeConfirmFields({ ...pendingReq('Z'), durationSnapshot: { schemaVersion: 1, source: 'owner_adjusted' } }), null);
+  });
+
+  it('expiry skips a request that moved to a date its lock does not hold', async () => {
+    const first = pendingReq('CD1-MOVE', '8:00 AM', [car()], { requestExpiresAt: new Date(NOW - 1000).toISOString() });
+    const moved = { ...first, preferredDate: '2099-06-17' };
+    let n = 0;
+    const out = await RE.expireRequest({ bookingId: first.id, nowMs: NOW, env: EXP, deps: { readBooking: async () => (n++ === 0 ? first : moved), commitBooking: async () => { throw new Error('must not commit'); } } });
+    assert.equal(out.expired, false);
+    assert.equal(out.reason, 'moved');
+  });
+
+  it('gate off after stamping: deadlines are inert (nothing expires, manual confirmation allowed, never auto-confirmed)', async () => {
+    const a = pendingReq('CD1-INERT', '8:00 AM', [car()], { requestExpiresAt: new Date(NOW - 1000).toISOString() });
+    await r.seed(a);
+    assert.deepEqual(await RE.sweep({ nowMs: NOW, env: {} }), { ok: true, skipped: 'off' });
+    assert.ok(AC.recordReasons(a, NOW).includes('request_expired'), 'a past deadline is never auto-confirmed');
+    const c = await BookingConfirm.confirmBookingTransition({ bookingId: a.id, env: {} });
+    assert.equal(c.ok, true, 'a person may still confirm it while expiry is off');
+  });
+});
+
 /* ------------------------------------------------------- real PostgreSQL */
 
 const PG_URL = process.env.DATABASE_URL;

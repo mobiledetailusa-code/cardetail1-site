@@ -725,6 +725,56 @@ async function revalidateServiceChange({ current, next, env = process.env, deps 
   return { ok: true, booking: updated, compensate: reserved.compensate || null };
 }
 
+/**
+ * A pending request with unknown add-on minutes holds only its known minimum
+ * (owner_approved_minimum). If it is confirmed while duration enforcement is
+ * NOT re-planning the confirmation (gate rolled back to shadow / off), it must
+ * still become conservative: from its start to the end of the day, like an
+ * enforced confirmation. Returns the fields to store (schedule + snapshot), or
+ * null when the booking does not carry a known-minimum snapshot. Pure.
+ */
+function conservativeConfirmFields(booking, nowIso = new Date().toISOString()) {
+  const snap = booking && booking.durationSnapshot;
+  if (!snap || snap.schemaVersion !== SNAPSHOT_SCHEMA_VERSION || snap.source !== SOURCE.OWNER_APPROVED_MINIMUM) return null;
+  const parts = availability.isoDateParts(booking.preferredDate);
+  const time = Schedule.normalizePreferredTime(booking.preferredTime);
+  const start = slotMinutes(time);
+  if (!parts || !time || start === null) return null;
+  const existing = (booking.appointmentSchedule && Array.isArray(booking.appointmentSchedule.days) ? booking.appointmentSchedule.days : [])
+    .filter((d) => d && d.date === parts.iso).flatMap((d) => d.slots || []);
+  const dayCells = availability.KNOWN_OPERATIONAL_SLOTS.filter((c) => { const m = slotMinutes(c); return m !== null && m >= start; });
+  const cells = sortCells([...dayCells, ...existing]);
+  const history = (Array.isArray(snap.history) ? snap.history.slice() : []).concat([{
+    source: snap.source,
+    approvalVersion: snap.approvalVersion ?? null,
+    occupiedMinutes: snap.occupiedMinutes ?? null,
+    inputsFingerprint: snap.inputsFingerprint || null,
+    date: snap.interval ? snap.interval.date : null,
+    startTime: snap.interval ? snap.interval.startTime : null,
+    cells: Array.isArray(snap.cells) ? snap.cells.slice() : [],
+    computedAt: snap.computedAt || null,
+    replacedAt: nowIso,
+    replacedFor: 'confirm',
+  }]).slice(-MAX_HISTORY);
+  const dayEnd = snap.workday && Number.isFinite(snap.workday.endMinutes) ? Math.max(snap.workday.endMinutes, start) : null;
+  return {
+    appointmentSchedule: { multiDay: false, extendedAppointment: false, durationEnforced: true, days: [{ date: parts.iso, slots: cells }], message: null },
+    durationSnapshot: {
+      ...snap,
+      enforced: true,
+      source: SOURCE.UNKNOWN_UNTIL_DAY_END,
+      cells,
+      interval: { ...(snap.interval || {}), date: parts.iso, startTime: time, startMinutes: start, completionMinutes: null, occupiedEndMinutes: dayEnd },
+      manualReview: snap.manualReview || MANUAL.ADDON_UNKNOWN,
+      autoConfirmEligible: false,
+      keptPreviousSnapshot: false,
+      computedAt: nowIso,
+      computedFor: 'confirm_without_duration_plan',
+      history,
+    },
+  };
+}
+
 /* ----------------------------------------------------- auto-confirmation */
 
 /**
@@ -751,6 +801,7 @@ module.exports = {
   SNAPSHOT_SCHEMA_VERSION,
   ADJUSTMENT_SCHEMA_VERSION,
   validAdjustment,
+  conservativeConfirmFields,
   durationMode,
   inputsFingerprint: canonicalInputsFingerprint,
   rawInputsFingerprint: inputsFingerprint,

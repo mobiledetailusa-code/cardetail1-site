@@ -1896,8 +1896,12 @@ exports.handler = async (event) => {
         const AutoConfirm = require('../lib/auto-confirmation');
         if (AutoConfirm.autoConfirmMode() !== 'off') {
           const auto = await AutoConfirm.attemptAutoConfirmation({ bookingId: b.id, event });
-          if (auto && auto.confirmed && auto.booking) {
-            const c = auto.booking;
+          // The response states what is PERSISTED, whatever the attempt
+          // reported (an ambiguous outcome can still have confirmed it).
+          const c = auto && auto.attempted
+            ? await store.get(b.id, { type: 'json', consistency: 'strong' }).catch(() => null)
+            : null;
+          if (c && c.appointmentStatus) {
             withDelivery = {
               ...withDelivery,
               appointmentStatus: c.appointmentStatus,

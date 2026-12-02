@@ -146,6 +146,11 @@ async function casConfirm({ id, now, by, extraPatch }) {
       return { ok: false, error: 'request_expired', statusCode: 409 };
     }
 
+    // A request holding only its known minimum (unknown add-on minutes) is
+    // never confirmed at that minimum: without a duration plan from the
+    // capacity protector it becomes conservative (until the end of the day).
+    const durationPlanned = !!(extraPatch && typeof extraPatch === 'object' && extraPatch.durationSnapshot);
+    const conservative = durationPlanned ? null : require('./duration-enforcement').conservativeConfirmFields(booking, now);
     // confirmedAt is written exactly once by the winning transition.
     const confirmedAt = booking.confirmedAt || now;
     const confirmationEventId = booking.confirmationEventId || `confirmed:${id}:${confirmedAt}`;
@@ -153,6 +158,7 @@ async function casConfirm({ id, now, by, extraPatch }) {
     const next = {
       ...booking,
       ...(extraPatch && typeof extraPatch === 'object' ? extraPatch : {}),
+      ...(conservative || {}),
       ...portalReleasePatch(now),
       jobStatus: 'confirmed',
       appointmentStatus: 'confirmed',

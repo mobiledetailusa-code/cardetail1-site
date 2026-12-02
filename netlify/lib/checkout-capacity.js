@@ -400,6 +400,11 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
         durationPatch = DE.planFields(resolved.plan);
       }
     }
+    // Not re-planned (duration enforcement off / shadow, or configuration not
+    // ready): a request holding only its known minimum (unknown add-on
+    // minutes) is confirmed until the end of the day, and those cells are
+    // checked and held here, inside the lock.
+    if (!durationPatch) durationPatch = DE.conservativeConfirmFields(fresh) || null;
     const projected = asConfirmed(durationPatch ? { ...fresh, ...durationPatch } : fresh);
     const { writes } = SlotIndex.spanWritesFor(projected);
     if (!writes.length) return run();

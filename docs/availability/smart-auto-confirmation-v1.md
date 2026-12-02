@@ -89,6 +89,10 @@ A separate column, **Manual confirmation** (`manualReview`: Undecided `null` / R
 | Pending request (checkout, availability, move) | **known minimum**: approved package + approved add-ons + buffers (`owner_approved_minimum`), not the whole day | manual (`addon_duration_unknown`); never auto-confirmed |
 | Its confirmation, an admin creation, any confirmed booking | from the start to the end of the day (`unknown_until_day_end`), unless the owner set a duration | manual |
 
+**Confirming a known-minimum request without a duration plan:** this happens when duration enforcement is rolled back to shadow or off, or the configuration is not ready. The request is never confirmed at its minimum:
+- the confirmation stores the conservative span, from its start to the end of the day (`conservativeConfirmFields`, `computedFor: confirm_without_duration_plan`);
+- with the capacity gates on, those cells are checked against confirmed holders and held inside the day lock (`protectConfirmation`), so a conflict keeps the request pending.
+
 **The customer can still submit the request.** The calendar offers the starts where the known minimum fits, which is no guarantee of availability. Combined with request expiry, the request no longer blocks a day indefinitely.
 
 ## 4. Owner duration adjustment
@@ -138,6 +142,13 @@ The adjustment is void after a service change (inputs fingerprint). An adjusted 
 - **Gates:** unset `CD1_AUTO_CONFIRMATION` and `CD1_REQUEST_EXPIRY` and deploy, or republish the previous deploy. Nothing runs afterwards.
 - **Confirmed appointments:** auto-confirmed ones stay confirmed, with their reservations.
 - **Expired requests:** stay cancelled. Older code reads them as cancellations.
+- **`requestExpiresAt` deadlines stamped before the expiry gate is turned off** are inert while it is off:
+  - nothing expires;
+  - a person may still confirm the request;
+  - automatic confirmation treats a past deadline as not eligible.
+
+  If the gate is set to `enforce` again, past-due requests expire at the next sweep (the approved policy). Re-enable through `shadow` first: its log reports how many are due.
+- **Known-minimum requests** (unknown add-on minutes) confirmed after a duration-enforcement rollback get the conservative span (section 3).
 - **Adjusted bookings:** keep their explicit span (`appointmentSchedule.days`), which older code honors.
 - **Data:** no migration or cleanup is needed.
 
