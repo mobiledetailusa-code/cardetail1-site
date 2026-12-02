@@ -51,6 +51,21 @@
  * their start to the end of the day (never a false opening). Ceramic and RV
  * keep their existing duration policy and cells, and are marked for manual
  * review. No duration is invented and drafts are never read.
+ *
+ * Smart Auto-Confirmation V1 additions:
+ *   - Add-on whose minutes are not approved (duration unknown) on an otherwise
+ *     approved car: a PENDING request holds the known minimum (approved
+ *     package + approved add-ons + buffers) instead of the whole day, and is
+ *     reviewed manually (addon_duration_unknown). Its confirmation, an admin
+ *     creation, and any confirmed booking stay conservative: until the end of
+ *     the day, unless the owner set a duration (adjustment below). The unknown
+ *     add-on is never counted as zero: the booking is never auto-confirmed.
+ *   - Owner duration adjustment (booking.durationAdjustment): replaces the
+ *     service minutes for that booking's unchanged service. Applied only
+ *     through booking-duration-adjustment.js, which revalidates capacity under
+ *     the day lock first. Source owner_adjusted; never auto-confirmed.
+ *   - The manual-confirmation flag of an add-on (manualReview) changes
+ *     eligibility only, never the duration.
  */
 
 const crypto = require('crypto');
@@ -67,6 +82,8 @@ const SHADOW_BUDGET_MS = 1500;
 
 const SOURCE = Object.freeze({
   OWNER_APPROVED: 'owner_approved',
+  OWNER_APPROVED_MINIMUM: 'owner_approved_minimum',
+  OWNER_ADJUSTED: 'owner_adjusted',
   EXISTING_CERAMIC: 'existing_ceramic_policy',
   EXISTING_RV: 'existing_rv_estimate',
   UNKNOWN_UNTIL_DAY_END: 'unknown_until_day_end',
@@ -78,7 +95,12 @@ const MANUAL = Object.freeze({
   UNSUPPORTED: 'unsupported_category',
   NOT_APPROVED: 'duration_not_approved',
   COMMERCIAL: 'commercial_vehicle',
+  ADDON_UNKNOWN: 'addon_duration_unknown',
+  ADDON_REVIEW: 'addon_manual_review',
+  ADJUSTED: 'owner_adjusted',
 });
+
+const ADJUSTMENT_SCHEMA_VERSION = 1;
 
 /* ------------------------------------------------------------------ gate */
 
@@ -178,7 +200,8 @@ function assessConfiguration(doc) {
   if (!nonNull(c.travelBufferMinutes)) blockers.push('travel_buffer_not_approved');
   if (!nonNull(c.simultaneousTeams)) blockers.push('teams_not_approved');
   if (!nonNull(c.multiVehicle)) blockers.push('multi_vehicle_policy_not_approved');
-  if (!nonNull(c.parallelAddons)) blockers.push('parallel_addon_policy_not_approved');
+  // parallelAddons left undecided is not a blocker: every add-on is then
+  // counted in full (never zero), which is the conservative duration.
   // Daily limits are not enforced by V1. A configured limit that would be
   // silently ignored blocks enforcement instead.
   if (nonNull(c.maxDailyJobs)) blockers.push('max_daily_jobs_not_supported_in_v1');
@@ -224,6 +247,7 @@ function classify(resolution) {
   if (rows.some((r) => r.source === SOURCE.EXISTING_CERAMIC)) return { kind: 'manual_existing', manual: MANUAL.CERAMIC };
   if (rows.some((r) => r.source === SOURCE.EXISTING_RV)) return { kind: 'manual_existing', manual: MANUAL.RV };
   if (resolution && resolution.status === 'complete' && resolution.autoConfirmEligible === true) return { kind: 'approved', manual: null };
+  if (resolution && resolution.partial === true && Number.isFinite(resolution.knownServiceMinutes)) return { kind: 'partial', manual: MANUAL.ADDON_UNKNOWN };
   const commercial = rows.some((r) => ['commercial', 'fleet'].includes(String(r.category || '')) || String(r.classId || '').startsWith('cv_'));
   const unsupported = rows.some((r) => r.source === 'unsupported');
   return {
@@ -233,13 +257,39 @@ function classify(resolution) {
 }
 
 function snapshotDurations(snap) {
-  if (!snap || snap.source !== SOURCE.OWNER_APPROVED) return null;
+  if (!snap || (snap.source !== SOURCE.OWNER_APPROVED && snap.source !== SOURCE.OWNER_ADJUSTED)) return null;
   const s = Number(snap.serviceMinutes);
   const p = Number(snap.prepCleanupMinutes);
   const t = Number(snap.travelBufferMinutes);
   if (![s, p, t].every((n) => Number.isFinite(n) && n >= 0) || s <= 0) return null;
-  return { serviceMinutes: s, prepCleanupMinutes: p, travelBufferMinutes: t, approvalVersion: snap.approvalVersion ?? null, configFingerprint: snap.configFingerprint || null, vehicles: snap.vehicles || [] };
+  return { serviceMinutes: s, prepCleanupMinutes: p, travelBufferMinutes: t, approvalVersion: snap.approvalVersion ?? null, configFingerprint: snap.configFingerprint || null, vehicles: snap.vehicles || [], source: snap.source };
 }
+
+/**
+ * The owner's duration adjustment for this booking, when it still applies:
+ * same schema, whole minutes in range, and recorded for the CURRENT service
+ * inputs (a later package / vehicle / add-on change voids it).
+ */
+function validAdjustment(booking, fingerprint) {
+  const adj = booking && booking.durationAdjustment;
+  if (!adj || typeof adj !== 'object' || adj.schemaVersion !== ADJUSTMENT_SCHEMA_VERSION) return null;
+  const m = adj.serviceMinutes;
+  if (!Number.isInteger(m) || m < 15 || m > 1440) return null;
+  if (adj.inputsFingerprint !== fingerprint) return null;
+  return adj;
+}
+
+/** A booking that is (or is becoming) a confirmed appointment. */
+function confirmedLike(booking) {
+  try {
+    return engine().commitmentOfBooking(booking) === 'confirmed';
+  } catch {
+    return false;
+  }
+}
+
+/** Reasons that plan a confirmed occupancy: an unknown add-on stays conservative there. */
+const CONSERVATIVE_REASONS = new Set(['confirm', 'admin_create']);
 
 function legacyCellsOf(legacy, date) {
   if (!legacy || !legacy.ok) return [];
@@ -296,6 +346,8 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
     ? CE.resolveOperationalDuration(ctx.doc, { vehicles: bookingVehicles(booking), date: parts.iso })
     : { status: 'incomplete', vehicles: [], missing: [{ path: 'approved', reason: 'no_configuration' }], autoConfirmEligible: false };
   let klass = classify(resolution);
+  const adjustment = klass.kind === 'manual_existing' ? null : validAdjustment(booking, fingerprint);
+  const conservative = CONSERVATIVE_REASONS.has(String(reason || '')) || confirmedLike(booking);
   const capacity = ctx && ctx.capacity ? ctx.capacity : null;
   const workday = capacity
     ? { startMinutes: timeToMinutes(capacity.workdayStart), endMinutes: timeToMinutes(capacity.workdayEnd) }
@@ -303,28 +355,47 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
 
   // Durations: current approval, or the unchanged service's snapshot, whichever is longer.
   let chosen = null;
-  if (klass.kind === 'approved') {
-    chosen = {
-      serviceMinutes: resolution.serviceMinutes,
-      prepCleanupMinutes: resolution.buffers.prepCleanupMinutes,
-      travelBufferMinutes: resolution.buffers.travelBufferMinutes,
-      approvalVersion: resolution.approvalVersion,
-      configFingerprint: resolution.configFingerprint,
-      vehicles: resolution.vehicles,
-    };
+  const buffers = (resolution && resolution.buffers && nonNull(resolution.buffers.prepCleanupMinutes) && nonNull(resolution.buffers.travelBufferMinutes))
+    ? resolution.buffers
+    : (prior && nonNull(prior.prepCleanupMinutes) && nonNull(prior.travelBufferMinutes)
+      ? { prepCleanupMinutes: prior.prepCleanupMinutes, travelBufferMinutes: prior.travelBufferMinutes } : null);
+  const fromResolution = (serviceMinutes) => ({
+    serviceMinutes,
+    prepCleanupMinutes: buffers.prepCleanupMinutes,
+    travelBufferMinutes: buffers.travelBufferMinutes,
+    approvalVersion: resolution.approvalVersion ?? (prior ? prior.approvalVersion ?? null : null),
+    configFingerprint: resolution.configFingerprint || (prior ? prior.configFingerprint || null : null),
+    vehicles: resolution.vehicles || [],
+  });
+  let adjustmentUsed = false;
+  if (adjustment && buffers) {
+    // The owner set this booking's service minutes (revalidated when set).
+    chosen = fromResolution(adjustment.serviceMinutes);
+    klass = { kind: 'adjusted', manual: MANUAL.ADJUSTED };
+    adjustmentUsed = true;
+  } else if (klass.kind === 'approved') {
+    chosen = fromResolution(resolution.serviceMinutes);
+  } else if (klass.kind === 'partial') {
+    if (conservative || !buffers) {
+      // A confirmed job whose add-on time is unknown: never a false opening.
+      klass = { kind: 'until_day_end', manual: MANUAL.ADDON_UNKNOWN };
+    } else {
+      chosen = fromResolution(resolution.knownServiceMinutes);
+    }
   }
   // The stored snapshot is a floor for every operation except an explicit,
-  // revalidated service change (which records the replaced snapshot): a
-  // confirmation or a move never shortens a reservation, even when the
-  // service inputs changed while enforcement was off.
-  const kept = prior && reuseSnapshot && (priorSameInputs || reason !== 'service_change') ? snapshotDurations(prior) : null;
+  // revalidated service change (which records the replaced snapshot) and an
+  // owner duration adjustment (revalidated under the lock before it is
+  // stored): a confirmation or a move never shortens a reservation, even when
+  // the service inputs changed while enforcement was off.
+  const kept = prior && reuseSnapshot && reason !== 'duration_adjustment' && (priorSameInputs || reason !== 'service_change') ? snapshotDurations(prior) : null;
   let keptSnapshot = false;
-  if (kept) {
+  if (kept && klass.kind !== 'manual_existing') {
     const occ = (d) => d.serviceMinutes + d.prepCleanupMinutes + d.travelBufferMinutes;
     if (!chosen || occ(kept) > occ(chosen)) {
       chosen = kept;
       keptSnapshot = true;
-      klass = { kind: 'approved', manual: null };
+      klass = kept.source === SOURCE.OWNER_ADJUSTED ? { kind: 'adjusted', manual: MANUAL.ADJUSTED } : { kind: 'approved', manual: null };
     }
   }
 
@@ -339,8 +410,9 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
     cells = legacyCells.slice();
     appointmentSchedule = legacy.appointmentSchedule;
     enforced = false;
-  } else if (klass.kind === 'approved') {
-    source = SOURCE.OWNER_APPROVED;
+  } else if (klass.kind === 'approved' || klass.kind === 'adjusted' || klass.kind === 'partial') {
+    source = klass.kind === 'adjusted' ? SOURCE.OWNER_ADJUSTED
+      : (klass.kind === 'partial' ? SOURCE.OWNER_APPROVED_MINIMUM : SOURCE.OWNER_APPROVED);
     const completion = start + chosen.serviceMinutes + chosen.prepCleanupMinutes;
     const end = completion + chosen.travelBufferMinutes;
     if (workday.startMinutes === null || workday.endMinutes === null) return failure('duration_configuration_incomplete', 503);
@@ -391,8 +463,15 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
     workday,
     cells,
     legacyCells,
-    manualReview: klass.manual,
-    autoConfirmEligible: source === SOURCE.OWNER_APPROVED && !keptSnapshot && resolution.autoConfirmEligible === true,
+    manualReview: klass.manual || (source === SOURCE.OWNER_APPROVED && resolution.manualReviewRequired ? MANUAL.ADDON_REVIEW : null),
+    // Duration prerequisite for automatic confirmation: an exact, current,
+    // owner-approved interval with no add-on needing review. Never for a kept
+    // snapshot, a known minimum, an adjustment or an unknown duration.
+    autoConfirmEligible: source === SOURCE.OWNER_APPROVED && !keptSnapshot && !adjustmentUsed
+      && resolution.autoConfirmEligible === true && !resolution.manualReviewRequired,
+    unknownAddons: Array.isArray(resolution.unknownAddons) ? resolution.unknownAddons.slice(0, 40) : [],
+    manualReviewAddons: Array.isArray(resolution.manualReviewAddons) ? resolution.manualReviewAddons.slice(0, 40) : [],
+    adjustment: adjustmentUsed ? { serviceMinutes: adjustment.serviceMinutes, baseMinutes: adjustment.baseMinutes ?? null, by: adjustment.by || null, at: adjustment.at || null } : null,
     keptPreviousSnapshot: keptSnapshot,
     missing: Array.isArray(resolution.missing) ? resolution.missing.slice(0, 20).map((m) => ({ path: m.path, reason: m.reason })) : [],
     computedAt: nowIso,
@@ -646,18 +725,71 @@ async function revalidateServiceChange({ current, next, env = process.env, deps 
   return { ok: true, booking: updated, compensate: reserved.compensate || null };
 }
 
-/* ------------------------------------------------- auto-confirm (future) */
+/**
+ * A pending request with unknown add-on minutes holds only its known minimum
+ * (owner_approved_minimum). If it is confirmed while duration enforcement is
+ * NOT re-planning the confirmation (gate rolled back to shadow / off), it must
+ * still become conservative: from its start to the end of the day, like an
+ * enforced confirmation. Returns the fields to store (schedule + snapshot), or
+ * null when the booking does not carry a known-minimum snapshot. Pure.
+ */
+function conservativeConfirmFields(booking, nowIso = new Date().toISOString()) {
+  const snap = booking && booking.durationSnapshot;
+  if (!snap || snap.schemaVersion !== SNAPSHOT_SCHEMA_VERSION || snap.source !== SOURCE.OWNER_APPROVED_MINIMUM) return null;
+  const parts = availability.isoDateParts(booking.preferredDate);
+  const time = Schedule.normalizePreferredTime(booking.preferredTime);
+  const start = slotMinutes(time);
+  if (!parts || !time || start === null) return null;
+  const existing = (booking.appointmentSchedule && Array.isArray(booking.appointmentSchedule.days) ? booking.appointmentSchedule.days : [])
+    .filter((d) => d && d.date === parts.iso).flatMap((d) => d.slots || []);
+  const dayCells = availability.KNOWN_OPERATIONAL_SLOTS.filter((c) => { const m = slotMinutes(c); return m !== null && m >= start; });
+  const cells = sortCells([...dayCells, ...existing]);
+  const history = (Array.isArray(snap.history) ? snap.history.slice() : []).concat([{
+    source: snap.source,
+    approvalVersion: snap.approvalVersion ?? null,
+    occupiedMinutes: snap.occupiedMinutes ?? null,
+    inputsFingerprint: snap.inputsFingerprint || null,
+    date: snap.interval ? snap.interval.date : null,
+    startTime: snap.interval ? snap.interval.startTime : null,
+    cells: Array.isArray(snap.cells) ? snap.cells.slice() : [],
+    computedAt: snap.computedAt || null,
+    replacedAt: nowIso,
+    replacedFor: 'confirm',
+  }]).slice(-MAX_HISTORY);
+  const dayEnd = snap.workday && Number.isFinite(snap.workday.endMinutes) ? Math.max(snap.workday.endMinutes, start) : null;
+  return {
+    appointmentSchedule: { multiDay: false, extendedAppointment: false, durationEnforced: true, days: [{ date: parts.iso, slots: cells }], message: null },
+    durationSnapshot: {
+      ...snap,
+      enforced: true,
+      source: SOURCE.UNKNOWN_UNTIL_DAY_END,
+      cells,
+      interval: { ...(snap.interval || {}), date: parts.iso, startTime: time, startMinutes: start, completionMinutes: null, occupiedEndMinutes: dayEnd },
+      manualReview: snap.manualReview || MANUAL.ADDON_UNKNOWN,
+      autoConfirmEligible: false,
+      keptPreviousSnapshot: false,
+      computedAt: nowIso,
+      computedFor: 'confirm_without_duration_plan',
+      history,
+    },
+  };
+}
+
+/* ----------------------------------------------------- auto-confirmation */
 
 /**
- * Day-level prerequisite for a future Smart Auto-Confirmation (not
- * implemented): a day with any operational occupant whose duration is not an
- * exact, owner-approved interval (legacy recorded duration, unknown duration,
- * orphan hold, ceramic / RV policy) is never eligible.
+ * Day-level prerequisite for Smart Auto-Confirmation: a day with any
+ * operational occupant whose duration is not an exact, owner-decided interval
+ * (legacy recorded duration, unknown duration, orphan hold, ceramic / RV
+ * policy) is never eligible. An owner adjustment is an exact owner decision.
  */
-function dayAutoConfirmEligibility(occupancy) {
+function dayAutoConfirmEligibility(occupancy, { excludeId = null } = {}) {
   if (!occupancy || occupancy.ok !== true) return { eligible: false, reason: 'occupancy_unreadable' };
-  const ops = (occupancy.occupants || []).filter((o) => ['confirmed', 'offer_hold', 'unknown'].includes(o.commitment));
-  const unresolved = ops.filter((o) => !(o.source === 'engine_record' || (o.source === 'duration_snapshot' && o.durationSource === SOURCE.OWNER_APPROVED)));
+  const ops = (occupancy.occupants || []).filter((o) => ['confirmed', 'offer_hold', 'unknown'].includes(o.commitment)
+    && !(excludeId && String(o.bookingId || o.id || '') === String(excludeId)));
+  const exact = (o) => o.source === 'engine_record'
+    || (o.source === 'duration_snapshot' && (o.durationSource === SOURCE.OWNER_APPROVED || o.durationSource === SOURCE.OWNER_ADJUSTED));
+  const unresolved = ops.filter((o) => !exact(o));
   if (unresolved.length) return { eligible: false, reason: 'unresolved_legacy_occupancy', unresolved: unresolved.length };
   return { eligible: true, reason: null };
 }
@@ -667,6 +799,9 @@ module.exports = {
   SOURCE,
   MANUAL,
   SNAPSHOT_SCHEMA_VERSION,
+  ADJUSTMENT_SCHEMA_VERSION,
+  validAdjustment,
+  conservativeConfirmFields,
   durationMode,
   inputsFingerprint: canonicalInputsFingerprint,
   rawInputsFingerprint: inputsFingerprint,

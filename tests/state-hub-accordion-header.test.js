@@ -303,6 +303,11 @@ test('no Netlify Function files changed in this UX scope', () => {
     'netlify/functions/admin-auth.js',
     'netlify/functions/ai-chat.js',
     'netlify/lib/duration-enforcement.js',
+    // Smart Auto-Confirmation V1 (gated, off by default).
+    'netlify/lib/auto-confirmation.js',
+    'netlify/lib/request-expiry.js',
+    'netlify/lib/booking-duration-adjustment.js',
+    'netlify/functions/request-expiry-sweep.js',
     'netlify/functions/submit-booking.js',
     'netlify/functions/create-setup-intent.js',
     'netlify/functions/revenue-event.js',

@@ -155,13 +155,41 @@
       <div class="bp-form" id="policy-form"></div>
       <h3 style="font-size:.9rem;margin:16px 0 8px">Confirmation mode</h3>
       <div class="bp-modes" id="mode-options"></div>
-      <p class="muted" style="font-size:.78rem">Automatic confirmation (instant / hybrid) also needs approved eligibility criteria and service durations. Until then every request is confirmed by you.</p>
+      <p class="muted" style="font-size:.78rem">Automatic confirmation runs only when its deployment gate is set to enforce (which needs atomic request capacity, confirmed capacity and duration enforcement) AND the emergency switch below reads "running". Until then every request is confirmed by you.</p>
     </section>
 
     <section class="panel" id="gates" aria-labelledby="gates-title">
       <h2 id="gates-title" style="margin-top:0;font-size:1rem">Runtime gates (read-only)</h2>
       <p class="muted" style="font-size:.82rem;margin-top:0">What is active right now. Changed only by a deployment setting after the safety dependencies are in place.</p>
       <table class="bp-gates"><thead><tr><th>Gate</th><th>State</th><th>Blocked by</th></tr></thead><tbody id="gates-body"></tbody></table>
+    </section>
+
+    <section class="panel" id="auto-confirm" aria-labelledby="ac-title">
+      <h2 id="ac-title" style="margin-top:0;font-size:1rem">Automatic confirmation — emergency switch</h2>
+      <p class="muted" style="font-size:.82rem;margin-top:0">Pausing stops new automatic confirmations immediately, without a deployment. Existing appointments, reservations and capacity protection are not changed. If the switch cannot be read, every request waits for you.</p>
+      <p style="margin:.4rem 0"><span class="bp-pill off" id="ac-state">unknown</span> <span class="muted" id="ac-effective" style="font-size:.82rem"></span></p>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button type="button" id="btn-ac-pause">Pause automatic confirmation now</button>
+      </div>
+      <details style="margin-top:8px">
+        <summary>Resume automatic confirmation</summary>
+        <label style="display:block;margin:6px 0;font-size:.85rem"><input type="checkbox" id="ac-ack"> <span id="ac-ack-text"></span></label>
+        <button type="button" class="secondary" id="btn-ac-resume" disabled>Resume</button>
+      </details>
+      <p class="muted" id="ac-msg" style="font-size:.82rem" role="status"></p>
+    </section>
+
+    <section class="panel" id="duration-adjust" aria-labelledby="da-title">
+      <h2 id="da-title" style="margin-top:0;font-size:1rem">Adjust one booking's duration</h2>
+      <p class="muted" style="font-size:.82rem;margin-top:0">For a request with an add-on whose time cannot be predicted, or a job you know needs a different time. Works only while duration enforcement is active, within the limits approved in Service durations. The new time is checked against every other booking before anything is saved; a shorter time frees the rest of the window only after it is saved. Adjusted bookings are always confirmed by you.</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <label style="font-size:.85rem">Booking ID<br><input type="text" id="da-id" autocomplete="off" maxlength="64"></label>
+        <label style="font-size:.85rem">Service minutes (on site)<br><input type="number" id="da-minutes" min="15" max="1440" step="1" inputmode="numeric"></label>
+        <label style="font-size:.85rem">Note<br><input type="text" id="da-note" maxlength="200"></label>
+        <button type="button" class="secondary" id="btn-da-preview">Preview</button>
+        <button type="button" id="btn-da-apply" disabled>Apply</button>
+      </div>
+      <div class="muted" id="da-result" style="font-size:.85rem;margin-top:6px" role="status"></div>
     </section>
 
     <section class="panel" id="dates" aria-labelledby="dates-title">
@@ -194,7 +222,8 @@
       requestCapacity: 'Atomic request capacity (checkout)',
       confirmedCapacity: 'Confirmed appointment capacity',
       alternativeOffers: 'Alternative appointment offers',
-      autoConfirmation: 'Automatic confirmation'
+      autoConfirmation: 'Automatic confirmation',
+      requestExpiry: 'Pending request expiry'
     };
     var state = { data: null, working: null, busy: false, review: null };
 
@@ -320,7 +349,7 @@
       var g = state.data.runtimeGates || {};
       el('gates-body').innerHTML = Object.keys(GATE_NAMES).map(function (k) {
         var gate = g[k] || {};
-        var eff = k === 'requestCapacity' ? gate.effective : (gate.effective ? 'on' : 'off');
+        var eff = typeof gate.effective === 'string' ? gate.effective : (gate.effective ? 'on' : 'off');
         var on = eff && eff !== 'off';
         return '<tr data-gate="' + k + '"><td>' + esc(GATE_NAMES[k]) + '<div class="muted" style="font-size:.72rem">' + esc(gate.env || '') + '</div></td><td><span class="bp-pill ' + (on ? 'on' : 'off') + '">' + esc(eff || 'off') + '</span></td><td>' + esc((gate.blockers || []).join(', ') || '—') + '</td></tr>';
       }).join('');
@@ -450,6 +479,78 @@
 
     /* -------------------------------------------------------------- boot */
 
+    /* ------------------------------------------ automatic confirmation */
+
+    var ac = { data: null };
+    function renderAutoConfirm(d) {
+      ac.data = d || null;
+      var pill = el('ac-state');
+      if (!d) {
+        pill.textContent = 'unavailable';
+        pill.className = 'bp-pill off';
+        el('ac-effective').textContent = 'The switch could not be read. Automatic confirmation is treated as paused.';
+        el('btn-ac-resume').disabled = true;
+        return;
+      }
+      pill.textContent = d.verified ? d.state : 'paused (unverified)';
+      pill.className = 'bp-pill ' + (d.effective ? 'on' : 'off');
+      el('ac-effective').textContent = d.effective
+        ? 'Eligible requests are confirmed automatically.'
+        : 'Automatic confirmation is not running' + (d.gate && d.gate.effective !== 'enforce' ? ' (deployment gate: ' + d.gate.effective + ')' : '') + '. Every request waits for you.';
+      el('ac-ack-text').textContent = d.resumeAcknowledgement || '';
+      el('btn-ac-resume').disabled = !el('ac-ack').checked || d.state === 'running';
+    }
+    async function loadAutoConfirm() {
+      var r = await call('get_auto_confirmation_control', {});
+      renderAutoConfirm(r.status === 200 && r.data.ok ? r.data.autoConfirmation : null);
+    }
+    async function pauseAutoConfirm() {
+      el('btn-ac-pause').disabled = true;
+      var r = await call('pause_auto_confirmation', {});
+      el('btn-ac-pause').disabled = false;
+      if (r.status === 200 && r.data.ok) { renderAutoConfirm(r.data.autoConfirmation); el('ac-msg').textContent = 'Paused. New requests wait for you.'; }
+      else el('ac-msg').textContent = (r.data && r.data.userMessage) || 'The pause was not saved. Try again now.';
+    }
+    async function resumeAutoConfirm() {
+      if (!ac.data || !el('ac-ack').checked) return;
+      el('btn-ac-resume').disabled = true;
+      var r = await call('resume_auto_confirmation', { expectedRevision: ac.data.revision, acknowledgement: ac.data.resumeAcknowledgement });
+      if (r.status === 200 && r.data.ok) { el('ac-ack').checked = false; renderAutoConfirm(r.data.autoConfirmation); el('ac-msg').textContent = 'Resumed.'; }
+      else { el('ac-msg').textContent = (r.data && r.data.userMessage) || 'Nothing was changed. Reload and try again.'; renderAutoConfirm(ac.data); }
+    }
+
+    /* -------------------------------------------- duration adjustment */
+
+    var da = { previewed: null };
+    function daValues() {
+      return { bookingId: el('da-id').value.trim(), serviceMinutes: Math.floor(Number(el('da-minutes').value)), note: el('da-note').value.trim() };
+    }
+    function daKey(v) { return v.bookingId + '|' + v.serviceMinutes; }
+    function daShow(r, applied) {
+      if (r.status === 200 && r.data.ok) {
+        var p = r.data.preview || {};
+        el('da-result').textContent = (applied ? 'Applied. ' : 'Preview: ') + p.date + ' · base ' + p.baseMinutes + ' min → ' + p.serviceMinutes + ' min (' + p.occupiedMinutes + ' min with buffers) · windows ' + (p.cellsBefore || []).join(', ') + ' → ' + (p.cellsAfter || []).join(', ');
+        return true;
+      }
+      el('da-result').textContent = (r.data && r.data.userMessage) || ('Nothing was changed (' + ((r.data && r.data.error) || r.status) + ').');
+      return false;
+    }
+    async function previewAdjustment() {
+      var v = daValues();
+      da.previewed = null;
+      el('btn-da-apply').disabled = true;
+      var r = await call('preview_duration_adjustment', v);
+      if (daShow(r, false)) { da.previewed = daKey(v); el('btn-da-apply').disabled = false; }
+    }
+    async function applyAdjustment() {
+      var v = daValues();
+      if (da.previewed !== daKey(v)) { el('btn-da-apply').disabled = true; el('da-result').textContent = 'Preview again: the values changed.'; return; }
+      el('btn-da-apply').disabled = true;
+      var r = await call('apply_duration_adjustment', v);
+      daShow(r, true);
+      da.previewed = null;
+    }
+
     async function load() {
       setBusy(true);
       var r = await call('get_booking_policy', {});
@@ -458,6 +559,7 @@
       if (r.status !== 200 || !r.data.ok) { setStatus(r.data.userMessage || 'The booking policy could not be read. Nothing is shown.', 'bad'); return; }
       el('bp-app').hidden = false;
       adopt(r.data.bookingPolicy);
+      loadAutoConfirm();
     }
 
     function onEdit(e) {
@@ -491,6 +593,12 @@
       el('btn-undo').addEventListener('click', function () { adopt(state.data); setStatus('Unsaved edits undone.'); });
       el('btn-reload').addEventListener('click', function () { if (isDirty() && state.data && (state.data.draft || state.data.approved) && !window.confirm('Discard your unsaved edits and reload?')) return; load(); });
       el('btn-reload-latest').addEventListener('click', function () { load(); });
+      el('btn-ac-pause').addEventListener('click', pauseAutoConfirm);
+      el('btn-ac-resume').addEventListener('click', resumeAutoConfirm);
+      el('ac-ack').addEventListener('change', function () { renderAutoConfirm(ac.data); });
+      el('btn-da-preview').addEventListener('click', previewAdjustment);
+      el('btn-da-apply').addEventListener('click', applyAdjustment);
+      ['da-id', 'da-minutes'].forEach(function (id) { el(id).addEventListener('input', function () { el('btn-da-apply').disabled = true; }); });
       window.addEventListener('beforeunload', function (e) { if (state.data && (state.data.draft || state.data.approved) && isDirty()) { e.preventDefault(); e.returnValue = ''; } });
       load();
     }

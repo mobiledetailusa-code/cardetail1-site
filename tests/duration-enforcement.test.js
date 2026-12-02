@@ -119,7 +119,8 @@ describe('minimum owner-approved configuration', () => {
     doc.approved.packages = { full: {} };
     assert.deepEqual(DE.assessConfiguration(doc).blockers.sort(), [
       'max_daily_jobs_not_supported_in_v1', 'max_daily_service_minutes_not_supported_in_v1', 'multi_vehicle_policy_not_approved',
-      'no_approved_package_duration', 'parallel_addon_policy_not_approved', 'prep_cleanup_buffer_not_approved',
+      // parallelAddons left undecided is not a blocker (Smart Auto-Confirmation V1): add-ons are counted in full.
+      'no_approved_package_duration', 'prep_cleanup_buffer_not_approved',
       'teams_not_approved', 'travel_buffer_not_approved', 'working_hours_not_approved',
     ].sort());
   });

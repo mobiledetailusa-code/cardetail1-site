@@ -69,6 +69,7 @@ async function confirmBookingTransition({
   by = 'admin',
   extraPatch = null,
   env = process.env,
+  guard = null,
   deps = {},
 } = {}) {
   const id = String(bookingId || '').trim();
@@ -84,12 +85,22 @@ async function confirmBookingTransition({
   const result = await protect({
     bookingId: id,
     env,
-    run: (durationPatch) => casConfirm({
-      id,
-      now,
-      by,
-      extraPatch: durationPatch ? { ...(extraPatch && typeof extraPatch === 'object' ? extraPatch : {}), ...durationPatch } : extraPatch,
-    }),
+    run: async (durationPatch) => {
+      // Automatic confirmation passes a guard that re-checks, inside the day
+      // lock and right before the CAS, the emergency switch and eligibility.
+      // A refusal changes nothing (the protector restores this booking's keys).
+      if (typeof guard === 'function') {
+        let g;
+        try { g = await guard(durationPatch || null); } catch { g = { ok: false, error: 'auto_confirm_guard_failed' }; }
+        if (!g || g.ok !== true) return { ok: false, error: (g && g.error) || 'auto_confirm_declined', statusCode: 409, declined: true, reasons: (g && g.reasons) || [] };
+      }
+      return casConfirm({
+        id,
+        now,
+        by,
+        extraPatch: durationPatch ? { ...(extraPatch && typeof extraPatch === 'object' ? extraPatch : {}), ...durationPatch } : extraPatch,
+      });
+    },
   });
   // Revenue is emitted only for a booking that is confirmed (never on failure).
   if (result && result.ok && result.booking) await settleConfirmationAnalytics(result.booking);
@@ -129,7 +140,17 @@ async function casConfirm({ id, now, by, extraPatch }) {
         booking,
       };
     }
+    // A request that expired (request-expiry.js) released its window; it is
+    // never confirmed back silently. Other cancellations keep their behavior.
+    if (String(booking.appointmentStatus || '').toLowerCase() === 'canceled' && booking.cancellationReason === 'request_expired') {
+      return { ok: false, error: 'request_expired', statusCode: 409 };
+    }
 
+    // A request holding only its known minimum (unknown add-on minutes) is
+    // never confirmed at that minimum: without a duration plan from the
+    // capacity protector it becomes conservative (until the end of the day).
+    const durationPlanned = !!(extraPatch && typeof extraPatch === 'object' && extraPatch.durationSnapshot);
+    const conservative = durationPlanned ? null : require('./duration-enforcement').conservativeConfirmFields(booking, now);
     // confirmedAt is written exactly once by the winning transition.
     const confirmedAt = booking.confirmedAt || now;
     const confirmationEventId = booking.confirmationEventId || `confirmed:${id}:${confirmedAt}`;
@@ -137,6 +158,7 @@ async function casConfirm({ id, now, by, extraPatch }) {
     const next = {
       ...booking,
       ...(extraPatch && typeof extraPatch === 'object' ? extraPatch : {}),
+      ...(conservative || {}),
       ...portalReleasePatch(now),
       jobStatus: 'confirmed',
       appointmentStatus: 'confirmed',
@@ -250,9 +272,22 @@ async function confirmAppointment({
   prisma,
   env,
   notifyOnIdempotent = false,
+  extraPatch = null,
+  guard = null,
+  notifyAdmin = false,
+  transitionEnv = null,
   deps = {},
 } = {}) {
-  const transition = await (deps.transition || confirmBookingTransition)({ bookingId, now, by });
+  const transition = await (deps.transition || confirmBookingTransition)({
+    bookingId,
+    now,
+    by,
+    ...(extraPatch ? { extraPatch } : {}),
+    ...(guard ? { guard } : {}),
+    // Only the automatic path names the gate environment explicitly; staff
+    // confirmations keep resolving gates from the deployment as before.
+    ...(transitionEnv ? { env: transitionEnv } : {}),
+  });
   if (!transition.ok) {
     return {
       ok: false,
@@ -282,6 +317,7 @@ async function confirmAppointment({
         source,
         prisma,
         env,
+        ...(notifyAdmin === true ? { notifyAdmin: true } : {}),
       }) || booking;
     } catch (err) {
       noticeError = String(err && err.message || err).slice(0, 80);

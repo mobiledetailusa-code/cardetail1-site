@@ -1835,6 +1835,11 @@ exports.handler = async (event) => {
       }
 
       b.notificationsClaimedAt = new Date().toISOString();
+      // Pending-request validity (CD1_REQUEST_EXPIRY=enforce only; off and
+      // shadow stamp nothing). Never blocks the booking.
+      try {
+        Object.assign(b, await require('../lib/request-expiry').stampFields());
+      } catch { /* unstamped requests never expire */ }
       let stored = { saved: false };
       try {
         const meta = await readBookingMeta(store, rawDraftId);
@@ -1884,6 +1889,32 @@ exports.handler = async (event) => {
       } catch (e) {
         console.warn('[submit-booking] transactional notify failed:', e.message);
       }
+      // Smart Auto-Confirmation (CD1_AUTO_CONFIRMATION, off by default). The
+      // request is already stored and acknowledged; this only ever moves it
+      // forward through the authoritative confirmation. Failure → stays pending.
+      try {
+        const AutoConfirm = require('../lib/auto-confirmation');
+        if (AutoConfirm.autoConfirmMode() !== 'off') {
+          const auto = await AutoConfirm.attemptAutoConfirmation({ bookingId: b.id, event });
+          // The response states what is PERSISTED, whatever the attempt
+          // reported (an ambiguous outcome can still have confirmed it).
+          const c = auto && auto.attempted
+            ? await store.get(b.id, { type: 'json', consistency: 'strong' }).catch(() => null)
+            : null;
+          if (c && c.appointmentStatus) {
+            withDelivery = {
+              ...withDelivery,
+              appointmentStatus: c.appointmentStatus,
+              jobStatus: c.jobStatus,
+              status: c.status,
+              confirmedAt: c.confirmedAt,
+              confirmationSource: c.confirmationSource,
+              bookingVersion: c.bookingVersion,
+              durationSnapshot: c.durationSnapshot,
+            };
+          }
+        }
+      } catch { /* the request stays pending for a person */ }
       console.log('[submit-booking] finalize ok', {
         draftBookingId: b.id,
         setupIntentIdPrefix: siIdPrefix(b.setupIntentId),

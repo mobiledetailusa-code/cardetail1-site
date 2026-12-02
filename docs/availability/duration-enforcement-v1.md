@@ -129,7 +129,7 @@ There are two stores: the booking record (Blobs `cd1-bookings`) and the occupanc
 1. `workdayStart` and `workdayEnd`.
 2. `prepCleanupMinutes` and `travelBufferMinutes` (0 is valid).
 3. `simultaneousTeams` (V1 schedules one team regardless of the value).
-4. `multiVehicle` and `parallelAddons`.
+4. `multiVehicle`. (`parallelAddons` may stay undecided since Smart Auto-Confirmation V1: every add-on is then counted in full. See `smart-auto-confirmation-v1.md`.)
 5. At least one package × size duration.
 6. `maxDailyJobs` and `maxDailyServiceMinutes` left **empty**. V1 does not enforce daily limits, so a configured limit blocks enforcement instead of being silently ignored.
 

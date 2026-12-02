@@ -184,7 +184,8 @@ describe('runtime gates', () => {
   it('everything is off by default and there is no administrative activation', () => {
     const g = Gates.resolveRuntimeGates({});
     assert.equal(g.requestCapacity.effective, 'off');
-    for (const k of ['confirmedCapacity', 'alternativeOffers', 'autoConfirmation']) assert.equal(g[k].effective, false, k);
+    for (const k of ['confirmedCapacity', 'alternativeOffers']) assert.equal(g[k].effective, false, k);
+    for (const k of ['autoConfirmation', 'requestExpiry']) assert.equal(g[k].effective, 'off', k);
     assert.equal(g.adminActivationAvailable, false);
     assert.equal(g.historicalAutoConfirmFlag.read, false);
   });
@@ -200,13 +201,15 @@ describe('runtime gates', () => {
     assert.ok(noDb.requestCapacity.blockers.includes('postgres_not_configured_requests_fail_closed'));
   });
 
-  it('confirmed capacity, offers and automatic confirmation cannot be switched on in this release', () => {
+  it('confirmed capacity alone, offers and automatic confirmation cannot be switched on without their protections', () => {
     const g = Gates.resolveRuntimeGates({ CD1_CONFIRMED_CAPACITY_ENFORCEMENT: 'on', CD1_ALTERNATIVE_OFFERS: 'true', CD1_AUTO_CONFIRMATION: '1' });
     assert.equal(g.confirmedCapacity.effective, false);
     assert.equal(g.alternativeOffers.effective, false);
-    assert.equal(g.autoConfirmation.effective, false);
-    assert.ok(g.autoConfirmation.blockers.includes('eligibility_criteria_not_approved'));
-    assert.ok(g.autoConfirmation.blockers.includes('service_durations_not_approved'));
+    assert.equal(g.autoConfirmation.effective, 'off', 'legacy truthy value is not a mode');
+    const e = Gates.resolveRuntimeGates({ CD1_AUTO_CONFIRMATION: 'enforce' });
+    assert.equal(e.autoConfirmation.effective, 'shadow');
+    assert.ok(e.autoConfirmation.blockers.includes('requires_confirmed_capacity_enforcement'));
+    assert.ok(e.autoConfirmation.blockers.includes('requires_duration_enforcement'));
   });
 
   it('approving a policy does not change any gate', async () => {
