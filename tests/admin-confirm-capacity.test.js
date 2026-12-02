@@ -113,7 +113,8 @@ describe('runtime gates: everything off by default', () => {
     assert.equal(g.requestCapacity.effective, 'off');
     assert.equal(g.confirmedCapacity.effective, false);
     assert.equal(g.alternativeOffers.effective, false);
-    assert.equal(g.autoConfirmation.effective, false);
+    assert.equal(g.autoConfirmation.effective, 'off');
+    assert.equal(g.requestExpiry.effective, 'off');
     assert.equal(g.adminActivationAvailable, false);
     assert.equal(g.historicalAutoConfirmFlag.read, false);
     assert.equal(Gates.IMPLEMENTED.confirmedCapacity, true);
@@ -127,10 +128,13 @@ describe('runtime gates: everything off by default', () => {
     assert.equal(CC.confirmedCapacityActive(ON), true);
   });
 
-  it('offers and auto-confirmation stay unimplemented even with confirmed capacity on', () => {
+  it('offers stay unimplemented; auto-confirmation ignores legacy truthy values and needs duration enforcement', () => {
     const g = Gates.resolveRuntimeGates({ ...ON, CD1_ALTERNATIVE_OFFERS: 'true', CD1_AUTO_CONFIRMATION: 'true' });
     assert.equal(g.alternativeOffers.effective, false);
-    assert.equal(g.autoConfirmation.effective, false);
+    assert.equal(g.autoConfirmation.effective, 'off');
+    const e = Gates.resolveRuntimeGates({ ...ON, CD1_AUTO_CONFIRMATION: 'enforce' });
+    assert.equal(e.autoConfirmation.effective, 'shadow');
+    assert.deepEqual(e.autoConfirmation.blockers, ['requires_duration_enforcement']);
     assert.equal(g.requestCapacity.effective, 'atomic');
   });
 });

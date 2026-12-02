@@ -612,8 +612,69 @@ async function reserveServiceChange({ previous, next, config = null, env = proce
   };
 }
 
+/* ------------------------------------------------------------------------
+ * Narrow index maintenance under the day lock (request expiry, duration
+ * adjustment). Every helper touches ONLY the named booking's own keys.
+ * ------------------------------------------------------------------------ */
+
+/** Run `work` under the day lock of `dates` (strong store). Fail closed. */
+async function withCapacityLock(dates, work) {
+  return normalizeFailure(await lockedOnce([...new Set(dates)].filter(Boolean).sort(), work));
+}
+
+/** The dates a booking (or several versions of it) occupies. */
+function bookingDates(...bookings) {
+  return datesOf(...bookings);
+}
+
+/** Delete every key this booking owns on `dates`. Call inside withCapacityLock. */
+async function releaseOwnKeys(bookingId, dates) {
+  const store = await SlotIndex.slotIndexStore();
+  const keys = await ownKeys(bookingId, dates);
+  let released = 0;
+  for (const key of keys) {
+    await store.delete(key);
+    released += 1;
+  }
+  return { ok: true, released };
+}
+
+/**
+ * Keep only the keys the stored record's span needs: delete this booking's
+ * keys outside it (a shortened span is released only after the record that
+ * names the shorter span is written). Call inside withCapacityLock.
+ */
+async function releaseOwnKeysOutside(booking, dates) {
+  const id = String((booking && (booking.id || booking.bookingId)) || '').trim();
+  const { writes } = SlotIndex.spanWritesFor({ ...booking, isDraft: false, kind: 'booking' });
+  const needed = new Set(writes.map((w) => `${w.slotDate}|${w.slotTime}`));
+  const store = await SlotIndex.slotIndexStore();
+  const keys = await ownKeys(id, dates);
+  let released = 0;
+  for (const key of keys) {
+    const e = SlotIndex.parseSlotIndexKey(key);
+    if (e && e.state === SlotIndex.STATE_BOOKED && needed.has(`${e.slotDate}|${e.slotTime}`)) continue;
+    await store.delete(key);
+    released += 1;
+  }
+  return { ok: true, released };
+}
+
+/** Re-write any missing key of the stored record's span (repair; never removes). */
+async function ensureBookedSpan(booking, { config = null, nowMs = Date.now() } = {}) {
+  const ready = await SlotIndex.bookedSpanReady(booking, nowMs);
+  if (ready.ok && ready.complete) return { ok: true, repaired: false };
+  const r = await SlotIndex.reserveBookedSpan({ ...booking, isDraft: false, kind: 'booking' }, nowMs, config ? { config } : {});
+  return r && r.ok ? { ok: true, repaired: true } : { ok: false, error: (r && r.error) || 'repair_failed' };
+}
+
 module.exports = {
   mode,
+  withCapacityLock,
+  bookingDates,
+  releaseOwnKeys,
+  releaseOwnKeysOutside,
+  ensureBookedSpan,
   reserveServiceChange,
   confirmedCapacityActive,
   protectConfirmation,

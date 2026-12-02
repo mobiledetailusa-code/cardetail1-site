@@ -195,6 +195,12 @@ function resolveVehicle(approved, vehicle, index) {
     lines: [],
     missing: [],
     parallelExcluded: [],
+    // Add-ons whose minutes are not approved (duration unknown), and add-ons
+    // the owner marked (or left undecided) for manual confirmation. The two
+    // are separate: one decides the duration, the other only eligibility.
+    unknownAddons: [],
+    manualReviewAddons: [],
+    knownMinutes: null,
     notes: [],
   };
 
@@ -256,9 +262,11 @@ function resolveVehicle(approved, vehicle, index) {
     }
     const qty = meta.perUnit ? Math.max(1, Math.min(20, Math.floor(Number(item.qty)) || 1)) : 1;
     const row = approved.addons ? approved.addons[id] : null;
+    if (!row || row.manualReview !== false) out.manualReviewAddons.push(id);
     const per = addonRowMinutes(row, classId);
     if (!nonNull(per)) {
       out.missing.push({ path: `addons.${id}`, reason: 'not_approved' });
+      out.unknownAddons.push(id);
       continue;
     }
     const minutes = per * qty;
@@ -274,6 +282,13 @@ function resolveVehicle(approved, vehicle, index) {
     if (excluded) out.parallelExcluded.push(id);
   }
   out.serviceMinutes = out.missing.length ? null : out.lines.reduce((n, l) => n + (l.counted === false ? 0 : l.minutes), 0);
+  // Known minimum: the approved package plus every add-on whose minutes are
+  // approved, when the ONLY unknowns are add-on minutes. Never an estimate of
+  // the unknown add-ons (they are not zero: the booking is reviewed manually).
+  const onlyAddonsUnknown = out.unknownAddons.length > 0 && out.missing.every((m) => m.reason === 'not_approved' && String(m.path).startsWith('addons.'));
+  if (onlyAddonsUnknown && out.lines.some((l) => l.kind === 'package')) {
+    out.knownMinutes = out.lines.reduce((n, l) => n + (l.counted === false ? 0 : l.minutes), 0);
+  }
   return out;
 }
 
@@ -322,6 +337,17 @@ function resolveOperationalDuration(doc, input = {}) {
   const complete = missing.length === 0 && serviceKnown;
   const occupiedMinutes = complete ? serviceMinutes + prep + travel : null;
   for (const r of rows) notes.push(...r.notes);
+  const unknownAddons = [...new Set(rows.flatMap((r) => r.unknownAddons || []))];
+  const manualReviewAddons = [...new Set(rows.flatMap((r) => r.manualReviewAddons || []))];
+  // Partial: everything is approved except some add-on minutes. The known
+  // minimum (package + approved add-ons, all vehicles in sequence) is a floor,
+  // never the duration of the job.
+  const otherMissing = missing.filter((m) => !(m.reason === 'not_approved' && String(m.path).startsWith('addons.')));
+  const partial = !complete && allApproved && unknownAddons.length > 0 && otherMissing.length === 0
+    && rows.every((r) => Number.isFinite(r.serviceMinutes) || Number.isFinite(r.knownMinutes));
+  const knownServiceMinutes = partial
+    ? rows.reduce((n, r) => n + (Number.isFinite(r.serviceMinutes) ? r.serviceMinutes : r.knownMinutes), 0)
+    : null;
 
   return {
     ok: true,
@@ -338,6 +364,11 @@ function resolveOperationalDuration(doc, input = {}) {
     missing,
     notes: [...new Set(notes)],
     autoConfirmEligible: complete && allApproved,
+    unknownAddons,
+    manualReviewAddons,
+    manualReviewRequired: manualReviewAddons.length > 0,
+    partial,
+    knownServiceMinutes,
     ineligibleReason: complete && allApproved ? null
       : (!allApproved ? `duration_source_${sources.filter((s) => s !== 'owner_approved').join('+') || 'unknown'}` : 'duration_not_approved'),
   };

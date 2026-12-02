@@ -385,6 +385,11 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/checkout-capacity.js',
     // Operational Duration Enforcement V1 (gated, off by default).
     'netlify/lib/duration-enforcement.js',
+    // Smart Auto-Confirmation V1 (gated, off by default).
+    'netlify/lib/auto-confirmation.js',
+    'netlify/lib/request-expiry.js',
+    'netlify/lib/booking-duration-adjustment.js',
+    'netlify/functions/request-expiry-sweep.js',
     'netlify/lib/test-isolation.js',
     'netlify/lib/appointment-offers.js',
     'netlify/lib/site-access.js',

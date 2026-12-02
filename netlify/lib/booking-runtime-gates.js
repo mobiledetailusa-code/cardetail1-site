@@ -34,8 +34,22 @@
  *                          bounded Postgres day lock on every writer);
  *                          otherwise it falls back to shadow
  *   alternativeOffers    CD1_ALTERNATIVE_OFFERS            — not implemented
- *   autoConfirmation     CD1_AUTO_CONFIRMATION             — not implemented;
- *                        eligibility criteria and durations unapproved
+ *   autoConfirmation     CD1_AUTO_CONFIRMATION = off | shadow | enforce
+ *                        shadow: eligibility is evaluated after each new
+ *                          request and logged (PII-free); nothing changes
+ *                        enforce: an eligible request is confirmed through the
+ *                          authoritative transition under the day lock
+ *                          (auto-confirmation.js). Requires atomic request
+ *                          capacity, confirmed capacity enforcement, duration
+ *                          enforcement and Postgres; otherwise it falls back
+ *                          to shadow. Even when effective it runs only while
+ *                          the owner's emergency switch reads "running".
+ *   requestExpiry        CD1_REQUEST_EXPIRY = off | shadow | enforce
+ *                        pending requests expire after the approved validity
+ *                          (24 h) and release only their own occupancy
+ *                          (request-expiry.js). enforce requires atomic request
+ *                          capacity, confirmed capacity enforcement and
+ *                          Postgres; otherwise it falls back to shadow.
  *
  * The historical autoConfirmAppointments flag is never read.
  */
@@ -46,7 +60,8 @@ const IMPLEMENTED = Object.freeze({
   confirmedCapacity: true,
   durationEnforcement: true,
   alternativeOffers: false,
-  autoConfirmation: false,
+  autoConfirmation: true,
+  requestExpiry: true,
 });
 
 const ENV = Object.freeze({
@@ -55,6 +70,7 @@ const ENV = Object.freeze({
   durationEnforcement: 'CD1_DURATION_ENFORCEMENT',
   alternativeOffers: 'CD1_ALTERNATIVE_OFFERS',
   autoConfirmation: 'CD1_AUTO_CONFIRMATION',
+  requestExpiry: 'CD1_REQUEST_EXPIRY',
 });
 
 const ON = new Set(['1', 'true', 'on', 'enabled']);
@@ -88,11 +104,6 @@ function resolveRuntimeGates(env = process.env, ctx = {}) {
     requestCapacityOn ? [] : ['requires_atomic_request_capacity']);
   const alternativeOffers = boolGate(env, 'alternativeOffers', IMPLEMENTED.alternativeOffers,
     confirmedCapacity.effective ? [] : ['requires_confirmed_capacity_enforcement']);
-  const autoConfirmation = boolGate(env, 'autoConfirmation', IMPLEMENTED.autoConfirmation, [
-    'eligibility_criteria_not_approved',
-    'service_durations_not_approved',
-    ...(confirmedCapacity.effective ? [] : ['requires_confirmed_capacity_enforcement']),
-  ]);
 
   const raw = String((env && env[ENV.requestCapacity]) || '').trim().toLowerCase();
   const requestedMode = raw === 'atomic' || raw === 'policy' ? raw : 'off';
@@ -108,12 +119,24 @@ function resolveRuntimeGates(env = process.env, ctx = {}) {
   }
   if (effective === 'atomic' && !postgresConfigured(env)) blockers.push('postgres_not_configured_requests_fail_closed');
   const durationEnforcement = resolveDurationGate(env, { requestCapacityEffective: effective, confirmedCapacity });
+  const requestExpiry = resolveModeGate(env, 'requestExpiry', [
+    ...(effective !== 'atomic' && effective !== 'policy' ? ['requires_atomic_request_capacity'] : []),
+    ...(confirmedCapacity.effective ? [] : ['requires_confirmed_capacity_enforcement']),
+    ...(postgresConfigured(env) ? [] : ['postgres_not_configured']),
+  ]);
+  const autoConfirmation = resolveModeGate(env, 'autoConfirmation', [
+    ...(effective !== 'atomic' && effective !== 'policy' ? ['requires_atomic_request_capacity'] : []),
+    ...(confirmedCapacity.effective ? [] : ['requires_confirmed_capacity_enforcement']),
+    ...(durationEnforcement.effective === 'enforce' ? [] : ['requires_duration_enforcement']),
+    ...(postgresConfigured(env) ? [] : ['postgres_not_configured']),
+  ]);
   return {
     requestCapacity: { requested: requestedMode, effective, blockers, env: ENV.requestCapacity },
     confirmedCapacity,
     durationEnforcement,
     alternativeOffers,
     autoConfirmation,
+    requestExpiry,
     historicalAutoConfirmFlag: { read: false },
     adminActivationAvailable: false,
   };
@@ -143,6 +166,27 @@ function resolveDurationGate(env, { requestCapacityEffective, confirmedCapacity 
     if (blockers.length) effective = 'shadow';
   }
   return { requested, effective, blockers, env: ENV.durationEnforcement };
+}
+
+const GATE_MODES = new Set(['off', 'shadow', 'enforce']);
+
+/**
+ * off | shadow | enforce gate. Only these exact values are recognized; any
+ * other value (including legacy truthy values such as "true") is off. A
+ * blocked enforce falls back to shadow, which never mutates anything.
+ */
+function resolveModeGate(env, key, enforceBlockers) {
+  const raw = String((env && env[ENV[key]]) || '').trim().toLowerCase();
+  const requested = GATE_MODES.has(raw) ? raw : 'off';
+  const blockers = [];
+  if (raw && !GATE_MODES.has(raw)) blockers.push('unrecognized_mode');
+  let effective = requested;
+  if (requested === 'enforce') {
+    if (!IMPLEMENTED[key]) blockers.push('not_implemented_in_this_release');
+    blockers.push(...enforceBlockers);
+    if (blockers.length) effective = 'shadow';
+  }
+  return { requested, effective, blockers, env: ENV[key] };
 }
 
 /** Effective checkout request-capacity mode: 'off' | 'atomic' | 'policy'. */

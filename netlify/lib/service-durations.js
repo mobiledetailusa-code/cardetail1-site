@@ -268,7 +268,11 @@ function emptyDurationSet() {
   }
   const addons = {};
   for (const a of cat.addons) {
-    addons[a.id] = { mode: 'flat', minutes: null, byClass: Object.fromEntries(cat.classIds.map((c) => [c, null])), parallel: null };
+    // parallel: Undecided (null) | Adds Time (false) | No Extra Time (true) — the
+    // duration classification. manualReview is separate: whether a booking with
+    // this add-on always needs a person to confirm it (Undecided = null, which
+    // automatic confirmation treats as "needs review"). Neither is ever zero minutes.
+    addons[a.id] = { mode: 'flat', minutes: null, byClass: Object.fromEntries(cat.classIds.map((c) => [c, null])), parallel: null, manualReview: null };
   }
   return { packages, addons, capacity: emptyCapacity() };
 }
@@ -313,6 +317,7 @@ function shapeDurationSet(raw) {
       }
     }
     target.parallel = row.parallel === true ? true : row.parallel === false ? false : (isBlank(row.parallel) ? null : row.parallel);
+    target.manualReview = row.manualReview === true ? true : row.manualReview === false ? false : (isBlank(row.manualReview) ? null : row.manualReview);
   }
 
   const cap = src.capacity && typeof src.capacity === 'object' ? src.capacity : {};
@@ -354,6 +359,7 @@ const ERROR_TEXT = {
   not_applicable: 'This package is not offered for this vehicle class.',
   invalid_mode: 'Choose one duration or a duration per vehicle class.',
   invalid_parallel: 'Choose yes, no or leave it undecided.',
+  invalid_manual_review: 'Choose required, not required or leave it undecided.',
   invalid_time: 'Use a 24-hour time such as 08:00.',
   invalid_choice: 'Choose one of the listed options.',
   invalid_flag: 'Choose yes or no.',
@@ -405,6 +411,7 @@ function validateDurationSet(raw, opts = {}) {
     const base = `addons.${a.id}`;
     if (row.mode !== 'flat' && row.mode !== 'by_class') err(`${base}.mode`, 'invalid_mode');
     if (row.parallel !== null && row.parallel !== true && row.parallel !== false) err(`${base}.parallel`, 'invalid_parallel');
+    if (row.manualReview !== null && row.manualReview !== true && row.manualReview !== false) err(`${base}.manualReview`, 'invalid_manual_review');
     if (row.mode === 'by_class') {
       for (const c of cat.classIds) {
         const code = checkInt(row.byClass[c], LIMITS.addonMin, LIMITS.addonMax);
@@ -524,6 +531,9 @@ function diffSets(from, to) {
     const xp = x ? x.parallel ?? null : null;
     const yp = y ? y.parallel ?? null : null;
     if (xp !== yp) changes.push({ scope: 'addon_parallel', addonId: ad.id, from: xp, to: yp });
+    const xm = x ? x.manualReview ?? null : null;
+    const ym = y ? y.manualReview ?? null : null;
+    if (xm !== ym) changes.push({ scope: 'addon_manual_review', addonId: ad.id, from: xm, to: ym });
   }
   const ac = (a.capacity) || emptyCapacity();
   const bc = (b.capacity) || emptyCapacity();

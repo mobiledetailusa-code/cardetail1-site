@@ -22,6 +22,8 @@ const { syncTechRosterFromAccounts } = require('../lib/auction-ops');
 const { SERVICE_DURATION_ACTIONS, serviceDurationsAction } = require('../lib/service-durations');
 const { CAPACITY_ACTIONS, capacityAction } = require('../lib/capacity-engine');
 const { BOOKING_POLICY_ACTIONS, bookingPolicyAction } = require('../lib/booking-policy');
+const { AUTO_CONFIRM_ACTIONS, autoConfirmationAction } = require('../lib/auto-confirmation');
+const { DURATION_ADJUSTMENT_ACTIONS, durationAdjustmentAction } = require('../lib/booking-duration-adjustment');
 
 const ADMIN_AVAILABILITY_UNAVAILABLE = 'Availability settings could not be read, so nothing was shown or changed. Reload in a minute. Customers cannot book online until it reads again.';
 
@@ -407,6 +409,21 @@ exports.handler = async (event) => {
   // never activates it (runtime gates are deployment settings, off by default).
   if (BOOKING_POLICY_ACTIONS.includes(action)) {
     const result = await bookingPolicyAction(action, body, actor);
+    return jsonCors(result.statusCode, result.body);
+  }
+
+  // Smart Auto-Confirmation emergency switch: pause is immediate, needs no
+  // deployment and never touches reservations or capacity gates. Resuming
+  // needs the fixed acknowledgement and the current revision.
+  if (AUTO_CONFIRM_ACTIONS.includes(action)) {
+    const result = await autoConfirmationAction(action, body, actor);
+    return jsonCors(result.statusCode, result.body);
+  }
+
+  // Owner duration adjustment of one booking (duration enforcement only):
+  // revalidated under the day lock before anything is written.
+  if (DURATION_ADJUSTMENT_ACTIONS.includes(action)) {
+    const result = await durationAdjustmentAction(action, body, actor);
     return jsonCors(result.statusCode, result.body);
   }
 
