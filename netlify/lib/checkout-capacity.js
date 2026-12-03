@@ -112,7 +112,7 @@ async function atomically(dates, work) {
 async function holdDraft(draft, { previous = null, config = null, env = process.env, nowMs = Date.now() } = {}) {
   if (mode(env) === 'off') return SlotIndex.syncSlotIndex(draft, { previous });
   const id = String(draft && (draft.id || draft.bookingId) || '');
-  return lockedOnce(datesOf(draft, previous), async () => {
+  return lockedOnce(datesOf(draft, previous), () => flexScoped(draft, nowMs, {}, async () => {
     const { writes } = SlotIndex.spanWritesFor(draft);
     try {
       for (const slot of writes) {
@@ -125,7 +125,28 @@ async function holdDraft(draft, { previous = null, config = null, env = process.
       return { ok: false, error: 'booking_verification_unavailable' };
     }
     return SlotIndex.syncSlotIndex(draft, { previous });
-  });
+  }));
+}
+
+/**
+ * Flexible Arrival Start: run `work` (already inside the day lock) letting
+ * `booking` share a conservative cell only with holders whose exact interval
+ * is known and disjoint from its own (read now, under the lock). Without a
+ * flexible reservation involved this is exactly `work()`.
+ */
+async function flexScoped(booking, nowMs, deps, work) {
+  let scope;
+  try {
+    scope = await require('./flexible-arrival-start').compatibleHoldersFor(booking, { nowMs, readBookings: deps && deps.readBookings ? deps.readBookings : null });
+  } catch {
+    scope = null;
+  }
+  const id = String((booking && (booking.id || booking.bookingId)) || '').trim();
+  const result = (!scope || !scope.ids || !scope.ids.size || !id) ? await work() : await SlotIndex.withCompatibleHolders(id, scope.ids, work);
+  // Still inside the day lock: stamp this booking's exact interval (or drop a
+  // stamp that no longer describes it) so later reservations can trust it.
+  if (result && result.ok) await require('./flexible-arrival-start').refreshStamp(booking);
+  return result;
 }
 
 /** Finalization (and its idempotent repair): write the booked span. */
@@ -134,7 +155,7 @@ async function reserveFinal(booking, nowMs = Date.now(), opts = {}) {
   if (mode(env) === 'off') {
     return Object.keys(opts).length ? SlotIndex.reserveBookedSpan(booking, nowMs, stripEnv(opts)) : SlotIndex.reserveBookedSpan(booking, nowMs);
   }
-  return lockedOnce(datesOf(booking), () => SlotIndex.reserveBookedSpan(booking, nowMs, stripEnv(opts)));
+  return lockedOnce(datesOf(booking), () => flexScoped(booking, nowMs, {}, () => SlotIndex.reserveBookedSpan(booking, nowMs, stripEnv(opts))));
 }
 
 /** Span readiness check: strongly consistent in atomic mode (no lock needed). */
@@ -149,7 +170,7 @@ async function finalReady(booking, env = process.env) {
 async function relocate({ previous, next, config = null, nowMs, env = process.env } = {}) {
   const args = { previous, next, ...(config ? { config } : {}), ...(nowMs ? { nowMs } : {}) };
   if (mode(env) === 'off') return SlotIndex.relocateBookedSpan(args);
-  return lockedOnce(datesOf(previous, next), () => SlotIndex.relocateBookedSpan(args));
+  return lockedOnce(datesOf(previous, next), () => flexScoped(next, nowMs || Date.now(), {}, () => SlotIndex.relocateBookedSpan(args)));
 }
 
 function stripEnv(opts) {
@@ -406,6 +427,14 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
     // checked and held here, inside the lock.
     if (!durationPatch) durationPatch = DE.conservativeConfirmFields(fresh) || null;
     const projected = asConfirmed(durationPatch ? { ...fresh, ...durationPatch } : fresh);
+    return flexScoped(projected, nowMs, deps, () => confirmInsideLock({ id, dates, projected, durationPatch, run, cfg, nowMs, deps }));
+  });
+  return normalizeFailure(result);
+}
+
+/** protectConfirmation steps 2–5, inside the day lock (and the flexible scope). */
+async function confirmInsideLock({ id, dates, projected, durationPatch, run, cfg, nowMs, deps }) {
+  {
     const { writes } = SlotIndex.spanWritesFor(projected);
     if (!writes.length) return run();
     try {
@@ -469,8 +498,7 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
     }
     await restoreOwnKeys(id, dates, before);
     return out;
-  });
-  return normalizeFailure(result);
+  }
 }
 
 /**
@@ -514,7 +542,23 @@ async function createWithCapacity({ booking, write, config = null, env = process
     if (!span.ok) return { ok: false, error: span.error || 'booking_time_unavailable', statusCode: 409 };
   }
   const dates = datesOf(booking);
+  const flexOn = !!(resolved.plan && require('./flexible-arrival-start').flexActive(env));
   const result = await lockedOnce(dates, async () => {
+    if (flexOn) {
+      // Flexible start: re-plan inside the lock against what is committed now
+      // (the plan above was read before the lock). Same date and slot.
+      const again = await DE.resolvePlan({ booking, date: parts.iso, startTime: time, config: loadedCfg.config, reason: 'admin_create', env });
+      if (!again.ok) return UNAVAILABLE;
+      if (again.plan && again.plan.ok) Object.assign(booking, DE.planFields(again.plan));
+    }
+    return flexScoped({ ...booking, isDraft: false, kind: 'booking' }, nowMs, deps, () => createInsideLock({ booking, id, dates, write, cfg, nowMs, deps }));
+  });
+  return normalizeFailure(result);
+}
+
+/** createWithCapacity inside the day lock (and the flexible scope). */
+async function createInsideLock({ booking, id, dates, write, cfg, nowMs, deps }) {
+  {
     const { writes } = SlotIndex.spanWritesFor({ ...booking, isDraft: false, kind: 'booking' });
     if (!writes.length) return { ok: false, error: 'booking_time_unavailable', statusCode: 409 };
     let before;
@@ -552,8 +596,7 @@ async function createWithCapacity({ booking, write, config = null, env = process
     if (existing) return { ok: true, bookingId: id, booking: existing, recoveredAmbiguousWrite: true };
     await restoreOwnKeys(id, dates, before);
     return out;
-  });
-  return normalizeFailure(result);
+  }
 }
 
 /** Shadow-mode comparison for an admin-created appointment. Never writes. */
@@ -582,7 +625,7 @@ async function reserveServiceChange({ previous, next, config = null, env = proce
   const dates = datesOf(previous, next);
   if (!dates.length) return { ok: true, compensate: null };
   let before = null;
-  const result = await lockedOnce(dates, async () => {
+  const result = await lockedOnce(dates, () => flexScoped({ ...next, isDraft: false, kind: 'booking' }, nowMs, {}, async () => {
     const { writes } = SlotIndex.spanWritesFor({ ...next, isDraft: false, kind: 'booking' });
     if (!writes.length) return { ok: false, error: 'booking_time_unavailable', statusCode: 409 };
     try {
@@ -604,7 +647,7 @@ async function reserveServiceChange({ previous, next, config = null, env = proce
         : UNAVAILABLE;
     }
     return { ok: true };
-  });
+  }));
   const out = normalizeFailure(result);
   if (!out || !out.ok) return out;
   const snapshot = before;
@@ -669,7 +712,7 @@ async function releaseOwnKeysOutside(booking, dates) {
 async function ensureBookedSpan(booking, { config = null, nowMs = Date.now() } = {}) {
   const ready = await SlotIndex.bookedSpanReady(booking, nowMs);
   if (ready.ok && ready.complete) return { ok: true, repaired: false };
-  const r = await SlotIndex.reserveBookedSpan({ ...booking, isDraft: false, kind: 'booking' }, nowMs, config ? { config } : {});
+  const r = await flexScoped({ ...booking, isDraft: false, kind: 'booking' }, nowMs, {}, () => SlotIndex.reserveBookedSpan({ ...booking, isDraft: false, kind: 'booking' }, nowMs, config ? { config } : {}));
   return r && r.ok ? { ok: true, repaired: true } : { ok: false, error: (r && r.error) || 'repair_failed' };
 }
 

@@ -686,10 +686,15 @@ async function readDayOccupancy(date, { nowMs = Date.now(), availabilityConfig =
       const snapInterval = snap && snap.interval && snap.interval.date === iso ? snap.interval : null;
       if (snapInterval && Number.isFinite(snapInterval.startMinutes) && Number.isFinite(snapInterval.occupiedEndMinutes)) {
         const lastCell = cellMins.length ? cellMins[cellMins.length - 1] : snapInterval.startMinutes;
+        // Flexible Arrival Start: the conservative cells begin at the label,
+        // before the planned start. The exact planned start is the occupancy.
+        const flex = require('./flexible-arrival-start').flexMarkerOf(snapInterval);
+        const flexStart = !!flex && (firstCell === null || firstCell >= flex.labelMinutes) && snapInterval.startMinutes >= flex.labelMinutes;
         occupants.push({
           ...base,
           source: 'duration_snapshot',
-          startMinutes: Math.min(snapInterval.startMinutes, firstCell !== null ? firstCell : snapInterval.startMinutes),
+          startMinutes: flexStart ? snapInterval.startMinutes : Math.min(snapInterval.startMinutes, firstCell !== null ? firstCell : snapInterval.startMinutes),
+          ...(flexStart ? { plannedStartDelayMinutes: snapInterval.startMinutes - flex.labelMinutes } : {}),
           endMinutes: Math.max(snapInterval.occupiedEndMinutes, lastCell + 1),
           serviceMinutes: Number.isFinite(snap.serviceMinutes) ? snap.serviceMinutes : null,
           durationSource: snap.source || null,
@@ -1618,4 +1623,6 @@ module.exports = {
   setCapacityStoreOverride,
   setCapacityBookingReaderOverride,
   strongIndexStore,
+  listKeys,
+  readBookingsForOccupancy,
 };

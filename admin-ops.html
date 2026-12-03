@@ -914,6 +914,19 @@ label{display:block;font-size:12px;color:var(--mu);margin-bottom:5px}
     .replace(/'/g,'&#39;');
   const toast = msg => { const t=$('#toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2800); };
   const JOBS_COLSPAN = 9;
+  // Flexible Arrival Start: planned operational start when it trails the slot
+  // (e.g. "10:15 AM (+15 min after 10:00 AM)"). Internal; never shown to customers.
+  function plannedStartLabel(j) {
+    const iv = j && j.durationSnapshot && j.durationSnapshot.interval;
+    const f = iv && iv.flex;
+    if (f && f.schemaVersion === 1 && typeof iv.startMinutes === 'number' && typeof f.labelMinutes === 'number' && iv.startMinutes > f.labelMinutes) {
+      const m = ((Math.round(iv.startMinutes) % 1440) + 1440) % 1440;
+      const h = Math.floor(m / 60);
+      const label = ((h + 11) % 12 + 1) + ':' + String(m % 60).padStart(2, '0') + (h >= 12 ? ' PM' : ' AM');
+      return label + ' (+' + (iv.startMinutes - f.labelMinutes) + ' min after ' + (iv.startTime || 'the slot') + ')';
+    }
+    return j && j.plannedOperationalStart ? String(j.plannedOperationalStart) : '';
+  }
 
   function newOperationKey() {
     return window.crypto && typeof window.crypto.randomUUID === 'function'
@@ -4410,6 +4423,14 @@ async function loadTechs(fetchOpts, loadOpts) {
         '<div class="kv"><span>Confirmed date</span><strong>' + esc(j.confirmedDate || '—') + '</strong></div>' +
         '<div class="kv"><span>Confirmed arrival window</span><strong>' + esc(j.confirmedTimeWindow || j.confirmedTime || '—') + '</strong></div>' +
         '<div class="kv"><span>Operational slot</span><strong>' + esc(j.preferredTime || '—') + '</strong></div>' +
+        (plannedStartLabel(j)
+          ? '<div class="kv"><span>Planned operational start</span><strong>' + esc(plannedStartLabel(j)) + '</strong></div>'
+          : '') +
+        '</div></div>';
+    } else if (plannedStartLabel(j)) {
+      html += '<div class="sec full"><div class="sec-title">Schedule</div><div class="kv-grid">' +
+        '<div class="kv"><span>Operational slot</span><strong>' + esc(j.preferredTime || '—') + '</strong></div>' +
+        '<div class="kv"><span>Planned operational start</span><strong>' + esc(plannedStartLabel(j)) + '</strong></div>' +
         '</div></div>';
     }
     html += '<div class="sec"><h4>Assignment and schedule</h4><div class="kv"><div><b>Tech:</b> '+esc(jobAssignmentLabel(j)||'Unassigned')+'</div>'+
