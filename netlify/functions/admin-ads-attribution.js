@@ -25,7 +25,9 @@ const { listSubmittedBookings, getBookingRecord, commitBooking } = require('../l
 const { reportEnabled, buildAttributionReport } = require('../lib/ad-attribution-report');
 const { deriveCommercialEvents } = require('../lib/commercial-events');
 const { buildDataManagerExport } = require('../lib/google-ads-export');
-const { recordConsentWithdrawal } = require('../lib/ad-attribution');
+const {
+  recordConsentWithdrawal, purgeExpiredClickIds, clickIdsExpired, anyStoredClickId, BOOKING_CLICK_ID_RETENTION_DAYS,
+} = require('../lib/ad-attribution');
 
 const HEADERS = { 'Cache-Control': 'no-store', Pragma: 'no-cache', 'X-Robots-Tag': 'noindex' };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -186,6 +188,44 @@ async function withdrawConsent(body) {
   });
 }
 
+/**
+ * Retention: remove click IDs from bookings captured more than 120 days ago.
+ * Dry run unless {dryRun:false}. Each booking is written from its stored raw
+ * record with only adAttribution changed, version-checked (CAS); a booking
+ * changed concurrently is skipped and reported, never overwritten.
+ */
+async function purgeExpiredClickIdsAction(body) {
+  const dryRun = body.dryRun !== false;
+  const limit = Math.min(200, Math.max(1, Math.round(Number(body.limit) || 50)));
+  const now = deps && deps.now ? new Date(deps.now) : new Date();
+  const read = deps && deps.getBookingRecord ? deps.getBookingRecord : getBookingRecord;
+  const commit = deps && deps.commitBooking ? deps.commitBooking : commitBooking;
+  const candidates = (await loadBookings())
+    .filter((b) => b && b.id && b.adAttribution && anyStoredClickId(b.adAttribution)
+      && clickIdsExpired(b.adAttribution, { now }))
+    .slice(0, limit);
+  const result = { ok: true, dryRun, retentionDays: BOOKING_CLICK_ID_RETENTION_DAYS, candidates: candidates.length, purged: 0, skipped: [] };
+  if (dryRun) {
+    result.bookingIds = candidates.map((b) => b.id);
+    return respond(200, result);
+  }
+  for (const b of candidates) {
+    const current = await read(String(b.id));
+    const stored = current && current.exists ? (current.raw || current.booking) : null;
+    const next = stored && stored.adAttribution ? purgeExpiredClickIds(stored.adAttribution, { now }) : null;
+    if (!stored || !next) { result.skipped.push({ bookingId: b.id, reason: 'nothing_to_purge' }); continue; }
+    const expected = Math.max(0, Math.round(Number(stored.bookingVersion) || 0));
+    const record = { ...stored, adAttribution: next };
+    delete record.__etag;
+    delete record._etag;
+    const res = await commit({ bookingId: String(b.id), expectedBookingVersion: expected, nextAggregate: record, syncSlots: false });
+    if (res && res.ok) result.purged += 1;
+    else result.skipped.push({ bookingId: b.id, reason: (res && res.error) || 'commit_failed' });
+  }
+  console.log('[admin-ads-attribution] click_id_purge', { candidates: candidates.length, purged: result.purged, skipped: result.skipped.length });
+  return respond(200, result);
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return respond(204, {});
   if (event.httpMethod !== 'GET' && event.httpMethod !== 'POST') {
@@ -204,8 +244,9 @@ exports.handler = async (event) => {
     if (event.httpMethod === 'POST') {
       let body;
       try { body = JSON.parse(event.body || '{}'); } catch { return respond(400, { ok: false, error: 'invalid_json' }); }
-      if (!body || body.action !== 'withdraw_consent') return respond(400, { ok: false, error: 'unknown_action' });
-      return await withdrawConsent(body);
+      if (body && body.action === 'withdraw_consent') return await withdrawConsent(body);
+      if (body && body.action === 'purge_expired_click_ids') return await purgeExpiredClickIdsAction(body);
+      return respond(400, { ok: false, error: 'unknown_action' });
     }
 
     const q = event.queryStringParameters || {};

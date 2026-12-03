@@ -37,12 +37,12 @@ const SCRIPTS = [
 
 function consentRecord(marketing, analytics) {
   return JSON.stringify({
-    version: '2026-07-revops-v1',
+    version: '2026-12-privacy-v2',
     necessary: true,
     analytics: !!analytics,
     marketing: !!marketing,
     decided: true,
-    updatedAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: new Date().toISOString(),
   });
 }
 

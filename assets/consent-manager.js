@@ -3,14 +3,24 @@
   'use strict';
 
   var STORAGE_KEY = 'cd1_consent_v1';
-  var VERSION = '2026-07-revops-v1';
+  // Privacy & Consent V2 (2026-12): "Marketing" now also covers saving the ad
+  // click ID with a booking and reporting booking outcomes to Google Ads
+  // (offline conversions). Earlier Marketing acceptances do not cover that, so
+  // they must be renewed. Analytics scope is unchanged.
+  var VERSION = '2026-12-privacy-v2';
+  var PREVIOUS_VERSIONS = ['2026-07-revops-v1'];
+  // A choice is asked again after 12 months.
+  var CONSENT_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+  var POLICY_URL = '/privacy-policy';
+  var CHOICES_HASH = '#privacy-choices';
   var layoutBound = false;
 
   function readState() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return null;
-      return JSON.parse(raw);
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
     } catch (e) { return null; }
   }
 
@@ -25,25 +35,126 @@
     };
   }
 
+  function nowMs() { return Date.now(); }
+
+  /**
+   * The effective consent. Never trusts an outdated record for a purpose it did
+   * not cover:
+   * - unknown or malformed record: default (nothing optional, banner shown);
+   * - older than 12 months: expired, optional categories off, banner shown;
+   * - previous version: Analytics kept; Marketing off until renewed. A record
+   *   that had Marketing on is shown the banner again (needsRenewal). A record
+   *   without Marketing stays decided: its choices are still valid.
+   */
   function getConsent() {
-    return readState() || defaultState();
+    var s = readState();
+    if (!s) return defaultState();
+    var updated = Date.parse(s.updatedAt || '');
+    if (s.decided && (!isFinite(updated) || nowMs() - updated > CONSENT_MAX_AGE_MS)) {
+      var expired = defaultState();
+      expired.expired = true;
+      return expired;
+    }
+    if (s.version === VERSION) {
+      return {
+        version: VERSION,
+        necessary: true,
+        analytics: s.analytics === true,
+        marketing: s.marketing === true,
+        decided: s.decided === true,
+        updatedAt: s.updatedAt || null,
+      };
+    }
+    if (PREVIOUS_VERSIONS.indexOf(s.version) >= 0 && s.decided === true) {
+      var hadMarketing = s.marketing === true;
+      return {
+        version: VERSION,
+        necessary: true,
+        analytics: s.analytics === true,
+        marketing: false,
+        decided: !hadMarketing,
+        needsRenewal: hadMarketing,
+        migratedFrom: s.version,
+        updatedAt: s.updatedAt || null,
+      };
+    }
+    return defaultState();
   }
 
   function saveConsent(partial) {
     var prev = getConsent();
-    var next = Object.assign({}, prev, partial || {}, {
+    var next = {
       version: VERSION,
       necessary: true,
+      analytics: partial && typeof partial.analytics === 'boolean' ? partial.analytics : prev.analytics === true,
+      marketing: partial && typeof partial.marketing === 'boolean' ? partial.marketing : prev.marketing === true,
       decided: true,
       updatedAt: new Date().toISOString(),
-    });
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    };
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch (e) { /* private mode */ }
+    applyConsentEffects(next);
     document.dispatchEvent(new CustomEvent('cd1:consent-changed', { detail: next }));
     return next;
   }
 
   function canAnalytics() { return !!getConsent().analytics; }
   function canMarketing() { return !!getConsent().marketing; }
+
+  // ── Withdrawal: remove identifiers this site's tags may have stored ─────────
+  // Google Ads (conversion linker) and Google Analytics write first-party
+  // cookies; Clarity too when configured. Consent Mode stops new writes, but
+  // cookies written earlier stay until removed, so they are removed here
+  // whenever the matching consent is not granted.
+  var ADS_COOKIE_RE = /^(_gcl_|_gac_|FPGCL)/;
+  var ANALYTICS_COOKIE_RE = /^(_ga$|_ga_|_gid$|_gat|_clck$|_clsk$)/;
+
+  function cookieDomains() {
+    var host = String((global.location && global.location.hostname) || '').toLowerCase();
+    var out = [''];
+    if (host && host.indexOf('.') > 0 && !/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      var parts = host.split('.');
+      for (var i = 0; i < parts.length - 1; i++) {
+        var d = parts.slice(i).join('.');
+        out.push(d, '.' + d);
+      }
+    }
+    return out;
+  }
+
+  function deleteCookie(name) {
+    cookieDomains().forEach(function (domain) {
+      var c = name + '=; Max-Age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/' + (domain ? '; domain=' + domain : '');
+      try { document.cookie = c; } catch (e) { /* ignore */ }
+    });
+  }
+
+  function cookieNames() {
+    var raw = '';
+    try { raw = String(document.cookie || ''); } catch (e) { raw = ''; }
+    return raw.split(';').map(function (p) { return p.split('=')[0].trim(); }).filter(Boolean);
+  }
+
+  function applyConsentEffects(state) {
+    var s = state || getConsent();
+    var removed = [];
+    cookieNames().forEach(function (name) {
+      if ((!s.marketing && ADS_COOKIE_RE.test(name)) || (!s.analytics && ANALYTICS_COOKIE_RE.test(name))) {
+        deleteCookie(name);
+        removed.push(name);
+      }
+    });
+    if (typeof global.clarity === 'function') {
+      try {
+        global.clarity('consentv2', {
+          ad_Storage: s.marketing ? 'granted' : 'denied',
+          analytics_Storage: s.analytics ? 'granted' : 'denied',
+        });
+        // Documented Clarity call that erases its cookies and ends the session.
+        if (!s.analytics) global.clarity('consent', false);
+      } catch (e2) { /* ignore */ }
+    }
+    return removed;
+  }
 
   function ensureLayoutStyles() {
     if (document.getElementById('cd1-consent-layout')) return;
@@ -56,6 +167,7 @@
       '#cd1-consent-banner .cd1-consent-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}',
       '#cd1-consent-banner button{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid rgba(77,163,255,.4);background:transparent;color:#4da3ff;cursor:pointer;font-weight:600}',
       '#cd1-consent-banner button:focus-visible{outline:2px solid #4da3ff;outline-offset:2px}',
+      '#cd1-consent-banner button[aria-pressed="true"]{background:rgba(77,163,255,.18);color:#e8eef5}',
       'html.cd1-consent-open .booking-modal-ov{bottom:var(--cd1-consent-offset,0px)}',
       'html.cd1-consent-open .booking-modal{max-height:calc(95svh - var(--cd1-consent-offset,0px));scroll-padding-bottom:16px}',
       'html.cd1-consent-open .mobile-sticky-cta,html.cd1-consent-open .cd1-ceramic-sticky.is-on{bottom:var(--cd1-consent-offset,0px)}',
@@ -156,8 +268,34 @@
     if (el && el.parentNode) el.remove();
   }
 
-  function renderBanner() {
-    if (getConsent().decided) return;
+  function bannerText(state, forced) {
+    var lead = state && state.needsRenewal
+      ? '<strong>We updated our privacy choices.</strong> Please choose again. '
+      : (forced ? '<strong>Privacy choices.</strong> You can change your choice at any time. '
+        : '<strong>Privacy choices.</strong> ');
+    return lead +
+      'Necessary storage runs booking and security. ' +
+      'Analytics (Google Analytics) helps us improve the site. ' +
+      'Marketing lets Google Ads measure which ads lead to bookings, including saving the ad click ID with your booking. ' +
+      'Both are optional. <a href="' + POLICY_URL + '" style="color:#4da3ff">Privacy Policy</a>';
+  }
+
+  function currentMode(state) {
+    if (!state || !state.decided) return null;
+    if (state.analytics && state.marketing) return 'accept';
+    if (state.analytics) return 'analytics';
+    return 'decline';
+  }
+
+  /**
+   * Show the choices. Without options it appears only while no valid choice
+   * exists (first visit, expired, or renewal needed). openPreferences() shows it
+   * on demand so a choice can always be changed or withdrawn.
+   */
+  function renderBanner(options) {
+    var forced = !!(options && options.force);
+    var state = getConsent();
+    if (state.decided && !forced) return;
     if (document.getElementById('cd1-consent-banner')) return;
     ensureLayoutStyles();
     var el = document.createElement('div');
@@ -166,15 +304,17 @@
     el.setAttribute('aria-label', 'Cookie preferences');
     el.innerHTML =
       '<div class="cd1-consent-inner">' +
-      '<p><strong>Privacy choices.</strong> Necessary cookies run booking and security. Analytics and marketing are optional.</p>' +
+      '<p>' + bannerText(state, forced) + '</p>' +
       '<div class="cd1-consent-actions">' +
       '<button type="button" data-consent="decline">Decline optional</button>' +
       '<button type="button" data-consent="analytics">Analytics only</button>' +
       '<button type="button" data-consent="accept">Accept all</button>' +
       '</div></div>';
+    var active = currentMode(state);
     el.querySelectorAll('button').forEach(function (btn) {
+      var mode = btn.getAttribute('data-consent');
+      btn.setAttribute('aria-pressed', active === mode ? 'true' : 'false');
       btn.onclick = function () {
-        var mode = btn.getAttribute('data-consent');
         if (mode === 'accept') saveConsent({ analytics: true, marketing: true });
         else if (mode === 'analytics') saveConsent({ analytics: true, marketing: false });
         else saveConsent({ analytics: false, marketing: false });
@@ -189,12 +329,86 @@
     syncOffset(el);
   }
 
+  function openPreferences() {
+    var existing = document.getElementById('cd1-consent-banner');
+    if (existing) dismissBanner(existing);
+    renderBanner({ force: true });
+    var first = document.querySelector('#cd1-consent-banner button[aria-pressed="true"]')
+      || document.querySelector('#cd1-consent-banner button');
+    if (first && typeof first.focus === 'function') { try { first.focus(); } catch (e) { /* ignore */ } }
+  }
+
+  // ── Permanent "Privacy choices" entry point ──────────────────────────────
+  // Every page that loads this file gets one "Privacy choices" control in its
+  // footer (or at the end of the page when there is no footer). Any link to
+  // #privacy-choices also opens the choices, including from the policy page.
+  function ensurePrivacyChoicesLink() {
+    if (!document.body || document.querySelector('[data-cd1-privacy-choices],[data-cd1-open-privacy-choices]')) return;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('data-cd1-privacy-choices', 'true');
+    btn.className = 'cd1-privacy-choices';
+    btn.textContent = 'Privacy choices';
+    btn.setAttribute('style', 'background:none;border:0;padding:8px 0;margin:0;color:inherit;font:inherit;font-size:13px;text-decoration:underline;cursor:pointer;opacity:.85');
+    btn.onclick = function () { openPreferences(); };
+    var footers = document.getElementsByTagName('footer');
+    var host = footers.length ? footers[footers.length - 1] : null;
+    if (host) {
+      var wrap = document.createElement('div');
+      wrap.setAttribute('style', 'text-align:center;margin-top:12px');
+      wrap.appendChild(btn);
+      host.appendChild(wrap);
+    } else {
+      var wrap2 = document.createElement('div');
+      wrap2.setAttribute('style', 'text-align:center;padding:12px 16px 24px');
+      wrap2.appendChild(btn);
+      document.body.appendChild(wrap2);
+    }
+  }
+
+  function bindChoicesLinks() {
+    if (global.__cd1PrivacyChoicesBound) return;
+    global.__cd1PrivacyChoicesBound = true;
+    document.addEventListener('click', function (ev) {
+      var t = ev && ev.target;
+      var link = t && typeof t.closest === 'function' ? t.closest('a[href$="' + CHOICES_HASH + '"],[data-cd1-open-privacy-choices]') : null;
+      if (!link) return;
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      openPreferences();
+    });
+    if (typeof global.addEventListener === 'function') {
+      global.addEventListener('hashchange', function () {
+        if (global.location && global.location.hash === CHOICES_HASH) openPreferences();
+      });
+    }
+  }
+
+  function init() {
+    // Enforce the current state on every page load: identifiers from a
+    // withdrawn, expired or not-yet-renewed consent are removed.
+    applyConsentEffects(getConsent());
+    bindChoicesLinks();
+    var run = function () {
+      ensurePrivacyChoicesLink();
+      if (global.location && global.location.hash === CHOICES_HASH) openPreferences();
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
+    else run();
+  }
+
   global.Cardetail1Consent = {
     VERSION: VERSION,
+    PREVIOUS_VERSIONS: PREVIOUS_VERSIONS.slice(),
     getConsent: getConsent,
     saveConsent: saveConsent,
     canAnalytics: canAnalytics,
     canMarketing: canMarketing,
     renderBanner: renderBanner,
+    openPreferences: openPreferences,
+    applyConsentEffects: applyConsentEffects,
   };
+
+  if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+    try { init(); } catch (e) { /* never break the page */ }
+  }
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -4,47 +4,108 @@
 
 | Category | Includes | Required for |
 |----------|----------|--------------|
-| **Necessary** | Booking, security, session, payment init | Always on |
-| **Analytics** | GA4, GTM, Clarity, non-essential HubSpot tracking | Opt-in |
-| **Marketing** | Google Ads cookies / remarketing (`AW-11321647982` via Consent Mode); promotional automation | Opt-in (tag loads with ad storage denied until accept) |
+| **Necessary** | Booking, security, session, payment init, the consent record, and first-party booking measurement (`revenue-event`, random session id, campaign tags; no contact details, no third-party cookies) | Always on |
+| **Analytics** | GA4 (`G-FBJ6NLD5GJ`, id served by `analytics-public-config`); GTM and Microsoft Clarity only if `CD1_GTM_CONTAINER_ID` / `CD1_CLARITY_PROJECT_ID` are configured (neither is configured today) | Opt-in |
+| **Marketing** | Google Ads tag `AW-11321647982` cookies and ad personalization; storing ad click IDs (gclid/gbraid/wbraid) in the browser and with a booking; offline conversion reporting (Booking confirmed / Service paid); enhanced conversions (Google-side hashing of contact fields, only with `ad_user_data` granted) | Opt-in |
 
-Banner: `assets/consent-manager.js` — optional categories **not preselected**. Version `2026-07-revops-v1` stored in `localStorage`.
+## Banner and consent record
+
+- Banner: `assets/consent-manager.js`. Optional categories are **not preselected**. The banner links to `/privacy-policy`.
+- Record: `localStorage['cd1_consent_v1']` = `{version, necessary, analytics, marketing, decided, updatedAt}`.
+- Current version: **`2026-12-privacy-v2`** (previous: `2026-07-revops-v1`).
+- Migration from `2026-07-revops-v1` (applied on read, nothing is lost silently):
+  - Marketing was accepted → Marketing is treated as **off** and the banner asks again ("We updated our privacy choices"). The v1 banner did not disclose offline attribution or saving click IDs with bookings.
+  - Marketing was not accepted (Decline or Analytics only) → the choice stays valid and the banner is not shown again.
+- Expiry: a choice older than **12 months** is treated as no choice (optional categories off, banner shown).
+- **Privacy choices**: a permanent control is added to the footer of every page that loads `consent-manager.js`. Any link to `#privacy-choices` and any element with `data-cd1-open-privacy-choices` opens the choices. The Privacy Policy page loads only `consent-manager.js` (no tags) and has a Privacy choices button in section 8.
+- API: `Cardetail1Consent.getConsent()`, `saveConsent()`, `renderBanner()`, `openPreferences()`, `applyConsentEffects()`.
+
+## Google Consent Mode v2
+
+Verified on production 2026-12-03 (read-only, no choice made):
+
+- `gtag('consent','default', {ad_storage, ad_user_data, ad_personalization, analytics_storage: 'denied', wait_for_update: 500})` runs before the Google Ads tag config, then an `update` with the current choice (all denied before a choice).
+- The Google Ads tag (`gtag/js?id=AW-…`) loads on every page in Advanced Consent Mode and sends a cookieless `ccm/collect` ping; **no cookies** are set before consent.
+- GA4 does not load until Analytics is accepted.
+- Choice changes call `gtag('consent','update', …)` with:
+
+| Signal | Granted when |
+|---|---|
+| `ad_storage`, `ad_user_data`, `ad_personalization` | Marketing |
+| `analytics_storage` | Analytics |
+
+## Withdrawal and identifier removal
+
+Whenever a category is not granted (withdrawal, decline, expiry, v1 migration), on every page load and on every change:
+
+- **Marketing off:**
+  - first-party Google Ads cookies (`_gcl_*`, `_gac_*`, `FPGCL*`) are deleted on the host and parent domains;
+  - stored click IDs in `cd1_rev_attr` are scrubbed;
+  - Consent Mode is updated to denied.
+- **Analytics off:**
+  - `_ga`, `_ga_*`, `_gid`, `_gat*` and Clarity `_clck`/`_clsk` are deleted;
+  - Clarity, when present, gets `consentv2` denied and `consent(false)`.
+- **Booking snapshot.** The snapshot sent at checkout includes click IDs only with Marketing under the current version, and carries `consent.version`.
+- **Server.** `ad-attribution.js` accepts click IDs only when `consent.marketing === true` **and** `consent.version` is in `ACCEPTED_CONSENT_VERSIONS` (`2026-12-privacy-v2`).
+- **Admin.** `POST admin-ads-attribution {action:'withdraw_consent'}` removes click IDs from one booking.
+
+## Retention
+
+| Data | Limit | Enforcement |
+|---|---|---|
+| Click IDs in the browser (`cd1_rev_attr`) | 90 days after the click (`click_ids_at`) | Scrubbed on read (`expireClickIds`) and before any booking snapshot |
+| Click IDs saved with a booking (`adAttribution`) | 120 days after capture | Never exported or reported after 120 days. `POST admin-ads-attribution {action:'purge_expired_click_ids'}` removes them (dry run unless `dryRun:false`, version-checked writes, attribution only) |
+| Consent choice | 12 months | Asked again |
 
 ## Analytics property allowlist
 
-Only approved properties reach GA4/GTM/Clarity/first-party endpoint. Rejected by default: name, email, phone, address, full ZIP, VIN, tokens, chat transcript, card data, advertising click IDs in third-party payloads.
+Only approved properties reach GA4, GTM, Clarity or the first-party endpoint. These are rejected by default: name, email, phone, address, full ZIP, VIN, tokens, chat transcript, card data, and advertising click IDs in third-party payloads.
 
-Click IDs (`gclid`, `gbraid`, `wbraid`, `msclkid`, `fbclid`) are written to first-party `localStorage` only after Marketing consent, and are removed if that consent is withdrawn. They are not sent to GA4, Clarity, or the first-party event payload. The booking reference used for admin attribution stays on the first-party event only. `utm_term` is a campaign term, not a customer identifier, and may be stored with the other UTM fields. Name, phone, email, address, and notes are never analytics properties.
+Click IDs (`gclid`, `gbraid`, `wbraid`, `msclkid`, `fbclid`) are written to first-party `localStorage` only after Marketing consent, and are removed when that consent is withdrawn or after 90 days. They are never sent to GA4, Clarity, or the first-party event payload.
+
+When `CD1_AD_ATTRIBUTION_CAPTURE=on` (off today), gclid/gbraid/wbraid from the attribution touch are sent once with the booking finalize request and stored, sanitized, on the booking (see Conversion Attribution V1). `utm_term` is a campaign term, not a customer identifier.
 
 ## PII handling
 
-- Lead PII in `revenue-leads` Blob store under `_private` — admin-only
-- Address dedup via HMAC (`HOUSEHOLD_DEDUP_SECRET`) — hash never public
-- Rate limiting uses pseudonymous identifiers (existing `public-rate-limit.js` pattern)
+- Lead PII lives in the `revenue-leads` Blob store under `_private` and is admin-only.
+- Address de-duplication uses an HMAC (`HOUSEHOLD_DEDUP_SECRET`); the hash is never public.
+- Rate limiting uses pseudonymous identifiers (the existing `public-rate-limit.js` pattern).
 
 ## Booking and SMS consent
 
-Card-on-file policy and terms checkboxes remain separate from marketing consent. Accepting service terms ≠ marketing opt-in.
+Card-on-file policy and terms checkboxes remain separate from marketing consent. Accepting service terms is not a marketing opt-in.
 
-The public booking flow also has a separate, unchecked-by-default transactional SMS checkbox. Declining it does not block step navigation or booking submission. The browser sends only a strict boolean choice; finalization writes the server timestamp, text version, source/method, program name, and true/false choice into the authoritative booking aggregate. A checked choice may also update the existing `CustomerConsent` current-state row. A later STOP or portal revocation wins over replay of an older booking.
+The public booking flow also has a separate transactional SMS checkbox, unchecked by default. Declining it does not block step navigation or booking submission.
 
-Program scope: booking request receipt, booking/appointment status, confirmation, reminders, service/technician updates, rescheduling/cancellation status, and applicable payment/receipt notices. It does not include promotional SMS.
+- **Browser:** sends only a strict boolean choice.
+- **Finalization:** writes into the authoritative booking aggregate the server timestamp, text version, source/method, program name, and the true/false choice. A checked choice may also update the existing `CustomerConsent` current-state row.
+- **Later changes:** a later STOP or portal revocation wins over replay of an older booking.
+
+Program scope:
+- booking request receipt, booking/appointment status and confirmation
+- reminders and service/technician updates
+- rescheduling/cancellation status
+- applicable payment/receipt notices
+
+It does not include promotional SMS.
 
 Public policies:
 
-- `https://cardetail1.com/privacy-policy`
+- `https://cardetail1.com/privacy-policy` (version `2026-12-privacy-v2`)
 - `https://cardetail1.com/terms-conditions`
 
 ## Deletion / retention
 
-Documented per-store in `docs/revenue-intelligence.md`. Admin audit log: 365 days.
+Retention is documented per store in `docs/revenue-intelligence.md`. The admin audit log is kept for 365 days. Attribution retention is in the table above.
 
 ## Legal
 
-Recommend legal review before enabling promotional SMS/email automation.
+Get a legal review before:
+- enabling promotional SMS/email automation;
+- turning on `CD1_AD_ATTRIBUTION_CAPTURE`;
+- the New Jersey Data Privacy Act targeted-advertising opt-out.
 
-## Withdrawal
+## Open owner decisions
 
-Re-open banner by clearing `cd1_consent_v1` from localStorage (future: dedicated preference link in footer).
-
-Transactional SMS consent is withdrawn by replying STOP or through the existing authenticated SMS preference control. HELP is handled by the Twilio Messaging Service's Advanced Opt-Out response when configured; the signed inbound webhook intentionally returns empty TwiML to avoid duplicate replies.
+- **First-party booking measurement** runs as Necessary (disclosed). The alternative is to gate it on Analytics; that would break funnel and RevOps attribution for visitors who decline.
+- **Enhanced conversions** are active in the Google Ads account. The site never sends `user_data` itself. Confirm in Ads whether automatic detection is on.

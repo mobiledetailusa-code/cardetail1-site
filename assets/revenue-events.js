@@ -146,6 +146,43 @@
     CLICK_ID_KEYS.forEach(function (key) { target[key] = null; });
   }
 
+  // Privacy & Consent V2: ad click IDs are kept in this browser for at most 90
+  // days after the click that brought them. Older ones are removed on read.
+  var CLICK_ID_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+  function hasAnyClickId(target) {
+    if (!target || typeof target !== 'object') return false;
+    for (var i = 0; i < CLICK_ID_KEYS.length; i++) if (cleanAttr(target[CLICK_ID_KEYS[i]])) return true;
+    return false;
+  }
+
+  function clickIdsTimestamp(attr) {
+    // click_ids_at is stamped when a click ID arrives. Records written before it
+    // existed fall back to the touch that carried the click, then first visit.
+    var lt = attr && attr.last_touch;
+    var candidates = [attr && attr.click_ids_at, hasAnyClickId(lt) ? lt.seen_at : null, attr && attr.first_seen_at];
+    for (var i = 0; i < candidates.length; i++) {
+      var ms = Date.parse(candidates[i] || '');
+      if (isFinite(ms)) return ms;
+    }
+    return NaN;
+  }
+
+  /** Removes expired click IDs in place. Returns true when something was removed. */
+  function expireClickIds(attr, nowMsValue) {
+    if (!attr || typeof attr !== 'object') return false;
+    var present = hasAnyClickId(attr) || hasAnyClickId(attr.first_touch) || hasAnyClickId(attr.last_touch);
+    if (!present) return false;
+    var at = clickIdsTimestamp(attr);
+    if (isFinite(at) && nowMsValue - at <= CLICK_ID_MAX_AGE_MS) return false;
+    scrubClickIds(attr);
+    scrubClickIds(attr.first_touch);
+    scrubClickIds(attr.last_touch);
+    attr.click_ids_at = null;
+    attr.click_ids_expired_at = new Date(nowMsValue).toISOString();
+    return true;
+  }
+
   // AI assistants. Identical to AI_ASSISTANTS in netlify/lib/ai-attribution.js
   // (tests/ai-attribution.test.js fails if the two differ). Only a referring
   // domain or a utm_source can mark a visit as AI; nothing is inferred.
@@ -226,14 +263,19 @@
       merged.landing_page = cleanAttr(existing.landing_page) || path;
       merged.first_seen_at = cleanAttr(existing.first_seen_at) || now;
       merged.last_seen_at = now;
+      // Expire before merging so a fresh click is never dropped with old ones.
+      expireClickIds(existing, Date.parse(now));
       if (marketingAllowed()) {
         merged.gclid = keepAttr(existing, 'gclid', q.gclid);
         merged.gbraid = keepAttr(existing, 'gbraid', q.gbraid);
         merged.wbraid = keepAttr(existing, 'wbraid', q.wbraid);
         merged.msclkid = keepAttr(existing, 'msclkid', q.msclkid);
         merged.fbclid = keepAttr(existing, 'fbclid', q.fbclid);
+        var newClick = !!(cleanAttr(q.gclid) || cleanAttr(q.gbraid) || cleanAttr(q.wbraid) || cleanAttr(q.msclkid) || cleanAttr(q.fbclid));
+        merged.click_ids_at = newClick ? now : (cleanAttr(existing.click_ids_at) || null);
       } else {
         scrubClickIds(merged);
+        merged.click_ids_at = null;
       }
 
       if (!existing.first_touch) {
@@ -302,12 +344,17 @@
       var stored = null;
       try { stored = JSON.parse(localStorage.getItem(ATTR_KEY) || 'null'); } catch (eRead) { stored = null; }
       if (!stored || typeof stored !== 'object') return null;
-      var consent = { analytics: false, marketing: false };
+      if (expireClickIds(stored, Date.now())) {
+        try { localStorage.setItem(ATTR_KEY, JSON.stringify(stored)); } catch (eWrite) { /* ignore */ }
+      }
+      var consent = { analytics: false, marketing: false, version: null };
       try {
         var c = global.Cardetail1Consent && global.Cardetail1Consent.getConsent
           ? global.Cardetail1Consent.getConsent() : null;
-        if (c) consent = { analytics: c.analytics === true, marketing: c.marketing === true };
-      } catch (eConsent) { consent = { analytics: false, marketing: false }; }
+        // Marketing counts only when it was given under the current consent
+        // version (getConsent() already withholds outdated Marketing).
+        if (c) consent = { analytics: c.analytics === true, marketing: c.marketing === true && c.decided === true, version: c.version || null };
+      } catch (eConsent) { consent = { analytics: false, marketing: false, version: null }; }
       var allowClick = consent.marketing === true;
       var touch = function (t) {
         if (!t || typeof t !== 'object') return null;

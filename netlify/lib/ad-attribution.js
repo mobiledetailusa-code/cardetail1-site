@@ -30,6 +30,13 @@ const MAX_TEXT = 150;
 const MAX_PATH = 200;
 const MAX_FUTURE_SKEW_MS = 10 * 60 * 1000;
 const MAX_AGE_MS = 400 * 24 * 60 * 60 * 1000;
+// Privacy & Consent V2: click IDs are accepted only under a consent version
+// whose banner and Privacy Policy disclose offline ad attribution.
+const ACCEPTED_CONSENT_VERSIONS = Object.freeze(['2026-12-privacy-v2']);
+// Retention: click IDs stored on a booking are kept at most 120 days after
+// capture. After that they are never used and can be purged.
+const BOOKING_CLICK_ID_RETENTION_DAYS = 120;
+const BOOKING_CLICK_ID_RETENTION_MS = BOOKING_CLICK_ID_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 function captureEnabled(env = process.env) {
   return String(env.CD1_AD_ATTRIBUTION_CAPTURE || '').trim().toLowerCase() === 'on';
@@ -88,10 +95,13 @@ function cleanTouch(raw, nowMs, allowClickIds) {
 
 function consentFrom(raw) {
   const c = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  const marketing = c.marketing === true;
+  const version = typeof c.version === 'string' && c.version.length <= 40 ? c.version : null;
+  // Marketing given under an older banner did not cover offline attribution.
+  const marketing = c.marketing === true && ACCEPTED_CONSENT_VERSIONS.includes(version);
   return {
     marketing,
     analytics: c.analytics === true,
+    version,
     adUserData: marketing ? 'granted' : 'denied',
     adPersonalization: marketing ? 'granted' : 'denied',
   };
@@ -201,9 +211,46 @@ function classifyAttribution(record) {
  * The click ID Google expects per row (gclid, else gbraid, else wbraid), taken
  * only from the attribution touch, so it always matches that touch's campaign.
  */
-function exportableClickId(record) {
+function exportableClickId(record, { now = new Date() } = {}) {
   if (!record || !consentAllowsClickIds(record)) return null;
+  if (clickIdsExpired(record, { now })) return null;
   return touchClickId(attributionTouch(record));
+}
+
+/** True when the booking's click IDs are past the 120-day retention limit. */
+function clickIdsExpired(record, { now = new Date() } = {}) {
+  if (!record || typeof record !== 'object') return false;
+  const captured = Date.parse(record.capturedAt || '');
+  const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+  if (!Number.isFinite(captured)) return true;
+  return nowMs - captured > BOOKING_CLICK_ID_RETENTION_MS;
+}
+
+function anyStoredClickId(record) {
+  if (!record || typeof record !== 'object') return false;
+  return [record, record.firstTouch, record.lastTouch]
+    .some((t) => t && CLICK_ID_KEYS.some((k) => typeof t[k] === 'string' && t[k]));
+}
+
+/**
+ * Remove click IDs from a stored attribution past the retention limit. UTMs,
+ * landing page and timestamps stay (they identify a campaign, not a person).
+ * Returns null when nothing needs to change.
+ */
+function purgeExpiredClickIds(record, { now = new Date() } = {}) {
+  if (!record || typeof record !== 'object' || !anyStoredClickId(record)) return null;
+  if (!clickIdsExpired(record, { now })) return null;
+  const at = (now instanceof Date ? now : new Date(now)).toISOString();
+  const next = { ...record, clickIdsPurgedAt: at, clickSeenAt: null };
+  CLICK_ID_KEYS.forEach((key) => { next[key] = null; });
+  ['firstTouch', 'lastTouch'].forEach((touchKey) => {
+    if (next[touchKey]) {
+      next[touchKey] = { ...next[touchKey] };
+      CLICK_ID_KEYS.forEach((key) => { next[touchKey][key] = null; });
+    }
+  });
+  next.attributionClass = classifyAttribution(next);
+  return next;
 }
 
 /**
@@ -264,6 +311,11 @@ module.exports = {
   exportableClickId,
   recordConsentWithdrawal,
   hasClickId,
+  clickIdsExpired,
+  purgeExpiredClickIds,
+  anyStoredClickId,
+  ACCEPTED_CONSENT_VERSIONS,
+  BOOKING_CLICK_ID_RETENTION_DAYS,
   attributionTouch,
   touchClickId,
 };

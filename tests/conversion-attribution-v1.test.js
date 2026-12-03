@@ -37,7 +37,7 @@ function rawAttribution(overrides = {}) {
     gclid: GCLID, gbraid: null, wbraid: null,
     first_touch: { utm_source: 'bing', utm_medium: 'cpc', utm_campaign: 'other-camp', landing_page: '/hudson-county-hub', first_seen_at: '2026-11-01T10:00:00.000Z' },
     last_touch: { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'cd1-p1-hudson', landing_page: '/hudson-county-hub', gclid: GCLID, seen_at: '2026-11-20T10:00:00.000Z' },
-    consent: { analytics: true, marketing: true },
+    consent: { analytics: true, marketing: true, version: '2026-12-privacy-v2' },
     ...overrides,
   };
 }

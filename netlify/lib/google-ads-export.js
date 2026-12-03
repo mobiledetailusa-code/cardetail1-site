@@ -24,7 +24,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { exportableClickId } = require('./ad-attribution');
+const { exportableClickId, clickIdsExpired } = require('./ad-attribution');
 const { firstEvent } = require('./commercial-events');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -194,11 +194,12 @@ function orderIdFor(bookingId, stage) {
   return id ? `cd1-${id}-${stage}` : null;
 }
 
-function clickSkipReason(attribution) {
+function clickSkipReason(attribution, now) {
   if (!attribution) return 'no_attribution';
   const consent = attribution.consent || {};
   if (consent.withdrawnAt) return 'consent_withdrawn';
   if (consent.marketing !== true) return 'consent_denied';
+  if (clickIdsExpired(attribution, { now })) return 'click_id_retention_expired';
   return 'no_click_id';
 }
 
@@ -248,9 +249,9 @@ function buildDataManagerExport(items, options = {}) {
       return;
     }
     seenBookings.add(String(bookingId));
-    const click = exportableClickId(item.attribution);
+    const click = exportableClickId(item.attribution, { now });
     if (!click) {
-      excluded.push({ bookingId, stage: 'all', reason: clickSkipReason(item.attribution) });
+      excluded.push({ bookingId, stage: 'all', reason: clickSkipReason(item.attribution, now) });
       return;
     }
     const clickAt = Date.parse((item.attribution && (item.attribution.clickSeenAt || item.attribution.capturedAt)) || '');
