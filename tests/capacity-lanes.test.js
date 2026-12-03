@@ -179,6 +179,25 @@ describe('gate and policy', () => {
     assert.equal(Lanes.marketFor({ zipCode: '99901' }, null), 'nj-north', 'without a policy everything is the default market');
   });
 
+  it('market safety: longest prefix wins, ambiguous prefixes are refused, a removed market competes as the default', () => {
+    const p = policy({ extraMarkets: {
+      'test-east': { label: 'East', zipPrefixes: ['071'], defaultLanes: 1 },
+      'test-core': { label: 'Core', zipPrefixes: ['0710'], defaultLanes: 1 },
+    } });
+    assert.equal(Lanes.validatePolicy(p).ok, true);
+    assert.equal(Lanes.marketFor({ zipCode: '07102' }, p), 'test-core', 'longest prefix');
+    assert.equal(Lanes.marketFor({ zipCode: '07112' }, p), 'test-east');
+    const amb = policy({ extraMarkets: {
+      'test-east': { label: 'East', zipPrefixes: ['071'], defaultLanes: 1 },
+      'test-west': { label: 'West', zipPrefixes: ['071'], defaultLanes: 1 },
+    } });
+    assert.ok(Lanes.validatePolicy(amb).errors.some((e) => e.code === 'ambiguous_zip_prefix'));
+    assert.equal(Lanes.marketFor({ zipCode: '07102' }, amb), 'nj-north', 'a tie at runtime falls back to the default market');
+    assert.equal(Lanes.marketFor({ zipCode: '' }, p), 'nj-north');
+    assert.equal(Lanes.knownMarket(policy(), 'test-east'), 'nj-north', 'removed market → default (still competes)');
+    assert.equal(Lanes.knownMarket(p, 'test-east'), 'test-east');
+  });
+
   it('lane choice: same-lane exact overlap, untrusted holders, simultaneous limit', () => {
     const t = (id, lane, start, end, cells) => ({ bookingId: id, cells: new Set(cells), booked: true, hasRecord: true, commitment: 'confirmed', exact: { start, end }, lane, marketId: 'nj-north', stamped: true, span: Flex.cellSpan(cells) });
     const legacy = (id, cells) => ({ bookingId: id, cells: new Set(cells), booked: true, hasRecord: true, commitment: 'confirmed', exact: null, lane: null, stamped: false, span: Flex.cellSpan(cells) });
@@ -413,14 +432,110 @@ describe('integration: lanes through every capacity writer', () => {
       assert.equal(a4.ok, true);
       const a5 = await QA.assignQuickOpsTech(await stored(rs[3].id), { techId: 'sam', skipSms: true, env: LANES });
       assert.equal(a5.ok, true, 'the 2:00 PM job does not overlap');
-      // Gate off: assignment exactly as before (no schedule check), even overlapping.
+      // Gate off on a date that still has multi-team reservations: the rule stays.
       const off = await QA.assignQuickOpsTech(await stored(rs[2].id), { techId: 'sam', skipSms: true, env: ENF });
-      assert.equal(off.ok, true);
+      assert.equal(off.error, 'technician_schedule_conflict');
     } finally {
       TechToken.resetTechQuickOpsStoreFactories();
       QA.resetQuickOpsTechRoster();
       if (savedSecret === undefined) delete process.env.TECH_QUICK_OPS_SECRET; else process.env.TECH_QUICK_OPS_SECRET = savedSecret;
     }
+  });
+
+  async function withTechHarness(fn) {
+    const savedSecret = process.env.TECH_QUICK_OPS_SECRET;
+    process.env.TECH_QUICK_OPS_SECRET = 'test-tech-quick-ops-secret-32chars-min';
+    const tokens = createCasMemoryStore();
+    TechToken.setTechQuickOpsStoreFactories({ tokenStore: () => tokens, sessionStore: () => createCasMemoryStore() });
+    QA.setQuickOpsTechRoster(async () => [
+      { techId: 'sam', fullName: 'Sam Lee', active: true, phone: '2015550199' },
+      { techId: 'kim', fullName: 'Kim Park', active: true, phone: '2015550198' },
+    ]);
+    try { return await fn(); } finally {
+      TechToken.resetTechQuickOpsStoreFactories();
+      QA.resetQuickOpsTechRoster();
+      if (savedSecret === undefined) delete process.env.TECH_QUICK_OPS_SECRET; else process.env.TECH_QUICK_OPS_SECRET = savedSecret;
+    }
+  }
+  const assign = async (id, techId, env = LANES) => QA.assignQuickOpsTech(await stored(id), { techId, skipSms: true, env });
+
+  it('travel buffer: a Wash ending 9:30 still occupies its technician until 10:15', async () => {
+    await approve(policy({ defaultLanes: 2 }));
+    const rs = await bookAndConfirm([['8:00 AM', [car('wash', 'small')]], ['10:00 AM', [car('wash', 'small')]]]);
+    assert.ok(rs.every((x) => x.ok), JSON.stringify(rs));
+    assert.equal((await rowOf(rs[1].id)).lane, 2, '10:00 starts inside the 8:00 job travel: another lane');
+    await withTechHarness(async () => {
+      assert.equal((await assign(rs[0].id, 'sam')).ok, true);
+      assert.equal((await assign(rs[1].id, 'sam')).error, 'technician_schedule_conflict');
+    });
+  });
+
+  it('technician guard on reschedule and duration increase of an assigned job', async () => {
+    await approve(policy({ defaultLanes: 2 }));
+    const rs = await bookAndConfirm([['8:00 AM', [car('full', 'small')]], ['2:00 PM', [car('wash', 'small')]]]);
+    await withTechHarness(async () => {
+      assert.equal((await assign(rs[0].id, 'sam')).ok, true);
+      assert.equal((await assign(rs[1].id, 'sam')).ok, true, '2:00 PM does not overlap 8:00–12:15');
+    });
+    // Moving the 2:00 PM job to 10:00 would put Sam on two jobs at once (another lane is free).
+    const prevEnv = {};
+    for (const k of Object.keys(LANES)) { prevEnv[k] = process.env[k]; process.env[k] = LANES[k]; }
+    try {
+      const BC = require('../netlify/lib/booking-commands');
+      const before = await stored(rs[1].id);
+      const moved = await BC.applyAuthoritativeReschedule({ booking: before, requestedDate: DATE, requestedTime: '10:00 AM' });
+      assert.equal(moved.ok, false, JSON.stringify(moved).slice(0, 300));
+      assert.deepEqual(await stored(rs[1].id), before, 'nothing moved');
+    } finally {
+      for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+    // Lengthening the 8:00 Premium past 2:00 PM (+150) collides with Sam's 2:00 PM job.
+    const before = await stored(rs[0].id);
+    const adj = await ADJ.adjustBookingDuration({ bookingId: rs[0].id, serviceMinutes: 330, apply: true, actor: 'owner', env: LANES, nowMs: NOW, deps: capacityDeps() });
+    assert.equal(adj.ok, false);
+    assert.deepEqual(await stored(rs[0].id), before);
+    // A shorter adjustment is fine.
+    const ok = await ADJ.adjustBookingDuration({ bookingId: rs[0].id, serviceMinutes: 150, apply: true, actor: 'owner', env: LANES, nowMs: NOW, deps: capacityDeps() });
+    assert.equal(ok.ok, true, JSON.stringify(ok));
+  });
+
+  it('technician guard across markets', async () => {
+    await approve(policy({ defaultLanes: 1, extraMarkets: { 'test-east': { label: 'Test market', zipPrefixes: ['071'], defaultLanes: 1 } } }));
+    const a = await create('8:00 AM', [car('full', 'small')]);
+    const b = await create('8:00 AM', [car('full', 'small')], LANES, { zipCode: '07102' });
+    assert.equal(a.ok && b.ok, true);
+    assert.equal((await confirm(a.bookingId)).ok && (await confirm(b.bookingId)).ok, true);
+    await withTechHarness(async () => {
+      assert.equal((await assign(a.bookingId, 'sam')).ok, true);
+      assert.equal((await assign(b.bookingId, 'sam')).error, 'technician_schedule_conflict', 'one technician cannot be in two markets at once');
+      assert.equal((await assign(b.bookingId, 'kim')).ok, true);
+    });
+  });
+
+  it('rollback: with the gate off, a date that still has multi-team reservations keeps the technician rule', async () => {
+    await approve(policy({ defaultLanes: 2 }));
+    const rs = await bookAndConfirm([['8:00 AM', [car('full', 'small')]], ['8:00 AM', [car('full', 'small')]]]);
+    await withTechHarness(async () => {
+      assert.equal((await assign(rs[0].id, 'sam', ENF)).ok, true);
+      const second = await assign(rs[1].id, 'sam', ENF);
+      assert.equal(second.ok, false, 'gate off cannot put one technician on two simultaneous jobs');
+      assert.equal(second.error, 'technician_schedule_conflict');
+      // A date without multi-team reservations behaves exactly as before.
+      const p = await create('8:00 AM', [car('wash', 'small')], ENF, { preferredDate: DATE2 });
+      const q = await create('2:00 PM', [car('wash', 'small')], ENF, { preferredDate: DATE2 });
+      assert.equal((await confirm(p.bookingId, ENF)).ok && (await confirm(q.bookingId, ENF)).ok, true);
+      assert.equal(await Lanes.multiTeamReservationsOn(DATE2), false);
+      assert.equal((await assign(p.bookingId, 'kim', ENF)).ok, true);
+    });
+  });
+
+  it('a removed market keeps competing for capacity as the default market', async () => {
+    await approve(policy({ defaultLanes: 1, extraMarkets: { 'test-east': { label: 'Test market', zipPrefixes: ['071'], defaultLanes: 1 } } }));
+    const b = await create('8:00 AM', [car('full', 'small')], LANES, { zipCode: '07102' });
+    assert.equal(b.ok, true);
+    await approve(policy({ defaultLanes: 1 }));
+    const a = await create('8:00 AM', [car('full', 'small')]);
+    assert.equal(a.ok, false, 'the former test-east job now counts in the default market');
   });
 
   it('partial persistence failure: a failed record write releases its lane; the retry takes it', async () => {
@@ -582,6 +697,7 @@ describe('real PostgreSQL: lanes under the cross-client day lock', { skip: !PG_O
   const rowOf = async (id) => { const r = await bookings.get(id, { type: 'json' }); const iv = r.durationSnapshot.interval; return { start: iv.startMinutes, end: iv.occupiedEndMinutes, lane: iv.lane ? iv.lane.laneId : 1 }; };
 
   beforeEach(() => {
+    Lanes.resetCapacityLanesCache();
     index = memoryStore();
     bookings = createCasMemoryStore({});
     lanesStore = createCasMemoryStore({ 'capacity-lanes': { version: 1, revision: 1, updatedAt: null, updatedBy: 'owner', draft: null, approved: { policy: policy({ defaultLanes: 3 }), approvalVersion: 1, approvedAt: null, approvedBy: 'owner' }, history: [] } });
@@ -608,6 +724,22 @@ describe('real PostgreSQL: lanes under the cross-client day lock', { skip: !PG_O
     while (clients.length) await clients.pop().$disconnect().catch(() => null);
   });
 
+  for (const n of [1, 2, 3, 4]) {
+    it(`${n} team(s): 10 concurrent creations in one window → exactly ${n}, lanes 1..${n}`, async () => {
+      lanesStore._data.set('capacity-lanes', { value: JSON.stringify({ version: 1, revision: 1, updatedAt: null, updatedBy: 'owner', draft: null, approved: { policy: policy({ defaultLanes: n }), approvalVersion: 1, approvedAt: null, approvedBy: 'owner' }, history: [] }), etag: `n${n}` });
+      Lanes.resetCapacityLanesCache();
+      const rs = await Promise.all(Array.from({ length: 10 }, () => create('8:00 AM', [car('full', 'small')])));
+      const ok = rs.filter((x) => x.ok);
+      assert.equal(ok.length, n, JSON.stringify(rs.map((x) => x.error || 'ok')));
+      const rows = await Promise.all(ok.map((x) => rowOf(x.bookingId)));
+      assert.deepEqual(rows.map((x) => x.lane).sort(), Array.from({ length: n }, (_, i) => i + 1));
+      assert.equal(holdersOf(index).size, n);
+      const cs = await Promise.all(ok.map((x) => BookingConfirm.confirmBookingTransition({ bookingId: x.bookingId, env: PGL })));
+      assert.ok(cs.every((c) => c.ok));
+      console.log('[capacity-lanes] postgres lanes', JSON.stringify({ teams: n, attempts: rs.length, accepted: ok.length }));
+    });
+  }
+
   it('12 concurrent creations in one window with three teams → exactly three, three lanes', async () => {
     const rs = await Promise.all(Array.from({ length: 12 }, () => create('8:00 AM', [car('full', 'small')])));
     const ok = rs.filter((r) => r.ok);
@@ -627,5 +759,29 @@ describe('real PostgreSQL: lanes under the cross-client day lock', { skip: !PG_O
     const rows = await Promise.all(confirmed.map((r) => rowOf(r.bookingId)));
     assertLaneSafety(rows, 3, 'postgres mixed');
     console.log('[capacity-lanes] postgres mixed', JSON.stringify({ attempts: rs.length, created: ok.length, confirmed: confirmed.length }));
+  });
+});
+
+/* ------------------------------------------------------------- page */
+
+describe('Owner Studio Team Capacity page (static)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'admin-owner-studio-capacity.html'), 'utf8');
+  it('uses the admin session gate, the ops-settings actions and never offers activation', () => {
+    assert.ok(html.includes('/assets/owner-studio/session-gate.js'));
+    for (const a of Lanes.CAPACITY_LANE_ACTIONS) if (a !== 'discard_capacity_lanes_draft' || html.includes(a)) assert.ok(html.includes(a), a);
+    assert.ok(!/activate|CD1_CAPACITY_LANES['"]?\s*[:=]/i.test(html.replace(/does not activate|not active|activates?\b[^<]*off by default|not activate|activation/gi, '')), 'no activation control');
+    assert.ok(html.includes('noindex,nofollow'));
+  });
+  it('renders nothing before data loads (no crash on start) and edits weekly, window and date rules', () => {
+    assert.ok(/function refreshButtons\(\) \{\s*if \(!state\.data \|\| !state\.working\) return;/.test(html));
+    for (const id of ['f-default', 'f-weekly', 'f-windows', 'f-dates', 'btn-add-window', 'btn-add-date', 'btn-preview-save', 'btn-confirm-save', 'btn-review-approval', 'btn-confirm-approve', 'ack-check', 'sched-table']) assert.ok(html.includes(`id="${id}"`), id);
+  });
+  it('is linked from every Owner Studio page and routed', () => {
+    for (const page of ['admin-owner-studio.html', 'admin-owner-studio-catalog.html', 'admin-owner-studio-durations.html', 'admin-owner-studio-booking-policy.html', 'admin-owner-studio-capacity.html']) {
+      assert.ok(fs.readFileSync(path.join(__dirname, '..', page), 'utf8').includes('href="/admin/owner-studio/capacity"'), page);
+    }
+    assert.ok(fs.readFileSync(path.join(__dirname, '..', 'netlify.toml'), 'utf8').includes('from = "/admin/owner-studio/capacity"'));
   });
 });

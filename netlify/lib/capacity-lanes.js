@@ -150,6 +150,11 @@ function validatePolicy(policy) {
       if (w.weekday !== null && !/^[0-6]$/.test(w.weekday)) errors.push({ path: at(`windows.${i}.weekday`), code: 'invalid_weekday', message: 'Weekday 0 (Sunday) – 6 (Saturday).' });
       if (!validLanes(w.lanes)) errors.push({ path: at(`windows.${i}.lanes`), code: 'out_of_range', message: `Window teams: 1–${MAX_LANES}.` });
     });
+    for (const [other, om] of Object.entries(p.markets)) {
+      if (other <= id || other === p.defaultMarket || id === p.defaultMarket) continue;
+      const clash = m.zipPrefixes.find((z) => om.zipPrefixes.some((y) => z === y));
+      if (clash) errors.push({ path: at('zipPrefixes'), code: 'ambiguous_zip_prefix', message: `ZIP prefix ${clash} is used by ${id} and ${other}; every ZIP must belong to one market.` });
+    }
     if (id !== p.defaultMarket && !m.zipPrefixes.length) warnings.push({ path: at('zipPrefixes'), code: 'unreachable_market', message: 'A market without ZIP prefixes is used only by bookings that already name it.' });
     if (id !== p.defaultMarket && m.zipPrefixes.some((z) => !/^\d{3,5}$/.test(z))) errors.push({ path: at('zipPrefixes'), code: 'invalid_zip_prefix', message: 'ZIP prefixes: 3 to 5 digits.' });
     const max = Math.max(m.defaultLanes || 1, ...Object.values(m.weekly).filter(Number.isInteger), ...Object.values(m.dates).filter(Number.isInteger), ...m.windows.map((w) => w.lanes).filter(Number.isInteger));
@@ -195,11 +200,32 @@ function marketFor(booking, policy = null) {
   if (stored && (!p || p.markets[stored])) return stored;
   const zip = String((booking && (booking.zipCode || booking.zip)) || '').replace(/\D/g, '');
   if (p && zip) {
+    // Longest matching prefix wins. Two markets with the same longest prefix
+    // are ambiguous (approval refuses that): the default market is used.
+    let best = null;
+    let bestLen = 0;
+    let tie = false;
     for (const [id, m] of Object.entries(p.markets)) {
-      if (id !== p.defaultMarket && m.zipPrefixes.some((z) => zip.startsWith(z))) return id;
+      if (id === p.defaultMarket) continue;
+      for (const z of m.zipPrefixes) {
+        if (!zip.startsWith(z)) continue;
+        if (z.length > bestLen) { best = id; bestLen = z.length; tie = false; } else if (z.length === bestLen && id !== best) tie = true;
+      }
     }
+    if (best && !tie) return best;
   }
   return (p && p.defaultMarket) || DEFAULT_MARKET;
+}
+
+/**
+ * A holder's market as the current policy knows it: a market that is no
+ * longer configured is treated as the default market (it keeps competing for
+ * capacity; it is never ignored).
+ */
+function knownMarket(policy, marketId) {
+  const p = policy ? shapePolicy(policy) : null;
+  if (!p) return DEFAULT_MARKET;
+  return marketId && p.markets[marketId] ? marketId : p.defaultMarket;
 }
 
 /** Approved lanes for (market, date, slot). Unknown market or no policy → 1. */
@@ -342,8 +368,7 @@ function techIntervalOf(booking, date, cells = null) {
  * same day. Gate off → { ok: true } without any read. Call inside the day lock
  * (withCapacityLock) together with the assignment write.
  */
-async function techScheduleConflict(booking, { techId = null, phone = null, env = process.env } = {}) {
-  if (!lanesActive(env)) return { ok: true };
+async function techScheduleConflict(booking, { techId = null, phone = null } = {}) {
   if (!techId && !phone) return { ok: true };
   const Flex = require('./flexible-arrival-start');
   const availability = require('./operational-availability');
@@ -375,13 +400,55 @@ async function techScheduleConflict(booking, { techId = null, phone = null, env 
  * check (gate on). Gate off: `write()` exactly as before.
  */
 async function guardTechAssignment(booking, { techId = null, phone = null, env = process.env } = {}, write) {
-  if (!lanesActive(env)) return write();
+  if (!(await techGuardApplies(booking, env))) return write();
   const CC = require('./checkout-capacity');
   return CC.withCapacityLock(CC.bookingDates(booking), async () => {
-    const check = await techScheduleConflict(booking, { techId, phone, env });
+    const check = await techScheduleConflict(booking, { techId, phone });
     if (!check.ok) return check;
     return write();
   });
+}
+
+/**
+ * The technician overlap rule applies while the gate is on, and also after it
+ * is turned off on any date that still holds multi-team reservations (a lane
+ * stamp with more than one team): rollback never allows one technician on two
+ * simultaneous jobs. A date without such stamps costs one key listing.
+ */
+async function techGuardApplies(booking, env = process.env) {
+  if (lanesActive(env)) return true;
+  const availability = require('./operational-availability');
+  const parts = availability.isoDateParts(booking && booking.preferredDate);
+  if (!parts) return false;
+  return multiTeamReservationsOn(parts.iso);
+}
+
+async function multiTeamReservationsOn(date) {
+  try {
+    const SlotIndex = require('./slot-index');
+    const CE = require('./capacity-engine');
+    const Flex = require('./flexible-arrival-start');
+    const store = SlotIndex.scopedSlotIndexStore() || await SlotIndex.slotIndexStore();
+    const keys = await CE.listKeys(store, `${Flex.STAMP_PREFIX}${date}/`);
+    if (!keys.length) return false;
+    const stamps = await Flex.mapBounded(keys, Flex.READ_CONCURRENCY, (k) => store.get(k, { type: 'json' }).catch(() => null));
+    return stamps.some((st) => st && ((Number(st.lanes) || 1) > 1 || (Number(st.lane) || 1) > 1));
+  } catch {
+    return true; // unreadable: apply the rule (fail closed)
+  }
+}
+
+/**
+ * Inside the day lock, before a reservation of an ASSIGNED booking changes its
+ * interval (reschedule, duration adjustment, service change): the technician
+ * must not end up on two overlapping jobs. Same applicability as assignment.
+ */
+async function techIntervalGuard(booking, env = process.env) {
+  const techId = booking && booking.assignedTechId ? String(booking.assignedTechId) : null;
+  const phone = booking && String(booking.assignmentKind || '').toLowerCase() === 'freelance' ? (booking.freelancePhone || null) : null;
+  if (!techId && !phone) return { ok: true };
+  if (!(await techGuardApplies(booking, env))) return { ok: true };
+  return techScheduleConflict(booking, { techId, phone });
 }
 
 /* --------------------------------------------------------------- view */
@@ -552,5 +619,9 @@ module.exports = {
   capacityLanesAction,
   techScheduleConflict,
   guardTechAssignment,
+  techIntervalGuard,
+  techGuardApplies,
+  multiTeamReservationsOn,
+  knownMarket,
   TECH_CONFLICT_MESSAGE,
 };

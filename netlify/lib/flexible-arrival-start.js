@@ -530,7 +530,8 @@ async function compatibleHoldersFor(booking, { nowMs = Date.now(), readBookings 
     if (lanes > 1 || lane.laneId > 1) {
       const all = await loadDayHolders(parts.iso, { nowMs, readBookings });
       if (!all.ok) return none;
-      const fit = blockedBy({ cells: [...mine], interval: self, holders: all.holders, selfId: id, counts, laneId: lane.laneId, lanes: Math.max(1, lanes), marketId: lane.marketId });
+      const known = all.holders.map((h) => (h.marketId ? { ...h, marketId: Lanes.knownMarket(ctx.policy, h.marketId) } : h));
+      const fit = blockedBy({ cells: [...mine], interval: self, holders: known, selfId: id, counts, laneId: lane.laneId, lanes: Math.max(1, lanes), marketId: lane.marketId });
       // Fits its lane and the simultaneous limit: every holder sharing a cell
       // is in another lane, another market or exactly disjoint.
       if (fit.blocked || lanes < 1) return none;
@@ -545,11 +546,14 @@ async function compatibleHoldersFor(booking, { nowMs = Date.now(), readBookings 
   // (gate never used) two exact intervals sharing a cell always overlap.
   const selfFlex = !!plannedMarkerOf(booking.durationSnapshot && booking.durationSnapshot.interval);
   if (!selfFlex && !sharing.some((h) => h.flex)) return none;
-  const selfMarket = marketOfRecord(booking);
-  const marketsApart = require('./capacity-lanes').lanesActive(env);
+  const LanesMod = require('./capacity-lanes');
+  const marketsApart = LanesMod.lanesActive(env);
+  const lctx = marketsApart ? await LanesMod.loadLanesContext({ env }) : null;
+  const known = (m) => (lctx && lctx.ok ? LanesMod.knownMarket(lctx.policy, m) : DEFAULT_MARKET);
+  const selfMarket = known(marketOfRecord(booking));
   const ids = new Set(sharing
     .filter((h) => h.exact && h.commitment !== null
-      && (!overlaps(h.exact, self) || (marketsApart && h.marketId && h.marketId !== selfMarket)))
+      && (!overlaps(h.exact, self) || (marketsApart && h.marketId && known(h.marketId) !== selfMarket)))
     .map((h) => h.bookingId));
   return { ok: true, ids };
 }

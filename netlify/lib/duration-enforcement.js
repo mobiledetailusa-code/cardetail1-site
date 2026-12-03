@@ -628,8 +628,9 @@ async function flexContextFor({ booking, date, ctx, config, reason, env = proces
   }
   const day = await Flex.loadDayHolders(parts.iso, { store: s, readBookings });
   if (!day.ok) return null;
+  const holders = policy ? day.holders.map((h) => (h.marketId ? { ...h, marketId: Lanes.knownMarket(policy, h.marketId) } : h)) : day.holders;
   return {
-    holders: day.holders,
+    holders,
     counts: reason === 'confirm' ? Flex.COUNTS.confirmed : Flex.COUNTS.all,
     selfId: booking ? (booking.id || booking.bookingId || null) : null,
     flexEnabled,

@@ -31,9 +31,10 @@
       .tc-week { grid-template-columns:repeat(4, minmax(0, 1fr)); }
       .catalog-action-bar .bar-actions { flex-wrap:wrap; }
       .catalog-action-bar .bar-actions button { flex:1 1 45%; min-height:44px; }
-      .tc-table thead { display:none; }
-      .tc-table tr { display:block; border-bottom:1px solid var(--os-line-plain); padding:6px 0; }
-      .tc-table td { display:block; border:0; padding:2px 0; }
+      .tc-table:not(.tc-sched) thead { display:none; }
+      .tc-table:not(.tc-sched) tr { display:block; border-bottom:1px solid var(--os-line-plain); padding:6px 0; }
+      .tc-table:not(.tc-sched) td { display:block; border:0; padding:2px 0; }
+      .tc-sched th, .tc-sched td { padding:6px 4px; text-align:center; }
     }
   </style>
 </head>
@@ -323,6 +324,7 @@
     }
 
     function refreshButtons() {
+      if (!state.data || !state.working) return; // nothing loaded yet
       var dirty = isDirty();
       el('btn-preview-save').disabled = state.busy || !dirty;
       el('btn-undo').disabled = state.busy || !dirty;

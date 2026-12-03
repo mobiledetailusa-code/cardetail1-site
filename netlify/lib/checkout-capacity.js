@@ -172,6 +172,10 @@ async function flexScoped(booking, nowMs, deps, work, { counts = null, env = pro
     scope = null;
   }
   const id = String((booking && (booking.id || booking.bookingId)) || '').trim();
+  // Multi-Team Capacity V1: an assigned job moved or lengthened must not
+  // overlap another job of the same technician (checked under this lock).
+  const tech = await require('./capacity-lanes').techIntervalGuard(booking, env).catch(() => ({ ok: false, error: 'booking_verification_unavailable', statusCode: 503 }));
+  if (!tech.ok) return tech;
   const result = (!scope || !scope.ids || !scope.ids.size || !id) ? await work() : await SlotIndex.withCompatibleHolders(id, scope.ids, work);
   // Still inside the day lock: stamp this booking's exact interval (or drop a
   // stamp that no longer describes it) so later reservations can trust it.
