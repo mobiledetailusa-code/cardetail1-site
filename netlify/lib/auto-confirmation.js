@@ -226,7 +226,7 @@ async function capacityReasons(booking, patch, config, nowMs, deps) {
   const CE = require('./capacity-engine');
   // Flexible Arrival Start: a holder whose exact interval is known and
   // disjoint may share a conservative cell (same rule as protectConfirmation).
-  const scope = await require('./flexible-arrival-start').compatibleHoldersFor(projected, { nowMs }).catch(() => null);
+  const scope = await require('./flexible-arrival-start').compatibleHoldersFor(projected, { nowMs, counts: require('./flexible-arrival-start').COUNTS.confirmed }).catch(() => null);
   const shared = scope && scope.ids ? scope.ids : new Set();
   for (const slot of writes) {
     const holds = (await SlotIndex.readSlotHolds(slot.slotDate, slot.slotTime, { excludeId: id, nowMs, bookedOnly: true }))

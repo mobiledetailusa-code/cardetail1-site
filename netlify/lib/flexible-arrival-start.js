@@ -116,6 +116,44 @@ function flexMarkerOf(interval) {
   return f;
 }
 
+/**
+ * Multi-Team Capacity V1: the lane (generic team) a booking was placed in,
+ * the lane count it was planned against and its market.
+ */
+function laneMarkerOf(interval) {
+  const l = interval && interval.lane;
+  if (!l || typeof l !== 'object' || l.schemaVersion !== MARKER_SCHEMA_VERSION) return null;
+  if (!Number.isInteger(l.laneId) || l.laneId < 1 || !Number.isInteger(l.lanes) || l.lanes < 1) return null;
+  return l;
+}
+
+function buildLaneMarker({ laneId, lanes, marketId }) {
+  return { schemaVersion: MARKER_SCHEMA_VERSION, laneId, lanes, marketId: marketId || DEFAULT_MARKET };
+}
+
+/** A plan made by this module (flexible start and / or lane). */
+function plannedMarkerOf(interval) {
+  return flexMarkerOf(interval) || laneMarkerOf(interval);
+}
+
+const DEFAULT_MARKET = 'nj-north';
+
+function laneOfRecord(booking) {
+  const l = laneMarkerOf(booking && booking.durationSnapshot && booking.durationSnapshot.interval);
+  return l ? l.laneId : 1;
+}
+
+function marketOfRecord(booking) {
+  const l = laneMarkerOf(booking && booking.durationSnapshot && booking.durationSnapshot.interval);
+  return (l && l.marketId) || (booking && booking.marketId) || DEFAULT_MARKET;
+}
+
+/** Conservative extent of cells: [first cell, last cell + 2 h). */
+function cellSpan(cells) {
+  const mins = [...(cells || [])].map(slotMinutes).filter((m) => m !== null).sort((a, b) => a - b);
+  return mins.length ? { start: mins[0], end: mins[mins.length - 1] + 120 } : null;
+}
+
 function buildMarker({ labelMinutes, plannedStartMinutes, arrivalWindow = null }) {
   return {
     schemaVersion: MARKER_SCHEMA_VERSION,
@@ -139,7 +177,7 @@ function exactIntervalOf(booking, date) {
   const iv = snap.interval;
   // A conservative (until end of day) occupancy is exact only with a planned
   // start: [plannedStart, workday end).
-  if (!EXACT_SOURCES.has(String(snap.source || '')) && !(snap.source === 'unknown_until_day_end' && flexMarkerOf(iv))) return null;
+  if (!EXACT_SOURCES.has(String(snap.source || '')) && !(snap.source === 'unknown_until_day_end' && plannedMarkerOf(iv))) return null;
   if (!iv || iv.date !== date || !isNum(iv.startMinutes) || !isNum(iv.occupiedEndMinutes)) return null;
   if (iv.occupiedEndMinutes <= iv.startMinutes) return null;
   if (booking.appointmentSchedule && booking.appointmentSchedule.multiDay) return null;
@@ -206,23 +244,33 @@ async function loadDayHolders(date, { nowMs = Date.now(), store = null, readBook
     if (ids.length) records = await (readBookings || readBookingsStrong)(ids);
     const holders = await mapBounded([...byId.values()], READ_CONCURRENCY, async (h) => {
       const b = (records && (records.get(h.bookingId) || records.get(normalizeId(h.bookingId)))) || null;
-      const flex = !!(b && b.durationSnapshot && flexMarkerOf(b.durationSnapshot.interval));
+      const flex = !!(b && b.durationSnapshot && plannedMarkerOf(b.durationSnapshot.interval));
       // An exact interval is trusted only when the interval stamp written under
-      // the day lock (with the holder's cells) agrees with the stored record.
-      // A record not yet committed, an in-flight change, or a holder reserved
-      // before this release (no stamp) is treated conservatively.
+      // the day lock (with the holder's cells) agrees with the stored record:
+      // same interval, same lane, same market. A record not yet committed, an
+      // in-flight change, or a holder reserved before this release (no stamp)
+      // is treated conservatively.
+      const read = !recordsFor || recordsFor(h);
+      const stamp = read ? await s.get(stampKey(parts.iso, h.bookingId), { type: 'json' }).catch(() => null) : null;
       const declared = b && flex ? exactIntervalOf(b, parts.iso) : null;
+      const lane = b ? laneOfRecord(b) : 1;
+      const marketId = b ? marketOfRecord(b) : DEFAULT_MARKET;
       let exact = null;
-      if (declared) {
-        const stamp = await s.get(stampKey(parts.iso, h.bookingId), { type: 'json' }).catch(() => null);
-        if (stamp && stamp.start === declared.start && stamp.end === declared.end) exact = declared;
-      }
+      if (declared && stamp && stamp.start === declared.start && stamp.end === declared.end
+        && (stamp.lane || 1) === lane && (stamp.marketId || DEFAULT_MARKET) === marketId) exact = declared;
       return {
         ...h,
         hasRecord: !!b,
         commitment: b ? commitmentOf(b) : 'unknown',
         exact,
         flex,
+        // Lane / market are trusted with the exact interval only. An untrusted
+        // holder WITH a stamp may be mid-change: it counts in every lane.
+        lane: exact ? lane : null,
+        marketId: exact ? marketId : null,
+        stamped: !!stamp,
+        span: cellSpan(h.cells),
+        record: b,
       };
     });
     return { ok: true, date: parts.iso, holders };
@@ -293,10 +341,11 @@ async function refreshStamp(booking) {
     const store = SlotIndex.scopedSlotIndexStore();
     if (!store) return; // only ever written inside the day lock
     const key = stampKey(parts.iso, id);
-    const flex = !!(booking.durationSnapshot && flexMarkerOf(booking.durationSnapshot.interval));
+    const flex = !!(booking.durationSnapshot && plannedMarkerOf(booking.durationSnapshot.interval));
     const exact = flex ? exactIntervalOf(booking, parts.iso) : null;
     if (exact) {
-      await store.setJSON(key, { start: exact.start, end: exact.end, at: new Date().toISOString() });
+      const marker = laneMarkerOf(booking.durationSnapshot.interval);
+      await store.setJSON(key, { start: exact.start, end: exact.end, lane: laneOfRecord(booking), marketId: marketOfRecord(booking), ...(marker ? { lanes: marker.lanes } : {}), at: new Date().toISOString() });
     } else if (typeof store.delete === 'function' && await store.get(key, { type: 'json' }).catch(() => null)) {
       await store.delete(key);
     }
@@ -325,12 +374,16 @@ const COUNTS = Object.freeze({
  * known and disjoint (it may then share a conservative cell); any counted
  * holder whose exact interval overlaps blocks as well.
  */
-function blockedBy({ cells, interval, holders, selfId = null, counts = COUNTS.all, capacity = 1 }) {
+function blockedBy({ cells, interval, holders, selfId = null, counts = COUNTS.all, capacity = 1, laneId = null, lanes = 1, marketId = null }) {
+  // Market isolation: a holder of another market (trusted) never competes.
+  const sameMarket = (h) => !(marketId && h.exact && h.marketId && h.marketId !== marketId);
+  if (laneId && lanes > 1) return laneBlockedBy({ cells, interval, holders, selfId, counts, laneId, lanes, sameMarket });
   const wanted = new Set(cells || []);
   const perCell = new Map();
   for (const h of holders || []) {
     if (selfId && String(h.bookingId) === String(selfId)) continue;
     if (!counts(h)) continue;
+    if (!sameMarket(h)) continue;
     if (h.exact && overlaps(h.exact, interval)) return { blocked: true, reason: 'overlap', bookingId: h.bookingId };
     const compatible = !!(h.exact && h.commitment !== null);
     if (compatible) continue;
@@ -341,6 +394,63 @@ function blockedBy({ cells, interval, holders, selfId = null, counts = COUNTS.al
     }
   }
   return { blocked: false };
+}
+
+/**
+ * Several lanes (Multi-Team Capacity V1). A job in lane `laneId` is blocked by:
+ *   - a trusted holder in the same lane whose exact interval overlaps;
+ *   - an untrusted holder that may be in this lane (no stamp: a single-team
+ *     reservation, lane 1; stamped but not trusted: mid-change, every lane)
+ *     and shares one of its cells;
+ *   - more than `lanes` jobs at any minute of its interval (all lanes; an
+ *     untrusted holder occupies its whole cell span).
+ */
+function laneBlockedBy({ cells, interval, holders, selfId, counts, laneId, lanes, sameMarket }) {
+  const wanted = new Set(cells || []);
+  const busy = [];
+  for (const h of holders || []) {
+    if (selfId && String(h.bookingId) === String(selfId)) continue;
+    if (!counts(h) || !sameMarket(h)) continue;
+    const trusted = !!(h.exact && h.commitment !== null);
+    const iv = trusted ? h.exact : h.span;
+    if (iv && overlaps(iv, interval)) busy.push(iv);
+    const inLane = trusted ? h.lane === laneId : (h.stamped ? true : laneId === 1);
+    if (!inLane) continue;
+    if (trusted) {
+      if (overlaps(h.exact, interval)) return { blocked: true, reason: 'overlap', bookingId: h.bookingId };
+      continue;
+    }
+    if ([...h.cells].some((c) => wanted.has(c))) return { blocked: true, reason: 'cell_held', bookingId: h.bookingId };
+  }
+  if (maxConcurrent(busy, interval) + 1 > lanes) return { blocked: true, reason: 'capacity' };
+  return { blocked: false };
+}
+
+/** Most intervals of `list` running at the same minute inside `within`. */
+function maxConcurrent(list, within) {
+  const ev = [];
+  for (const iv of list) {
+    const a = Math.max(iv.start, within.start);
+    const b = Math.min(iv.end, within.end);
+    if (b > a) { ev.push([a, 1]); ev.push([b, -1]); }
+  }
+  ev.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  let cur = 0;
+  let max = 0;
+  for (const [, d] of ev) { cur += d; if (cur > max) max = cur; }
+  return max;
+}
+
+/**
+ * First lane (1..lanes) the job fits in; `preferLane` is tried first (a
+ * booking keeps its lane while it still fits). null when none fits.
+ */
+function chooseLane({ cells, interval, holders, selfId = null, counts = COUNTS.all, lanes, marketId = null, preferLane = null }) {
+  const order = [...new Set([...(Number.isInteger(preferLane) && preferLane >= 1 ? [preferLane] : []), ...Array.from({ length: lanes }, (_, i) => i + 1)])];
+  for (const laneId of order) {
+    if (!blockedBy({ cells, interval, holders, selfId, counts, laneId, lanes, marketId }).blocked) return laneId;
+  }
+  return null;
 }
 
 /**
@@ -397,7 +507,7 @@ function windowEndFor(arrivalWindow) {
  * because both exact intervals are known and disjoint. Read failures return an
  * empty set (no sharing: every holder counts, exactly as without this module).
  */
-async function compatibleHoldersFor(booking, { nowMs = Date.now(), readBookings = null } = {}) {
+async function compatibleHoldersFor(booking, { nowMs = Date.now(), readBookings = null, counts = COUNTS.all, env = process.env } = {}) {
   const none = { ok: true, ids: new Set() };
   if (!booking) return none;
   const id = String(booking.id || booking.bookingId || '').trim();
@@ -409,16 +519,37 @@ async function compatibleHoldersFor(booking, { nowMs = Date.now(), readBookings 
   const { writes } = SlotIndex.spanWritesFor({ ...booking, isDraft: false, kind: 'booking' });
   const mine = new Set(writes.filter((w) => w.slotDate === parts.iso).map((w) => w.slotTime));
   if (!mine.size) return none;
+  const lane = laneMarkerOf(booking.durationSnapshot && booking.durationSnapshot.interval);
+  const Lanes = require('./capacity-lanes');
+  if (lane && Lanes.lanesActive(env)) {
+    // Several teams: the lane count comes from the APPROVED capacity read now,
+    // under the lock (a reduction applies to every new decision). Unreadable
+    // → one team (no sharing).
+    const ctx = await Lanes.loadLanesContext({ env });
+    const lanes = ctx.ok ? Lanes.lanesFor(ctx.policy, lane.marketId, parts.iso, booking.preferredTime) : 1;
+    if (lanes > 1 || lane.laneId > 1) {
+      const all = await loadDayHolders(parts.iso, { nowMs, readBookings });
+      if (!all.ok) return none;
+      const fit = blockedBy({ cells: [...mine], interval: self, holders: all.holders, selfId: id, counts, laneId: lane.laneId, lanes: Math.max(1, lanes), marketId: lane.marketId });
+      // Fits its lane and the simultaneous limit: every holder sharing a cell
+      // is in another lane, another market or exactly disjoint.
+      if (fit.blocked || lanes < 1) return none;
+      return { ok: true, ids: new Set(all.holders.filter((h) => h.bookingId !== id && [...h.cells].some((c) => mine.has(c))).map((h) => h.bookingId)) };
+    }
+  }
   const day = await loadDayHolders(parts.iso, { nowMs, readBookings, recordsFor: (h) => h.bookingId !== id && [...h.cells].some((c) => mine.has(c)) });
   if (!day.ok) return none;
   const sharing = day.holders.filter((h) => h.bookingId !== id && [...h.cells].some((c) => mine.has(c)));
   if (!sharing.length) return none;
   // Sharing is only ever needed around a flexible reservation. Without one
   // (gate never used) two exact intervals sharing a cell always overlap.
-  const selfFlex = !!flexMarkerOf(booking.durationSnapshot && booking.durationSnapshot.interval);
+  const selfFlex = !!plannedMarkerOf(booking.durationSnapshot && booking.durationSnapshot.interval);
   if (!selfFlex && !sharing.some((h) => h.flex)) return none;
+  const selfMarket = marketOfRecord(booking);
+  const marketsApart = require('./capacity-lanes').lanesActive(env);
   const ids = new Set(sharing
-    .filter((h) => h.exact && h.commitment !== null && !overlaps(h.exact, self))
+    .filter((h) => h.exact && h.commitment !== null
+      && (!overlaps(h.exact, self) || (marketsApart && h.marketId && h.marketId !== selfMarket)))
     .map((h) => h.bookingId));
   return { ok: true, ids };
 }
@@ -432,6 +563,15 @@ module.exports = {
   START_STEP_MINUTES,
   MARKER_SCHEMA_VERSION,
   COUNTS,
+  DEFAULT_MARKET,
+  laneMarkerOf,
+  buildLaneMarker,
+  plannedMarkerOf,
+  laneOfRecord,
+  marketOfRecord,
+  cellSpan,
+  maxConcurrent,
+  chooseLane,
   flexMode,
   flexActive,
   dateSupportsFlex,

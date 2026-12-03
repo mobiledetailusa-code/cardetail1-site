@@ -390,6 +390,8 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/request-expiry.js',
     // Flexible Arrival Start V1 (gated off, CD1_FLEXIBLE_ARRIVAL_START).
     'netlify/lib/flexible-arrival-start.js',
+    // Multi-Team Capacity V1 (gated off, CD1_CAPACITY_LANES).
+    'netlify/lib/capacity-lanes.js',
     'netlify/lib/booking-duration-adjustment.js',
     'netlify/functions/request-expiry-sweep.js',
     'netlify/lib/test-isolation.js',

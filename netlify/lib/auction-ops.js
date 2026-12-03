@@ -208,7 +208,12 @@ async function assignAuctionWinnerToBooking(jobId, adminNote) {
       note: adminNote || '',
     }),
   };
-  await bookStore.setJSON(jobId, patchedBooking);
+  // Multi-Team Capacity V1: same technician-overlap rule as QuickOps (gate on only).
+  const written = await require('./capacity-lanes').guardTechAssignment(booking, { techId: auction.winner.techId }, async () => {
+    await bookStore.setJSON(jobId, patchedBooking);
+    return { ok: true };
+  });
+  if (!written || !written.ok) return written || { ok: false, error: 'assignment_failed' };
 
   auction.status = 'assigned';
   auction.assignedAt = now;

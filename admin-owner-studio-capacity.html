@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Team Capacity — Owner Studio</title>
+  <link rel="stylesheet" href="/assets/owner-studio/studio.css">
+  <style>
+    .tc-states { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; }
+    .tc-state { border:1px solid var(--os-line); border-radius:var(--os-r); padding:12px; background:var(--os-surface); min-width:0; }
+    .tc-state h3 { margin:0 0 6px; font-size:.82rem; letter-spacing:.04em; text-transform:uppercase; color:var(--os-ink-soft); }
+    .tc-state b { font-size:1rem; display:block; }
+    .tc-state.is-active { border-left:3px solid var(--os-gold); }
+    .tc-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px 18px; }
+    .tc-field label { display:block; font-size:.82rem; color:var(--os-ink-soft); margin-bottom:4px; }
+    .tc-field input, .tc-field select { width:100%; min-height:44px; box-sizing:border-box; }
+    .tc-table { width:100%; border-collapse:collapse; font-size:.86rem; }
+    .tc-table th, .tc-table td { text-align:left; padding:6px; border-bottom:1px solid var(--os-line-plain); vertical-align:middle; }
+    .tc-table input, .tc-table select { min-height:40px; width:100%; box-sizing:border-box; }
+    .tc-week { display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:8px; }
+    .tc-week label { font-size:.78rem; color:var(--os-ink-soft); display:block; margin-bottom:4px; }
+    .tc-week input { width:100%; min-height:44px; box-sizing:border-box; text-align:center; }
+    .tc-sched td.multi { font-weight:700; color:var(--os-gold); }
+    #approval-ack label { display:flex; gap:8px; align-items:flex-start; text-align:left; }
+    #approval-ack input[type="checkbox"] { width:auto; min-height:0; flex:0 0 auto; margin-top:3px; }
+    .tc-errors { color:var(--os-bad); font-size:.84rem; margin:6px 0 0; padding-left:18px; }
+    .tc-warn { color:var(--os-ink-soft); font-size:.84rem; margin:6px 0 0; padding-left:18px; }
+    @media (max-width: 760px) {
+      .tc-states, .tc-grid { grid-template-columns:1fr; }
+      .tc-week { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+      .catalog-action-bar .bar-actions { flex-wrap:wrap; }
+      .catalog-action-bar .bar-actions button { flex:1 1 45%; min-height:44px; }
+      .tc-table thead { display:none; }
+      .tc-table tr { display:block; border-bottom:1px solid var(--os-line-plain); padding:6px 0; }
+      .tc-table td { display:block; border:0; padding:2px 0; }
+    }
+  </style>
+</head>
+<body>
+<div class="studio">
+
+  <aside class="studio-rail">
+    <div class="rail-brand">
+      <span class="rail-mark" aria-hidden="true">CD</span>
+      <span>
+        <b>Owner Studio</b>
+        <span>Control plane</span>
+      </span>
+    </div>
+
+    <nav class="rail-nav" aria-label="Owner Studio modules">
+      <span class="rail-heading">Workspace</span>
+      <a class="rail-link is-ready" href="/admin/owner-studio">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Overview</span>
+      </a>
+      <a class="rail-link is-ready" href="/admin/owner-studio/catalog">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Catalog</span>
+      </a>
+      <a class="rail-link is-ready" href="/admin/owner-studio/durations">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Service durations</span>
+      </a>
+      <a class="rail-link is-ready" href="/admin/owner-studio/booking-policy">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Booking policy</span>
+      </a>
+      <a class="rail-link is-ready" href="/admin/owner-studio/capacity" aria-current="page">
+        <span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Team capacity</span>
+      </a>
+
+      <span class="rail-heading">On this page</span>
+      <a class="rail-link" href="#states"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Proposed · approved · active</span></a>
+      <a class="rail-link" href="#market"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Market &amp; weekly teams</span></a>
+      <a class="rail-link" href="#windows"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Arrival windows</span></a>
+      <a class="rail-link" href="#dates"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Specific dates</span></a>
+      <a class="rail-link" href="#schedule"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">Approved schedule</span></a>
+      <a class="rail-link" href="#history"><span class="rail-dot" aria-hidden="true"></span><span class="rl-name">History</span></a>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="rail-state">
+        Team capacity
+        <dl>
+          <dt>Revision</dt><dd id="rail-revision">—</dd>
+          <dt>Approved</dt><dd id="rail-approval">—</dd>
+          <dt>Active</dt><dd id="rail-active">no</dd>
+        </dl>
+      </div>
+      <a class="rail-back" href="/admin">← Admin portal</a>
+    </div>
+  </aside>
+
+  <div class="studio-main">
+    <div class="topbar">
+      <div>
+        <h1>Team Capacity</h1>
+        <div class="sub">Simultaneous appointments per market, weekday, date and arrival window · configuration only</div>
+      </div>
+      <div class="topbar-meta">
+        <span class="env-pill is-off" id="active-pill">One team (not active)</span>
+      </div>
+    </div>
+
+  <main class="page">
+    <div id="status-banner" class="banner" role="status" aria-live="polite" hidden></div>
+    <div id="conflict-banner" class="banner readonly" role="alert" hidden>
+      <span id="conflict-text"></span>
+      <button type="button" class="secondary warn" id="btn-reload-latest">Reload latest version</button>
+    </div>
+    <div class="banner" style="border-left:3px solid var(--os-gold)">
+      Each team is a capacity lane reserved when an appointment is booked, before any technician is assigned.
+      Saving or approving does not activate anything: CD1_CAPACITY_LANES is a deployment setting, off by default,
+      and while it is off every date has one team. A lower number never cancels or moves an existing appointment.
+    </div>
+
+    <div id="tc-app" hidden>
+    <section id="states" aria-label="Capacity states">
+      <div class="tc-states">
+        <div class="tc-state"><h3>Proposed (draft)</h3><b id="st-draft">—</b><span class="muted" id="st-draft-sub"></span></div>
+        <div class="tc-state"><h3>Approved</h3><b id="st-approved">—</b><span class="muted" id="st-approved-sub"></span></div>
+        <div class="tc-state is-active"><h3>Active at runtime</h3><b id="st-active">—</b><span class="muted" id="st-active-sub"></span></div>
+      </div>
+    </section>
+
+    <div class="catalog-action-bar" role="region" aria-label="Capacity actions" style="margin-top:14px">
+      <span class="bar-version">Revision <b id="bar-revision">—</b></span>
+      <span id="bar-status" class="bar-status muted" aria-live="polite">Loading…</span>
+      <div class="bar-actions">
+        <button type="button" class="secondary" id="btn-reload">Reload</button>
+        <button type="button" class="secondary" id="btn-undo" disabled>Undo unsaved edits</button>
+        <button type="button" class="secondary" id="btn-discard-draft">Discard saved draft</button>
+        <button type="button" class="secondary" id="btn-review-approval">Review &amp; approve</button>
+        <button type="button" id="btn-preview-save" disabled>Preview &amp; save draft</button>
+      </div>
+    </div>
+
+    <section id="review" class="card" hidden aria-live="polite" style="margin-top:14px">
+      <h2 id="review-title">Review</h2>
+      <div id="review-body"></div>
+      <div id="approval-ack" hidden>
+        <label><input type="checkbox" id="ack-check"> <span id="ack-text"></span></label>
+      </div>
+      <div class="bar-actions" style="margin-top:10px">
+        <button type="button" id="btn-confirm-save" hidden>Save draft</button>
+        <button type="button" id="btn-confirm-approve" hidden disabled>Approve team capacity</button>
+        <button type="button" class="secondary" id="btn-cancel-review">Cancel</button>
+      </div>
+    </section>
+
+    <section id="market" class="card" style="margin-top:14px">
+      <h2>Market &amp; weekly teams</h2>
+      <div class="tc-grid">
+        <div class="tc-field"><label for="f-market">Market</label><select id="f-market"></select></div>
+        <div class="tc-field"><label for="f-default">Default teams (every day without another rule)</label><input id="f-default" type="number" min="1" step="1" inputmode="numeric"></div>
+      </div>
+      <p class="muted" style="margin:12px 0 6px">Default weekly schedule — blank uses the default.</p>
+      <div class="tc-week" id="f-weekly"></div>
+    </section>
+
+    <section id="windows" class="card" style="margin-top:14px">
+      <h2>Arrival windows</h2>
+      <p class="muted">Teams for one arrival window, on a weekday or on a specific date. A date rule wins over a weekday rule.</p>
+      <table class="tc-table" aria-label="Arrival window rules">
+        <thead><tr><th>Weekday or date</th><th>Arrival window</th><th>Teams</th><th></th></tr></thead>
+        <tbody id="f-windows"></tbody>
+      </table>
+      <button type="button" class="secondary" id="btn-add-window" style="margin-top:8px">Add window rule</button>
+    </section>
+
+    <section id="dates" class="card" style="margin-top:14px">
+      <h2>Specific dates</h2>
+      <p class="muted">Teams for a whole date (all windows without their own rule).</p>
+      <table class="tc-table" aria-label="Date rules">
+        <thead><tr><th>Date</th><th>Teams</th><th></th></tr></thead>
+        <tbody id="f-dates"></tbody>
+      </table>
+      <button type="button" class="secondary" id="btn-add-date" style="margin-top:8px">Add date</button>
+    </section>
+
+    <section id="schedule" class="card" style="margin-top:14px">
+      <h2>Approved weekly schedule</h2>
+      <p class="muted" id="schedule-note"></p>
+      <div style="overflow-x:auto"><table class="tc-table tc-sched" id="sched-table" aria-label="Approved weekly schedule"></table></div>
+    </section>
+
+    <section id="history" class="card" style="margin-top:14px">
+      <h2>History</h2>
+      <ul id="history-list" class="muted" style="padding-left:18px"></ul>
+    </section>
+    </div>
+  </main>
+  </div>
+</div>
+  <script src="/netlify/lib/admin-session-client.js"></script>
+  <script src="/assets/owner-studio/session-gate.js"></script>
+  <script>
+  (function () {
+    'use strict';
+
+    var ENDPOINT = '/.netlify/functions/ops-settings';
+    var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    var state = { data: null, working: null, market: null, busy: false, review: null };
+
+    function el(id) { return document.getElementById(id); }
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function clone(v) { return JSON.parse(JSON.stringify(v)); }
+    function token() {
+      try { return (window.CD1AdminSession && CD1AdminSession.getToken && CD1AdminSession.getToken()) || ''; } catch (_) { return ''; }
+    }
+    async function call(action, payload) {
+      var headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+      var t = token();
+      if (t) headers['x-admin-key'] = t;
+      var res;
+      try {
+        res = await fetch(ENDPOINT, { method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify(Object.assign({ action: action }, payload || {})) });
+      } catch (_) {
+        return { status: 0, data: { ok: false, error: 'network', userMessage: 'Network error. Nothing was changed.' } };
+      }
+      var data = {};
+      try { data = await res.json(); } catch (_) { data = { ok: false, error: 'bad_response' }; }
+      return { status: res.status, data: data };
+    }
+    function setStatus(text, kind) {
+      var b = el('status-banner');
+      b.textContent = text || '';
+      b.className = 'banner' + (kind === 'bad' ? ' readonly' : '');
+      b.hidden = !text;
+    }
+
+    function baseline() { var d = state.data; return d.draft || (d.approved && d.approved.policy) || d.proposal; }
+    function m() { return state.working.markets[state.market]; }
+    function numOrNull(v) { if (v === '' || v == null) return null; var n = Number(v); return isFinite(n) ? n : v; }
+    function isDirty() {
+      if (!state.data) return false;
+      if (!state.data.draft && !state.data.approved) return true;
+      return JSON.stringify(state.working) !== JSON.stringify(baseline());
+    }
+    function slots() { return state.data.slots || []; }
+
+    /* ------------------------------------------------------------ render */
+
+    function renderStates() {
+      var d = state.data;
+      el('bar-revision').textContent = d.revision;
+      el('rail-revision').textContent = d.revision;
+      el('st-draft').textContent = d.draft ? 'Saved draft' : (d.proposal ? 'Proposal (not saved)' : 'None');
+      el('st-draft-sub').textContent = d.draft ? '' : 'One team, as today';
+      el('st-approved').textContent = d.approved ? ('Version ' + d.approved.approvalVersion) : 'None';
+      el('st-approved-sub').textContent = d.approved ? ('Approved ' + String(d.approved.approvedAt || '').slice(0, 10)) : 'Nothing approved: one team everywhere';
+      el('rail-approval').textContent = d.approved ? ('v' + d.approved.approvalVersion) : 'none';
+      var active = !!(d.active && d.active.lanesActive);
+      el('st-active').textContent = active ? 'Approved capacity in use' : 'One team (gate off)';
+      el('st-active-sub').textContent = d.active ? d.active.statement : '';
+      el('rail-active').textContent = active ? 'yes' : 'no';
+      el('active-pill').textContent = active ? 'Team capacity active' : 'One team (not active)';
+    }
+
+    function renderMarket() {
+      var sel = el('f-market');
+      sel.innerHTML = Object.keys(state.working.markets).map(function (id) {
+        var label = state.working.markets[id].label || id;
+        return '<option value="' + esc(id) + '"' + (id === state.market ? ' selected' : '') + '>' + esc(label) + ' (' + esc(id) + ')</option>';
+      }).join('');
+      el('f-default').value = m().defaultLanes == null ? '' : m().defaultLanes;
+      el('f-weekly').innerHTML = DAYS.map(function (name, d) {
+        var v = m().weekly[d];
+        return '<div><label for="f-wd-' + d + '">' + name + '</label><input id="f-wd-' + d + '" data-weekday="' + d + '" type="number" min="1" step="1" inputmode="numeric" value="' + (v == null ? '' : esc(v)) + '" placeholder="' + esc(m().defaultLanes || 1) + '"></div>';
+      }).join('');
+    }
+
+    function slotOptions(selected) {
+      return slots().map(function (s) {
+        return '<option value="' + esc(s.slot) + '"' + (s.slot === selected ? ' selected' : '') + '>' + esc(s.slot) + (s.arrivalWindow ? ' (' + esc(s.arrivalWindow) + ')' : '') + '</option>';
+      }).join('');
+    }
+
+    function renderWindows() {
+      el('f-windows').innerHTML = m().windows.map(function (w, i) {
+        var when = w.date ? w.date : (w.weekday != null ? 'wd:' + w.weekday : '');
+        var opts = DAYS.map(function (n, d) { return '<option value="wd:' + d + '"' + (when === 'wd:' + d ? ' selected' : '') + '>Every ' + n + '</option>'; }).join('');
+        return '<tr>' +
+          '<td><select data-w="' + i + '" data-k="when"><option value="date"' + (w.date ? ' selected' : '') + '>A date…</option>' + opts + '</select>' +
+          (w.date || when === '' ? '<input type="date" data-w="' + i + '" data-k="date" value="' + esc(w.date || '') + '" style="margin-top:4px">' : '') + '</td>' +
+          '<td><select data-w="' + i + '" data-k="slot">' + slotOptions(w.slot) + '</select></td>' +
+          '<td><input type="number" min="1" step="1" inputmode="numeric" data-w="' + i + '" data-k="lanes" value="' + (w.lanes == null ? '' : esc(w.lanes)) + '"></td>' +
+          '<td><button type="button" class="secondary" data-remove-w="' + i + '">Remove</button></td></tr>';
+      }).join('') || '<tr><td colspan="4" class="muted">No window rules.</td></tr>';
+    }
+
+    function renderDates() {
+      var entries = Object.keys(m().dates).sort();
+      el('f-dates').innerHTML = entries.map(function (iso) {
+        return '<tr><td><input type="date" data-d="' + esc(iso) + '" data-k="date" value="' + esc(iso) + '"></td>' +
+          '<td><input type="number" min="1" step="1" inputmode="numeric" data-d="' + esc(iso) + '" data-k="lanes" value="' + esc(m().dates[iso]) + '"></td>' +
+          '<td><button type="button" class="secondary" data-remove-d="' + esc(iso) + '">Remove</button></td></tr>';
+      }).join('') || '<tr><td colspan="3" class="muted">No date rules.</td></tr>';
+    }
+
+    function renderSchedule() {
+      var d = state.data;
+      var sched = d.effectiveSchedule || {};
+      var market = sched[state.market] || sched[Object.keys(sched)[0]];
+      el('schedule-note').textContent = d.approved ? 'Teams per weekday and arrival window from the approved capacity (date rules apply on their dates).' : 'Nothing approved yet: this is today’s operation, one team.';
+      if (!market) { el('sched-table').innerHTML = ''; return; }
+      var head = '<thead><tr><th>Window</th>' + DAYS.map(function (n) { return '<th>' + n + '</th>'; }).join('') + '</tr></thead>';
+      var body = slots().map(function (s) {
+        return '<tr><td>' + esc(s.slot) + '</td>' + DAYS.map(function (_, day) {
+          var n = market.weekly[day] ? market.weekly[day][s.slot] : 1;
+          return '<td class="' + (n > 1 ? 'multi' : '') + '">' + esc(n) + '</td>';
+        }).join('') + '</tr>';
+      }).join('');
+      el('sched-table').innerHTML = head + '<tbody>' + body + '</tbody>';
+    }
+
+    function renderHistory() {
+      el('history-list').innerHTML = (state.data.history || []).map(function (h) {
+        return '<li>' + esc(String(h.at || '').replace('T', ' ').slice(0, 16)) + ' · ' + esc(h.action) + ' · ' + esc(h.by) + (h.approvalVersion ? ' · v' + esc(h.approvalVersion) : '') + ' · ' + esc((h.changes || []).length) + ' change(s)</li>';
+      }).join('') || '<li>No history yet.</li>';
+    }
+
+    function refreshButtons() {
+      var dirty = isDirty();
+      el('btn-preview-save').disabled = state.busy || !dirty;
+      el('btn-undo').disabled = state.busy || !dirty;
+      el('btn-discard-draft').disabled = state.busy || !state.data.draft;
+      el('btn-review-approval').disabled = state.busy || !state.data.draft || dirty;
+      el('bar-status').textContent = dirty ? 'Unsaved edits' : (state.data.draft ? 'Draft saved' : 'No changes');
+    }
+
+    function renderAll() {
+      renderStates();
+      renderMarket();
+      renderWindows();
+      renderDates();
+      renderSchedule();
+      renderHistory();
+      refreshButtons();
+    }
+
+    /* ------------------------------------------------------------ editing */
+
+    document.addEventListener('input', function (e) {
+      var t = e.target;
+      if (!state.working) return;
+      if (t.id === 'f-default') m().defaultLanes = numOrNull(t.value);
+      else if (t.dataset && t.dataset.weekday != null) m().weekly[t.dataset.weekday] = numOrNull(t.value);
+      else if (t.dataset && t.dataset.w != null && t.dataset.k === 'lanes') m().windows[Number(t.dataset.w)].lanes = numOrNull(t.value);
+      else if (t.dataset && t.dataset.d != null && t.dataset.k === 'lanes') m().dates[t.dataset.d] = numOrNull(t.value);
+      else return;
+      refreshButtons();
+    });
+    document.addEventListener('change', function (e) {
+      var t = e.target;
+      if (!state.working) return;
+      if (t.id === 'f-market') { state.market = t.value; renderAll(); return; }
+      if (t.dataset && t.dataset.w != null) {
+        var w = m().windows[Number(t.dataset.w)];
+        if (t.dataset.k === 'slot') w.slot = t.value;
+        if (t.dataset.k === 'date') { w.date = t.value || null; w.weekday = null; }
+        if (t.dataset.k === 'when') {
+          if (t.value === 'date') { w.weekday = null; w.date = w.date || ''; }
+          else { w.weekday = t.value.slice(3); w.date = null; }
+          renderWindows();
+        }
+      } else if (t.dataset && t.dataset.d != null && t.dataset.k === 'date') {
+        var old = t.dataset.d;
+        var n = m().dates[old];
+        delete m().dates[old];
+        if (t.value) m().dates[t.value] = n;
+        renderDates();
+      } else return;
+      refreshButtons();
+    });
+    document.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!state.working || !t.dataset) return;
+      if (t.dataset.removeW != null) { m().windows.splice(Number(t.dataset.removeW), 1); renderWindows(); refreshButtons(); }
+      if (t.dataset.removeD != null) { delete m().dates[t.dataset.removeD]; renderDates(); refreshButtons(); }
+    });
+    el('btn-add-window').addEventListener('click', function () {
+      m().windows.push({ date: null, weekday: '1', slot: (slots()[0] || {}).slot || '8:00 AM', lanes: 2 });
+      renderWindows(); refreshButtons();
+    });
+    el('btn-add-date').addEventListener('click', function () {
+      var d = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+      while (m().dates[d] != null) d = new Date(Date.parse(d) + 86400000).toISOString().slice(0, 10);
+      m().dates[d] = 1;
+      renderDates(); refreshButtons();
+    });
+
+    /* ------------------------------------------------------------ actions */
+
+    function showReview(kind, preview, ack) {
+      state.review = { kind: kind, preview: preview };
+      el('review').hidden = false;
+      el('review-title').textContent = kind === 'approve' ? 'Review & approve team capacity' : 'Review draft';
+      var html = '';
+      if (preview.errors && preview.errors.length) html += '<ul class="tc-errors">' + preview.errors.map(function (x) { return '<li>' + esc(x.message) + '</li>'; }).join('') + '</ul>';
+      if (preview.warnings && preview.warnings.length) html += '<ul class="tc-warn">' + preview.warnings.map(function (x) { return '<li>' + esc(x.message) + '</li>'; }).join('') + '</ul>';
+      html += '<p><b>' + esc((preview.changes || []).length) + '</b> change(s)</p><ul class="muted">' + (preview.changes || []).slice(0, 40).map(function (c) {
+        return '<li>' + esc(c.path) + ': ' + esc(c.from == null ? '—' : c.from) + ' → ' + esc(c.to == null ? '—' : c.to) + '</li>';
+      }).join('') + '</ul>';
+      if (preview.reductions && preview.reductions.length) html += '<p class="muted">' + esc(preview.reductions[0].effect) + '</p>';
+      if (preview.activation) html += '<p class="muted">' + esc(preview.activation) + '</p>';
+      el('review-body').innerHTML = html;
+      el('btn-confirm-save').hidden = kind !== 'save';
+      el('btn-confirm-save').disabled = !preview.ok;
+      el('approval-ack').hidden = kind !== 'approve';
+      el('btn-confirm-approve').hidden = kind !== 'approve';
+      el('btn-confirm-approve').disabled = true;
+      el('ack-check').checked = false;
+      if (ack) el('ack-text').textContent = ack;
+    }
+    function hideReview() { state.review = null; el('review').hidden = true; }
+
+    async function load() {
+      setStatus('');
+      var r = await call('get_capacity_lanes');
+      if (!r.data.ok) { setStatus(r.data.userMessage || 'Team capacity could not be read.', 'bad'); return; }
+      state.data = r.data.capacityLanes;
+      state.working = clone(baseline());
+      state.market = state.working.defaultMarket || Object.keys(state.working.markets)[0];
+      el('tc-app').hidden = false;
+      hideReview();
+      renderAll();
+    }
+
+    async function guarded(fn) {
+      if (state.busy) return;
+      state.busy = true; refreshButtons();
+      try { await fn(); } finally { state.busy = false; if (state.data) refreshButtons(); }
+    }
+    function handleConflict(r) {
+      if (r.status === 409 && r.data.error === 'version_conflict') {
+        el('conflict-text').textContent = r.data.userMessage || 'Changed elsewhere.';
+        el('conflict-banner').hidden = false;
+        return true;
+      }
+      return false;
+    }
+
+    el('btn-reload').addEventListener('click', function () { guarded(load); });
+    el('btn-reload-latest').addEventListener('click', function () { el('conflict-banner').hidden = true; guarded(load); });
+    el('btn-undo').addEventListener('click', function () { state.working = clone(baseline()); hideReview(); renderAll(); });
+    el('btn-cancel-review').addEventListener('click', hideReview);
+    el('ack-check').addEventListener('change', function () { el('btn-confirm-approve').disabled = !el('ack-check').checked || !(state.review && state.review.preview.ok); });
+
+    el('btn-preview-save').addEventListener('click', function () {
+      guarded(async function () {
+        var r = await call('preview_capacity_lanes_draft', { expectedRevision: state.data.revision, draft: state.working });
+        if (handleConflict(r)) return;
+        if (!r.data.ok) { setStatus(r.data.userMessage || 'Preview failed.', 'bad'); return; }
+        showReview('save', r.data.preview);
+      });
+    });
+    el('btn-confirm-save').addEventListener('click', function () {
+      guarded(async function () {
+        var r = await call('save_capacity_lanes_draft', { expectedRevision: state.data.revision, draft: state.working, previewHash: state.review.preview.previewHash });
+        if (handleConflict(r)) return;
+        if (!r.data.ok) { setStatus(r.data.userMessage || 'Save failed.', 'bad'); return; }
+        setStatus('Draft saved. Nothing is active.');
+        state.data = r.data.capacityLanes; state.working = clone(baseline()); hideReview(); renderAll();
+      });
+    });
+    el('btn-review-approval').addEventListener('click', function () {
+      guarded(async function () {
+        var r = await call('preview_capacity_lanes_approval', { expectedRevision: state.data.revision });
+        if (handleConflict(r)) return;
+        if (!r.data.ok) { setStatus(r.data.userMessage || 'Preview failed.', 'bad'); return; }
+        showReview('approve', r.data.preview, r.data.acknowledgement);
+      });
+    });
+    el('btn-confirm-approve').addEventListener('click', function () {
+      guarded(async function () {
+        var r = await call('approve_capacity_lanes', { expectedRevision: state.data.revision, previewHash: state.review.preview.previewHash, confirmApproval: true, acknowledgement: el('ack-text').textContent });
+        if (handleConflict(r)) return;
+        if (!r.data.ok) { setStatus(r.data.userMessage || 'Approval failed.', 'bad'); return; }
+        setStatus('Team capacity approved. It is not active until the deployment gate is turned on.');
+        state.data = r.data.capacityLanes; state.working = clone(baseline()); hideReview(); renderAll();
+      });
+    });
+    el('btn-discard-draft').addEventListener('click', function () {
+      guarded(async function () {
+        var r = await call('discard_capacity_lanes_draft', { expectedRevision: state.data.revision });
+        if (handleConflict(r)) return;
+        if (!r.data.ok) { setStatus(r.data.userMessage || 'Discard failed.', 'bad'); return; }
+        state.data = r.data.capacityLanes; state.working = clone(baseline()); hideReview(); renderAll();
+      });
+    });
+
+    window.addEventListener('beforeunload', function (e) { if (isDirty() && state.data && (state.data.draft || state.data.approved)) { e.preventDefault(); e.returnValue = ''; } });
+
+    function start() { guarded(load); }
+    if (window.CD1OwnerStudioGate && typeof CD1OwnerStudioGate.whenReady === 'function') CD1OwnerStudioGate.whenReady(start);
+    else start();
+  })();
+  </script>
+</body>
+</html>

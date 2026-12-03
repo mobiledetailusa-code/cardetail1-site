@@ -429,6 +429,8 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
     interval = { ...interval, startMinutes: planned.startMinutes, completionMinutes: completion, occupiedEndMinutes: end, ...(planned.marker ? { flex: planned.marker } : {}) };
     const approvedCells = inventory.filter((c) => { const m = slotMinutes(c); return m !== null && m >= start && m < end; });
     cells = sortCells([...approvedCells, ...legacyCells]);
+    const laneMk = laneMarkerFor({ booking, prior, date: parts.iso, time, span: { start: planned.startMinutes, end }, cells, legacy, reason, flex });
+    if (laneMk) interval = { ...interval, lane: laneMk };
   } else {
     // Unknown / unapproved / unsupported: never a false opening.
     source = SOURCE.UNKNOWN_UNTIL_DAY_END;
@@ -441,6 +443,8 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
       ? plannedStartFor({ booking, prior, date: parts.iso, time, label: start, chosen: null, fixedEndMinutes: dayEnd, workday, legacy, legacyCells, inventory, reason, flex })
       : { startMinutes: start, marker: null };
     interval = { ...interval, startMinutes: plannedU.startMinutes, occupiedEndMinutes: dayEnd, ...(plannedU.marker ? { flex: plannedU.marker } : {}) };
+    const laneMk = dayEnd !== null ? laneMarkerFor({ booking, prior, date: parts.iso, time, span: { start: plannedU.startMinutes, end: dayEnd }, cells, legacy, reason, flex }) : null;
+    if (laneMk) interval = { ...interval, lane: laneMk };
   }
   if (enforced) {
     if (!cells.length || !cells.includes(time)) return failure('booking_time_unavailable', 409, NOT_SCHEDULABLE_MESSAGE);
@@ -521,14 +525,16 @@ function plannedStartFor({ booking, prior, date, time, label, chosen, fixedEndMi
   const window = (booking && booking.preferredArrivalWindow) || null;
   const priorInterval = prior && prior.interval && prior.interval.date === date && prior.interval.startTime === time ? prior.interval : null;
   const priorFlex = priorInterval ? Flex.flexMarkerOf(priorInterval) : null;
-  const replan = !!flex && FLEX_REPLAN_REASONS.has(String(reason || ''));
+  // Several teams on this date: no flexible start (the slot start is used).
+  const fctx = flex && flex.flexEnabled !== false ? flex : null;
+  const replan = !!fctx && FLEX_REPLAN_REASONS.has(String(reason || ''));
   if (priorFlex && !replan && Number.isFinite(priorInterval.startMinutes) && priorInterval.startMinutes >= label) {
     return {
       startMinutes: priorInterval.startMinutes,
       marker: Flex.buildMarker({ labelMinutes: label, plannedStartMinutes: priorInterval.startMinutes, arrivalWindow: priorFlex.arrivalWindow || window }),
     };
   }
-  if (!flex) return { startMinutes: label, marker: null };
+  if (!fctx) return { startMinutes: label, marker: null };
   // A new start is chosen only for a new or pending plan, or an explicit move
   // to another date / slot. A booking already at this slot without a planned
   // start keeps the slot start (it is never moved automatically).
@@ -547,13 +553,48 @@ function plannedStartFor({ booking, prior, date, time, label, chosen, fixedEndMi
     workday,
     windowEndMinutes: Flex.windowEndFor(window),
     cellsAt,
-    holders: flex.holders || [],
-    selfId: flex.selfId || (booking && (booking.id || booking.bookingId)) || null,
-    counts: flex.counts || Flex.COUNTS.all,
+    holders: fctx.holders || [],
+    selfId: fctx.selfId || (booking && (booking.id || booking.bookingId)) || null,
+    counts: fctx.counts || Flex.COUNTS.all,
     preferStartMinutes: priorFlex && Number.isFinite(priorInterval.startMinutes) ? priorInterval.startMinutes : null,
   });
   const startMinutes = picked ? picked.startMinutes : label;
   return { startMinutes, marker: Flex.buildMarker({ labelMinutes: label, plannedStartMinutes: startMinutes, arrivalWindow: window }) };
+}
+
+/**
+ * Multi-Team Capacity V1: the lane this plan occupies, or null (single-team
+ * behavior, no marker). A booking that already has a lane at this date and
+ * slot keeps it (also after the gate is turned off) unless it is a new or
+ * pending plan; a new lane is the first one where it fits (exact intervals in
+ * the lane + simultaneous limit). No fitting lane → lane 1, and the capacity
+ * checks that follow refuse it. Pure.
+ */
+function laneMarkerFor({ booking, prior, date, time, span, cells, legacy, reason, flex }) {
+  const Flex = require('./flexible-arrival-start');
+  if (legacy && legacy.appointmentSchedule && legacy.appointmentSchedule.multiDay) return null;
+  if (!span || !Number.isFinite(span.start) || !Number.isFinite(span.end)) return null;
+  const priorInterval = prior && prior.interval && prior.interval.date === date && prior.interval.startTime === time ? prior.interval : null;
+  const priorLane = priorInterval ? Flex.laneMarkerOf(priorInterval) : null;
+  if (!flex || !flex.lanesActive) return priorLane || null;
+  const lanes = Math.max(1, Number(flex.lanesFor ? flex.lanesFor(time) : 1) || 1);
+  const marketId = (priorLane && priorLane.marketId) || flex.marketId || Flex.DEFAULT_MARKET;
+  const replan = FLEX_REPLAN_REASONS.has(String(reason || ''));
+  if (priorLane && !replan) return Flex.buildLaneMarker({ laneId: priorLane.laneId, lanes, marketId });
+  let laneId = 1;
+  if (lanes > 1) {
+    laneId = Flex.chooseLane({
+      cells,
+      interval: span,
+      holders: flex.holders || [],
+      selfId: flex.selfId || (booking && (booking.id || booking.bookingId)) || null,
+      counts: flex.counts || Flex.COUNTS.all,
+      lanes,
+      marketId,
+      preferLane: priorLane ? priorLane.laneId : null,
+    }) || 1;
+  }
+  return Flex.buildLaneMarker({ laneId, lanes, marketId });
 }
 
 /**
@@ -564,9 +605,21 @@ function plannedStartFor({ booking, prior, date, time, label, chosen, fixedEndMi
  */
 async function flexContextFor({ booking, date, ctx, config, reason, env = process.env, store = null, readBookings = null }) {
   const Flex = require('./flexible-arrival-start');
-  if (!Flex.flexActive(env)) return null;
+  const Lanes = require('./capacity-lanes');
+  const flexOn = Flex.flexActive(env);
+  const lanesOn = Lanes.lanesActive(env);
+  if (!flexOn && !lanesOn) return null;
   const parts = availability.isoDateParts(date);
-  if (!parts || !ctx || !Flex.dateSupportsFlex(ctx.capacity, parts.iso, config)) return null;
+  if (!parts || !ctx) return null;
+  // Multi-Team Capacity V1: approved lanes (read failure → one team).
+  let lanesCtx = null;
+  if (lanesOn) lanesCtx = await Lanes.loadLanesContext({ env });
+  const policy = lanesCtx && lanesCtx.ok ? lanesCtx.policy : null;
+  const marketId = Lanes.marketFor(booking, policy);
+  const lanesFor = (slot) => (lanesCtx && lanesCtx.ok ? Lanes.lanesFor(policy, marketId, parts.iso, slot) : 1);
+  const maxLanes = lanesCtx && lanesCtx.ok ? Lanes.maxLanesForDate(policy, marketId, parts.iso) : 1;
+  const flexEnabled = flexOn && maxLanes === 1 && Flex.dateSupportsFlex(ctx.capacity, parts.iso, config);
+  if (!flexEnabled && !lanesOn) return null;
   let s = store;
   try {
     s = s || require('./slot-index').scopedSlotIndexStore() || await engine().strongIndexStore();
@@ -579,6 +632,11 @@ async function flexContextFor({ booking, date, ctx, config, reason, env = proces
     holders: day.holders,
     counts: reason === 'confirm' ? Flex.COUNTS.confirmed : Flex.COUNTS.all,
     selfId: booking ? (booking.id || booking.bookingId || null) : null,
+    flexEnabled,
+    lanesActive: lanesOn,
+    lanesFor,
+    maxLanes,
+    marketId,
   };
 }
 
@@ -663,9 +721,11 @@ function logBlocked(blockers) {
 /** Fields a booking stores from a plan. */
 function planFields(plan) {
   if (!plan || !plan.ok) return {};
+  const lane = plan.durationSnapshot && plan.durationSnapshot.interval ? plan.durationSnapshot.interval.lane : null;
   return {
     appointmentSchedule: plan.appointmentSchedule || null,
     durationSnapshot: plan.durationSnapshot,
+    ...(lane && lane.marketId ? { marketId: lane.marketId } : {}),
   };
 }
 
@@ -749,20 +809,21 @@ function enforcedStartFits({ vehicles, durationMinutes = 0, companionInterior = 
     ...(arrivalWindow ? { preferredArrivalWindow: arrivalWindow } : {}),
   };
   const selfId = excludeId ? String(excludeId) : virtual.id;
-  const flex = flexDay && Array.isArray(flexDay.holders) ? { holders: flexDay.holders, selfId } : null;
+  const flex = flexDay && Array.isArray(flexDay.holders) ? { ...flexDay, selfId } : null;
   const plan = planEnforcedOccupancy({ booking: virtual, date, startTime: slot, config, ctx, reason: 'availability', reuseSnapshot: false, flex });
   if (!plan.ok) return { ok: false, error: plan.error, userMessage: plan.userMessage || null };
   const iv = plan.durationSnapshot && plan.durationSnapshot.interval;
-  if (flex && iv && iv.flex && !(plan.appointmentSchedule && plan.appointmentSchedule.multiDay)) {
-    // Flexible start: exact intervals decide; cells of holders whose exact
-    // interval is unknown still count.
+  if (flex && iv && (iv.flex || iv.lane) && !(plan.appointmentSchedule && plan.appointmentSchedule.multiDay)) {
+    // Flexible start / team lanes: exact intervals decide; cells of holders
+    // whose exact interval is unknown still count.
     for (const cell of plan.cells) {
       if (Math.min(1, availability.capacityForSlot(date, cell, config)) < 1) return { ok: false, error: 'booking_slot_unavailable' };
     }
     const Flex = require('./flexible-arrival-start');
-    const b = Flex.blockedBy({ cells: plan.cells, interval: { start: iv.startMinutes, end: iv.occupiedEndMinutes }, holders: flexDay.holders, selfId });
+    const lane = iv.lane || null;
+    const b = Flex.blockedBy({ cells: plan.cells, interval: { start: iv.startMinutes, end: iv.occupiedEndMinutes }, holders: flexDay.holders, selfId, laneId: lane ? lane.laneId : null, lanes: lane ? lane.lanes : 1, marketId: lane ? lane.marketId : null });
     if (b.blocked) return { ok: false, error: 'booking_slot_unavailable' };
-    return { ok: true, cells: plan.cells, source: plan.durationSnapshot.source, plannedStart: iv.flex.plannedStart, delayMinutes: iv.flex.delayMinutes };
+    return { ok: true, cells: plan.cells, source: plan.durationSnapshot.source, plannedStart: iv.flex ? iv.flex.plannedStart : null, delayMinutes: iv.flex ? iv.flex.delayMinutes : 0, laneId: lane ? lane.laneId : null, lanes: lane ? lane.lanes : 1 };
   }
   const days = plan.appointmentSchedule && plan.appointmentSchedule.multiDay
     ? plan.appointmentSchedule.days

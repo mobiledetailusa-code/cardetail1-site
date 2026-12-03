@@ -294,7 +294,7 @@ async function enforceScheduleFields(b, { checkSlot = false, excludeId = null, b
     if (!span.ok) return { taken: true, span };
     const plan = flex ? durationPlans.get(`${dateIso}|${startSlot}`) : null;
     const iv = plan && plan.ok && plan.durationSnapshot ? plan.durationSnapshot.interval : null;
-    if (iv && iv.flex && !(plan.appointmentSchedule && plan.appointmentSchedule.multiDay)) {
+    if (iv && (iv.flex || iv.lane) && !(plan.appointmentSchedule && plan.appointmentSchedule.multiDay)) {
       // Exact intervals decide; holders without one still count per cell.
       // The reservation itself is re-verified under the day lock.
       const Flex = require('../lib/flexible-arrival-start');
@@ -306,6 +306,9 @@ async function enforceScheduleFields(b, { checkSlot = false, excludeId = null, b
         holders: flex.holders,
         selfId: excludeId || b.id || null,
         counts: bookedOnly ? Flex.COUNTS.booked : Flex.COUNTS.all,
+        laneId: iv.lane ? iv.lane.laneId : null,
+        lanes: iv.lane ? iv.lane.lanes : 1,
+        marketId: iv.lane ? iv.lane.marketId : null,
       });
       return { taken: blocked.blocked, span };
     }
