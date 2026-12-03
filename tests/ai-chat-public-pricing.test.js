@@ -193,6 +193,8 @@ const REVOPS_FUNCTION_ALLOWLIST = new Set([
   'netlify/functions/analytics-public-config.mjs',
   // Bounded drain for confirmation analytics. Does not confirm or text.
   'netlify/functions/confirm-analytics-recovery.js',
+  // Conversion Attribution V1: read-only admin report/export (default off).
+  'netlify/functions/admin-ads-attribution.js',
 ]);
 
 function assertOnlyAllowedFunctionDiff(tracked, label) {

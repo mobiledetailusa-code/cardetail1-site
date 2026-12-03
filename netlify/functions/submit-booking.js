@@ -139,6 +139,7 @@ function smsOutbox() {
 }
 const { enabled } = require('../lib/twilio-runtime-policy');
 const { canonicalBookingSmsConsent } = require('../lib/sms-program');
+const { takeBookingAttribution } = require('../lib/ad-attribution');
 const {
   reconcileCardOnFileFromStripe,
   siIdPrefix,
@@ -1281,6 +1282,11 @@ exports.handler = async (event) => {
   });
   if (rateLimit.blocked) return rateLimit.response;
 
+  // Conversion Attribution V1: always remove the raw browser object so it can
+  // never be spread into a record unsanitized. It is stored (sanitized) only at
+  // finalize and only when CD1_AD_ATTRIBUTION_CAPTURE=on. Never throws.
+  const adAttribution = takeBookingAttribution(b);
+
   // C-1: Strip all fields the browser must never control.
   for (const f of CLIENT_BLOCKED_FIELDS) delete b[f];
   for (const f of CLIENT_OFFER_BLOCKED_FIELDS) delete b[f];
@@ -1706,6 +1712,8 @@ exports.handler = async (event) => {
       ),
       // Transactional consent never implies promotional consent.
       marketingSmsConsentAccepted: false,
+      // Sanitized ad attribution (absent unless the capture gate is on).
+      ...(adAttribution ? { adAttribution } : {}),
       // Payment fields: trust Blobs, not the browser
       paymentStatus:        'no_payment_required_yet',
       paymentWorkflowStatus:'no_payment_required_yet',

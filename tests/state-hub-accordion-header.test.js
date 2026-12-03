@@ -399,6 +399,8 @@ test('no Netlify Function files changed in this UX scope', () => {
     'netlify/functions/stripe-config.js',
     // Bounded drain for confirmation analytics. Does not confirm or text.
     'netlify/functions/confirm-analytics-recovery.js',
+    // Conversion Attribution V1: read-only admin report/export (default off).
+    'netlify/functions/admin-ads-attribution.js',
   ]);
   for (const file of functionChanges) {
     assert.ok(allowed.has(file), `unexpected function change: ${file}`);

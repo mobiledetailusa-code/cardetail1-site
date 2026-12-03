@@ -292,6 +292,54 @@
     }
   }
 
+  // Conversion Attribution V1: the snapshot sent once with the booking finalize
+  // request. It reads the attribution already stored above and re-checks
+  // Marketing consent at submit time, so a withdrawal before submit removes the
+  // click IDs even if an older copy is still in storage. The server sanitizes
+  // it again and stores it only when its capture gate is on. Never throws.
+  function bookingAttributionSnapshot() {
+    try {
+      var stored = null;
+      try { stored = JSON.parse(localStorage.getItem(ATTR_KEY) || 'null'); } catch (eRead) { stored = null; }
+      if (!stored || typeof stored !== 'object') return null;
+      var consent = { analytics: false, marketing: false };
+      try {
+        var c = global.Cardetail1Consent && global.Cardetail1Consent.getConsent
+          ? global.Cardetail1Consent.getConsent() : null;
+        if (c) consent = { analytics: c.analytics === true, marketing: c.marketing === true };
+      } catch (eConsent) { consent = { analytics: false, marketing: false }; }
+      var allowClick = consent.marketing === true;
+      var touch = function (t) {
+        if (!t || typeof t !== 'object') return null;
+        return {
+          utm_source: cleanAttr(t.utm_source), utm_medium: cleanAttr(t.utm_medium),
+          utm_campaign: cleanAttr(t.utm_campaign), utm_content: cleanAttr(t.utm_content),
+          utm_term: cleanAttr(t.utm_term), landing_page: cleanAttr(t.landing_page),
+          referrer_domain: cleanAttr(t.referrer_domain),
+          seen_at: cleanAttr(t.seen_at || t.first_seen_at),
+          gclid: allowClick ? cleanAttr(t.gclid) : null,
+          gbraid: allowClick ? cleanAttr(t.gbraid) : null,
+          wbraid: allowClick ? cleanAttr(t.wbraid) : null,
+        };
+      };
+      return {
+        utm_source: cleanAttr(stored.utm_source), utm_medium: cleanAttr(stored.utm_medium),
+        utm_campaign: cleanAttr(stored.utm_campaign), utm_content: cleanAttr(stored.utm_content),
+        utm_term: cleanAttr(stored.utm_term), landing_page: cleanAttr(stored.landing_page),
+        referrer_domain: cleanAttr(stored.referrer_domain),
+        first_seen_at: cleanAttr(stored.first_seen_at), last_seen_at: cleanAttr(stored.last_seen_at),
+        gclid: allowClick ? cleanAttr(stored.gclid) : null,
+        gbraid: allowClick ? cleanAttr(stored.gbraid) : null,
+        wbraid: allowClick ? cleanAttr(stored.wbraid) : null,
+        first_touch: touch(stored.first_touch),
+        last_touch: touch(stored.last_touch),
+        consent: consent,
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
   function sanitizeProps(props) {
     var out = {};
     Object.keys(props || {}).forEach(function (k) {
@@ -1255,6 +1303,7 @@
     initAdapters: initAdapters,
     initPageView: initPageView,
     captureAttribution: captureAttribution,
+    getBookingAttribution: bookingAttributionSnapshot,
     getSessionId: getSessionId,
     getDeliveryStatus: deliveryStatus,
     getDeliverySnapshot: deliverySnapshot,
@@ -1277,4 +1326,21 @@
   };
   resumePendingDeliveries();
   bindPhoneLinkClicks();
+
+  // Conversion Attribution V1: when Marketing consent is withdrawn, erase the
+  // stored click IDs now instead of on the next page view. captureAttribution()
+  // scrubs gclid/gbraid/wbraid whenever Marketing is not allowed.
+  (function bindConsentWithdrawal() {
+    try {
+      var doc = global.document;
+      if (!doc || typeof doc.addEventListener !== 'function' || global.__cd1AttrConsentBound) return;
+      global.__cd1AttrConsentBound = true;
+      doc.addEventListener('cd1:consent-changed', function (ev) {
+        try {
+          var detail = ev && ev.detail;
+          if (detail && detail.marketing === false) captureAttribution();
+        } catch (e) { /* never break the consent banner */ }
+      });
+    } catch (e) { /* noop */ }
+  })();
 })(typeof window !== 'undefined' ? window : globalThis);

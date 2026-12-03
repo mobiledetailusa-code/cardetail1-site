@@ -831,11 +831,28 @@
     return { 'Content-Type': 'application/json' };
   }
 
+  // Conversion Attribution V1: add the stored ad attribution to the request
+  // body only (never to the locally saved booking). Any failure sends the
+  // booking without it; attribution must never block checkout.
+  function withAdAttribution(body) {
+    try {
+      var rev = root.Cardetail1Revenue;
+      if (!body || typeof body !== 'object' || !rev || typeof rev.getBookingAttribution !== 'function') return body;
+      var attribution = rev.getBookingAttribution();
+      if (!attribution) return body;
+      var out = Object.assign({}, body);
+      out.adAttribution = attribution;
+      return out;
+    } catch (e) {
+      return body;
+    }
+  }
+
   async function postBooking(body) {
     return fetch(backend() + '/submit-booking', {
       method: 'POST',
       headers: headers(),
-      body: JSON.stringify(body),
+      body: JSON.stringify(withAdAttribution(body)),
     });
   }
 
@@ -1221,6 +1238,7 @@
     isRetryableFinalizeCode: isRetryableFinalizeCode,
     isAmbiguousFinalizeFailure: isAmbiguousFinalizeFailure,
     isPersistedResponse: isPersistedResponse,
+    withAdAttribution: withAdAttribution,
     submit: submit,
     install: install,
     formatArrival: formatArrival,

@@ -1,0 +1,712 @@
+'use strict';
+
+/**
+ * Conversion Attribution V1 — capture, consent withdrawal, commercial events,
+ * financial reconciliation, Data Manager export, admin report and function.
+ * Pure modules plus the admin function with injected deps; no network, Blobs
+ * or Postgres access.
+ */
+const { describe, it, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.join(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+
+const attr = require('../netlify/lib/ad-attribution');
+const ce = require('../netlify/lib/commercial-events');
+const gx = require('../netlify/lib/google-ads-export');
+const rep = require('../netlify/lib/ad-attribution-report');
+const admin = require('../netlify/functions/admin-ads-attribution');
+const Review = require('../assets/booking-review-runtime.js');
+
+const NOW = new Date('2026-12-03T15:00:00.000Z');
+const GCLID = 'Cj0KCQiA_test-GCLID_0123456789';
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const types = (t) => t.events.map((e) => e.type);
+
+function rawAttribution(overrides = {}) {
+  return {
+    utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'cd1-p1-hudson',
+    utm_content: 'e', utm_term: 'car detailing jersey city',
+    landing_page: '/hudson-county-hub', referrer_domain: 'www.google.com',
+    first_seen_at: '2026-11-20T10:00:00.000Z', last_seen_at: '2026-11-20T10:05:00.000Z',
+    gclid: GCLID, gbraid: null, wbraid: null,
+    first_touch: { utm_source: 'bing', utm_medium: 'cpc', utm_campaign: 'other-camp', landing_page: '/hudson-county-hub', first_seen_at: '2026-11-01T10:00:00.000Z' },
+    last_touch: { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'cd1-p1-hudson', landing_page: '/hudson-county-hub', gclid: GCLID, seen_at: '2026-11-20T10:00:00.000Z' },
+    consent: { analytics: true, marketing: true },
+    ...overrides,
+  };
+}
+
+function stored(overrides = {}) {
+  return attr.sanitizeBookingAttribution(rawAttribution(overrides), { now: NOW });
+}
+
+function booking(overrides = {}) {
+  return {
+    id: 'bk_test_001',
+    isDraft: false,
+    bookingVersion: 3,
+    finalizedAt: '2026-11-20T10:30:00.000Z',
+    approvedFinalAmount: 250,
+    email: 'Jane.Doe@gmail.com',
+    phone: '(551) 389-0000',
+    adAttribution: stored(),
+    eventLog: [],
+    ...overrides,
+  };
+}
+
+const settle = (id, cents, at, extra = {}) => ({ entryId: id, kind: 'settlement', amountCents: cents, occurredAt: at, ...extra });
+
+// Confirmed, completed and fully paid well before NOW (past the 48h hold).
+const DONE = {
+  confirmationAnalytics: { storedApprovedDollars: 250 },
+  eventLog: [
+    { action: 'booking_confirmed', at: '2026-11-21T09:00:00.000Z' },
+    { action: 'complete_service', at: '2026-11-24T16:00:00.000Z' },
+  ],
+  ledger: { approvedCents: 25000, entries: [settle('s1', 25000, '2026-11-24T16:05:00.000Z')] },
+};
+
+// ── Capture ────────────────────────────────────────────────────────────────
+
+describe('capture: server sanitizer and consent at capture', () => {
+  it('stores sanitized UTMs, landing page, timestamps, consent and click IDs', () => {
+    const r = stored();
+    assert.equal(r.schemaVersion, 1);
+    assert.equal(r.gclid, GCLID);
+    assert.equal(r.utm_campaign, 'cd1-p1-hudson');
+    assert.equal(r.landingPage, '/hudson-county-hub');
+    assert.equal(r.capturedAt, NOW.toISOString());
+    assert.equal(r.clickSeenAt, '2026-11-20T10:00:00.000Z');
+    assert.equal(r.consent.adUserData, 'granted');
+    assert.equal(r.consent.withdrawnAt, null);
+    assert.equal(r.attributionClass, 'click_id');
+  });
+
+  it('drops every click ID when Marketing consent is denied or missing', () => {
+    for (const consent of [{ analytics: true, marketing: false }, undefined, { marketing: 'true' }]) {
+      const r = stored({ consent });
+      assert.equal(r.gclid, null);
+      assert.equal(r.lastTouch.gclid, null);
+      assert.equal(r.consent.adUserData, 'denied');
+      assert.equal(r.attributionClass, 'utm');
+    }
+  });
+
+  it('rejects malformed values field by field', () => {
+    const r = stored({
+      gclid: 'abc def<script>',
+      utm_source: 'x'.repeat(500),
+      landing_page: '/hub?email=a@b.com#x',
+      referrer_domain: 'bad host!',
+      first_seen_at: '2099-01-01T00:00:00Z',
+      last_seen_at: 'not a date',
+      last_touch: { gclid: 'short', seen_at: '2026-11-20T10:00:00Z' },
+      first_touch: 'nope',
+    });
+    assert.equal(r.gclid, null);
+    assert.equal(r.utm_source.length, 150);
+    assert.equal(r.landingPage, '/hub');
+    assert.equal(r.referrerDomain, null);
+    assert.equal(r.firstSeenAt, null);
+    assert.equal(r.lastSeenAt, null);
+    assert.equal(r.lastTouch.gclid, null);
+    assert.equal(r.firstTouch, null);
+  });
+
+  it('returns null for unusable input and never throws', () => {
+    assert.equal(attr.sanitizeBookingAttribution(null), null);
+    assert.equal(attr.sanitizeBookingAttribution('gclid=x'), null);
+    assert.equal(attr.sanitizeBookingAttribution([1, 2]), null);
+    assert.equal(attr.sanitizeBookingAttribution({ junk: true }, { now: NOW }), null);
+    assert.equal(attr.sanitizeBookingAttribution({ utm_source: 'x'.repeat(5000) }, { now: NOW }), null);
+    const cyclic = { utm_source: 'google' };
+    cyclic.self = cyclic;
+    assert.equal(attr.sanitizeBookingAttribution(cyclic, { now: NOW }), null);
+    const hostile = {};
+    Object.defineProperty(hostile, 'utm_source', { enumerable: true, get() { throw new Error('boom'); } });
+    assert.equal(attr.sanitizeBookingAttribution(hostile, { now: NOW }), null);
+  });
+
+  it('is OFF by default: the field is removed and nothing is stored', () => {
+    const body = { name: 'x', adAttribution: rawAttribution() };
+    assert.equal(attr.takeBookingAttribution(body, { env: {}, now: NOW }), null);
+    assert.equal('adAttribution' in body, false);
+  });
+
+  it('stores only when CD1_AD_ATTRIBUTION_CAPTURE=on and never throws', () => {
+    const body = { adAttribution: rawAttribution() };
+    assert.equal(attr.takeBookingAttribution(body, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' }, now: NOW }).gclid, GCLID);
+    const hostile = {};
+    Object.defineProperty(hostile, 'adAttribution', { get() { throw new Error('boom'); }, configurable: false });
+    assert.equal(attr.takeBookingAttribution(hostile, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' } }), null);
+    assert.equal(attr.takeBookingAttribution(null, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' } }), null);
+  });
+
+  it('submit-booking takes attribution before the client strip and persists only the sanitized value', () => {
+    const src = read('netlify/functions/submit-booking.js');
+    const take = src.indexOf('const adAttribution = takeBookingAttribution(b);');
+    const strip = src.indexOf('for (const f of CLIENT_BLOCKED_FIELDS) delete b[f];');
+    assert.ok(take > 0 && strip > take);
+    assert.match(src, /\.\.\.\(adAttribution \? \{ adAttribution \} : \{\}\),/);
+    assert.equal((src.match(/adAttribution/g) || []).length, 3);
+  });
+});
+
+// ── Browser and withdrawal ─────────────────────────────────────────────────
+
+function browser(consent, storedAttr) {
+  const local = Object.create(null);
+  if (storedAttr) local.cd1_rev_attr = JSON.stringify(storedAttr);
+  const listeners = {};
+  const state = { consent };
+  const ctx = {
+    console: { log() {}, warn() {}, info() {}, error() {} },
+    Date, Math, JSON, Number, Object, Array, String, Boolean, Error, URLSearchParams, URL,
+    setTimeout() { return 0; }, clearTimeout() {},
+    fetch: () => Promise.resolve({ ok: true, status: 200, headers: { get() { return null; } }, json: async () => ({}) }),
+    document: {
+      readyState: 'complete', referrer: '', head: { appendChild() {} }, getElementById() { return null; },
+      createElement() { return { setAttribute() {} }; },
+      addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    },
+    location: { pathname: '/', search: '', href: 'https://cardetail1.com/', hostname: 'cardetail1.com' },
+    sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    localStorage: {
+      getItem(k) { return Object.prototype.hasOwnProperty.call(local, k) ? local[k] : null; },
+      setItem(k, v) { local[k] = String(v); },
+      removeItem(k) { delete local[k]; },
+    },
+    dataLayer: [],
+    Cardetail1Consent: { getConsent() { return state.consent; }, onChange() {} },
+    innerWidth: 1024,
+  };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(read('assets/revenue-events.js'), ctx);
+  return { ctx, local, state, fire(type, detail) { (listeners[type] || []).forEach((fn) => fn({ detail })); } };
+}
+
+describe('consent at submit and withdrawal in the browser', () => {
+  it('re-checks Marketing consent at submit time', () => {
+    const b = browser({ analytics: true, marketing: false }, rawAttribution());
+    const snap = b.ctx.Cardetail1Revenue.getBookingAttribution();
+    assert.equal(snap.gclid, null);
+    assert.equal(snap.last_touch.gclid, null);
+    assert.equal(snap.utm_campaign, 'cd1-p1-hudson');
+  });
+
+  it('erases stored click IDs as soon as Marketing consent is withdrawn', () => {
+    const b = browser({ analytics: true, marketing: true }, rawAttribution());
+    assert.match(b.local.cd1_rev_attr, /Cj0KCQiA_test/);
+    b.state.consent = { analytics: true, marketing: false };
+    b.fire('cd1:consent-changed', { analytics: true, marketing: false });
+    assert.doesNotMatch(b.local.cd1_rev_attr, /Cj0KCQiA_test/);
+  });
+
+  afterEach(() => { delete globalThis.Cardetail1Revenue; });
+
+  it('adds attribution to the request copy only and never throws', () => {
+    const body = { id: 'x' };
+    globalThis.Cardetail1Revenue = { getBookingAttribution: () => ({ utm_source: 'google' }) };
+    assert.deepEqual(Review.withAdAttribution(body).adAttribution, { utm_source: 'google' });
+    assert.equal('adAttribution' in body, false);
+    globalThis.Cardetail1Revenue = { getBookingAttribution: () => { throw new Error('boom'); } };
+    assert.equal(Review.withAdAttribution(body), body);
+    delete globalThis.Cardetail1Revenue;
+    assert.equal(Review.withAdAttribution(body), body);
+  });
+
+  it('server-side withdrawal erases click IDs and blocks export', () => {
+    const r = attr.recordConsentWithdrawal(stored(), { now: NOW });
+    assert.equal(r.gclid, null);
+    assert.equal(r.lastTouch.gclid, null);
+    assert.equal(r.consent.withdrawnAt, NOW.toISOString());
+    assert.equal(attr.exportableClickId(r), null);
+    const flagged = stored();
+    flagged.consent.withdrawnAt = NOW.toISOString();
+    assert.equal(attr.exportableClickId(flagged), null, 'withdrawal flag alone blocks export');
+  });
+});
+
+// ── Financial integrity ────────────────────────────────────────────────────
+
+describe('financial reconciliation (blob ledger vs Postgres)', () => {
+  it('counts one Stripe payment once when mirrored as pi_x (blob) and settlement_pi_x (Postgres)', () => {
+    const t = ce.deriveCommercialEvents(booking({
+      ledger: { approvedCents: 25000, entries: [settle('le_legacy_pi_1', 25000, '2026-11-25T08:00:00.000Z', { providerEventId: 'pi_1', providerObjectId: 'pi_1' })] },
+    }), {
+      ledgerEntries: [
+        { id: 'db1', kind: 'settlement', amountCents: 25000, providerEventId: 'settlement_pi_1', providerObjectId: 'pi_1', occurredAt: new Date('2026-11-25T08:00:03Z'), actor: 'stripe_webhook' },
+        { id: 'db1', kind: 'settlement', amountCents: 25000, providerEventId: 'settlement_pi_1', providerObjectId: 'pi_1', occurredAt: new Date('2026-11-25T08:00:03Z'), actor: 'stripe_webhook' },
+      ],
+    });
+    assert.equal(t.money.grossSettledCents, 25000);
+    assert.equal(types(t).filter((x) => x === 'service_paid').length, 1);
+  });
+
+  it('never adds Postgres cash on top of the blob cash entry (no shared stable id)', () => {
+    const t = ce.deriveCommercialEvents(booking({
+      ledger: { approvedCents: 25000, entries: [settle('le_admin_mark_cash_received_1', 25000, '2026-11-25T08:00:00.000Z', { method: 'cash' })] },
+    }), {
+      ledgerEntries: [{ id: 'db2', kind: 'settlement', amountCents: 25000, providerObjectId: 'cash', providerEventId: 'cash:bk_test_001:v3', occurredAt: new Date('2026-11-25T08:00:01Z'), actor: 'admin_mark_cash_received' }],
+    });
+    assert.equal(t.money.grossSettledCents, 25000);
+    assert.ok(!t.warnings.includes('cash_card_count_mismatch'));
+  });
+
+  it('adds a Postgres Stripe payment the blob does not have, with a warning', () => {
+    const t = ce.deriveCommercialEvents(booking({
+      ledger: { approvedCents: 25000, entries: [settle('cash1', 10000, '2026-11-24T08:00:00.000Z')] },
+    }), {
+      ledgerEntries: [{ id: 'db3', kind: 'settlement', amountCents: 15000, providerEventId: 'settlement_pi_9', providerObjectId: 'pi_9', occurredAt: new Date('2026-11-25T08:00:00Z') }],
+    });
+    assert.equal(t.money.grossSettledCents, 25000);
+    assert.ok(t.warnings.includes('postgres_settlement_missing_from_blob'));
+    assert.deepEqual(types(t), ['booking_requested', 'payment_partial', 'service_paid']);
+  });
+
+  it('counts two distinct payments with the same amount and timestamp (no timestamp dedupe)', () => {
+    const at = '2026-11-25T08:00:00.000Z';
+    const t = ce.deriveCommercialEvents(booking({
+      ledger: { approvedCents: 20000, entries: [settle('a', 10000, at), settle('b', 10000, at)] },
+    }));
+    assert.equal(t.money.grossSettledCents, 20000);
+    assert.deepEqual(types(t), ['booking_requested', 'payment_partial', 'service_paid']);
+  });
+
+  it('de-duplicates a repeated blob entry by its stable entry id', () => {
+    const t = ce.deriveCommercialEvents(booking({
+      ledger: { approvedCents: 25000, entries: [settle('same', 10000, '2026-11-24T08:00:00Z'), settle('same', 10000, '2026-11-24T08:00:00Z')] },
+    }));
+    assert.equal(t.money.grossSettledCents, 10000);
+    assert.equal(ce.firstEvent(t, 'service_paid'), null, 'a duplicate row must not complete payment early');
+  });
+
+  it('treats the Postgres blob-import seed as undated and never as a second payment', () => {
+    const t = ce.deriveCommercialEvents(booking({ ledger: { approvedCents: 25000, entries: [] } }), {
+      ledgerEntries: [{ id: 'seed', kind: 'settlement', amountCents: 25000, providerEventId: 'blob_seed_bk_test_001_25000', occurredAt: new Date(NOW), actor: 'blob_import_seed' }],
+    });
+    assert.equal(t.money.grossSettledCents, 25000);
+    assert.equal(ce.firstEvent(t, 'service_paid'), null);
+    assert.ok(t.warnings.includes('settlement_from_import_seed_undated'));
+  });
+
+  it('uses Postgres refunds and ignores the legacy eventLog refund for the same money', () => {
+    const t = ce.deriveCommercialEvents(booking({
+      eventLog: [{ action: 'refund_recorded', amount: 50, at: '2026-11-26T08:00:05Z' }],
+      ledger: { approvedCents: 25000, entries: [settle('s', 25000, '2026-11-25T08:00:00Z')] },
+    }), {
+      ledgerEntries: [
+        { id: 'r1', kind: 'refund', amountCents: 5000, providerEventId: 'refund_re_1', providerObjectId: 're_1', occurredAt: new Date('2026-11-26T08:00:00Z') },
+        { id: 'r1b', kind: 'refund', amountCents: 5000, providerEventId: 'refund_re_1', providerObjectId: 're_1', occurredAt: new Date('2026-11-26T08:00:00Z') },
+      ],
+    });
+    assert.equal(t.money.refundedCents, 5000);
+    assert.equal(t.money.netRevenueCents, 20000);
+    assert.ok(t.warnings.includes('event_log_refund_ignored_ledger_authoritative'));
+  });
+
+  it('records partial and full refunds with historical times', () => {
+    const t = ce.deriveCommercialEvents(booking({
+      ledger: { approvedCents: 25000, entries: [settle('s', 25000, '2026-11-25T08:00:00Z')] },
+    }), {
+      ledgerEntries: [
+        { id: 'r1', kind: 'refund', amountCents: 5000, providerObjectId: 're_1', occurredAt: new Date('2026-11-26T08:00:00Z') },
+        { id: 'r2', kind: 'refund', amountCents: 20000, providerObjectId: 're_2', occurredAt: new Date('2026-11-27T08:00:00Z') },
+      ],
+    });
+    const refunds = t.events.filter((e) => e.type.startsWith('refund'));
+    assert.deepEqual(refunds.map((e) => [e.type, e.at, e.netAfterCents]), [
+      ['refund_partial', '2026-11-26T08:00:00.000Z', 20000],
+      ['refund_full', '2026-11-27T08:00:00.000Z', 0],
+    ]);
+  });
+
+  it('dates transitions only from stamps, never from current status', () => {
+    const t = ce.deriveCommercialEvents(booking({ jobStatus: 'cancelled', status: 'Cancelled', appointmentStatus: 'confirmed' }));
+    assert.deepEqual(types(t), ['booking_requested']);
+    assert.ok(t.warnings.includes('confirmed_without_timestamp'));
+    assert.ok(t.warnings.includes('cancelled_without_timestamp'));
+  });
+
+  it('a cancellation stands only if not re-confirmed afterwards and still cancelled', () => {
+    const base = { eventLog: [{ action: 'booking_confirmed', at: '2026-11-21T09:00:00Z' }, { action: 'booking_cancelled', at: '2026-11-22T09:00:00Z' }] };
+    assert.equal(ce.deriveCommercialEvents(booking({ ...base, jobStatus: 'cancelled' })).cancellationStanding, true);
+    assert.equal(ce.deriveCommercialEvents(booking({ ...base, jobStatus: 'scheduled' })).cancellationStanding, false);
+    const reconfirmed = { eventLog: [...base.eventLog, { action: 'booking_confirmed', at: '2026-11-23T09:00:00Z' }], jobStatus: 'cancelled' };
+    assert.equal(ce.deriveCommercialEvents(booking(reconfirmed)).cancellationStanding, false);
+  });
+});
+
+// ── Export ─────────────────────────────────────────────────────────────────
+
+function item(overrides = {}, opts = {}) {
+  const b = booking(overrides);
+  return { bookingId: b.id, attribution: b.adAttribution, timeline: ce.deriveCommercialEvents(b, opts) };
+}
+const WINDOW = { since: '2026-11-01T00:00:00Z', until: '2026-12-03T00:00:00Z' };
+
+describe('normalization and hashing', () => {
+  it('normalizes phones to E.164 before hashing and Gmail addresses per Google', () => {
+    assert.equal(gx.normalizePhoneE164('(551) 389-3986'), '+15513893986');
+    assert.equal(gx.normalizePhoneE164('1-551-389-3986'), '+15513893986');
+    assert.equal(gx.normalizePhoneE164('+44 20 7946 0958'), '+442079460958');
+    assert.equal(gx.normalizePhoneE164('389-3986'), null);
+    assert.equal(gx.hashPhone('551.389.3986'), sha('+15513893986'));
+    const rec = gx.buildConversionRecord({ phone: '(551) 389-3986', email: ' J.Doe@Gmail.com ' });
+    assert.equal(rec.hashedPhone, sha('+15513893986'));
+    assert.equal(rec.hashedEmail, sha('jdoe@gmail.com'));
+  });
+
+  it('keeps the legacy upload adapter disabled', async () => {
+    delete process.env.GOOGLE_ADS_EXPORT_ENABLED;
+    assert.equal(gx.googleAdsExportEnabled(), false);
+    assert.deepEqual(await gx.queueConversionExport({ gclid: GCLID }), { ok: false, error: 'google_ads_export_disabled' });
+  });
+
+  it('distinguishes the 90-day click import from the 63-day enhanced-leads window', () => {
+    assert.equal(gx.CLICK_IMPORT_WINDOW_DAYS, 90);
+    assert.equal(gx.ENHANCED_LEADS_WINDOW_DAYS, 63);
+    assert.equal(gx.DEFAULT_EXPORT_CONFIG.clickWindowDays, 90);
+  });
+});
+
+describe('Data Manager export safety', () => {
+  it('emits the verified columns, stable order IDs, fixed values and no PII', () => {
+    const out = gx.buildDataManagerExport([item(DONE)], { now: NOW, ...WINDOW });
+    const lines = out.conversions.csv.trim().split('\r\n');
+    assert.equal(lines[0], 'GCLID,GBRAID,WBRAID,Conversion action,Conversion date and time,Conversion value,Order ID,Event source');
+    assert.equal(lines[1], `${GCLID},,,Booking confirmed,2026-11-21T09:00:00Z,250.00,cd1-bk_test_001-confirmed,OTHER`);
+    assert.equal(lines[2], `${GCLID},,,Service paid,2026-11-24T16:05:00Z,250.00,cd1-bk_test_001-paid,OTHER`);
+    assert.doesNotMatch(JSON.stringify(out), /gmail|389-0000|Jane/i);
+  });
+
+  it('repeated and overlapping exports cannot add rows or value', () => {
+    const a = gx.buildDataManagerExport([item(DONE), item(DONE)], { now: NOW, ...WINDOW });
+    const b = gx.buildDataManagerExport([item(DONE)], { now: NOW, ...WINDOW });
+    assert.equal(a.conversions.rowCount, 2);
+    assert.ok(a.excluded.some((e) => e.reason === 'duplicate_booking'));
+    assert.equal(a.conversions.csv, b.conversions.csv);
+    const first = gx.buildDataManagerExport([item(DONE)], { now: NOW, since: '2026-11-01T00:00:00Z', until: '2026-11-22T00:00:00Z' });
+    const second = gx.buildDataManagerExport([item(DONE)], { now: NOW, since: '2026-11-22T00:00:00Z', until: '2026-12-03T00:00:00Z' });
+    assert.equal(first.conversions.rowCount + second.conversions.rowCount, 2, 'consecutive windows are disjoint');
+  });
+
+  it('holds "Service paid" until completion, the 48h hold, and no pending or full refund', () => {
+    const noCompletion = { ...DONE, eventLog: [DONE.eventLog[0]] };
+    const reason = (out) => out.excluded.filter((e) => e.stage === 'paid').map((e) => e.reason);
+    assert.deepEqual(reason(gx.buildDataManagerExport([item(noCompletion)], { now: NOW, ...WINDOW })), ['paid_before_service_completed']);
+    assert.deepEqual(reason(gx.buildDataManagerExport([item(DONE, { pendingRefund: true })], { now: NOW, ...WINDOW })), ['refund_pending']);
+    const fresh = { ...DONE, ledger: { approvedCents: 25000, entries: [settle('s1', 25000, '2026-12-02T16:00:00.000Z')] } };
+    assert.deepEqual(reason(gx.buildDataManagerExport([item(fresh)], { now: NOW, ...WINDOW })), ['paid_hold_period']);
+    const refunded = gx.buildDataManagerExport([item(DONE, { ledgerEntries: [{ id: 'r', kind: 'refund', amountCents: 25000, providerObjectId: 're_1', occurredAt: new Date('2026-11-26T00:00:00Z') }] })], { now: NOW, ...WINDOW });
+    assert.deepEqual(reason(refunded), ['fully_refunded']);
+  });
+
+  it('never exports a partial payment as paid', () => {
+    const partial = { ...DONE, ledger: { approvedCents: 25000, entries: [settle('s1', 10000, '2026-11-24T16:05:00.000Z')] } };
+    const out = gx.buildDataManagerExport([item(partial)], { now: NOW, ...WINDOW });
+    assert.doesNotMatch(out.conversions.csv, /Service paid/);
+  });
+
+  it('excludes consent denial, withdrawal and missing attribution', () => {
+    const denied = item({ ...DONE, id: 'bk_1', adAttribution: stored({ consent: { analytics: true, marketing: false } }) });
+    const withdrawn = item({ ...DONE, id: 'bk_2', adAttribution: attr.recordConsentWithdrawal(stored(), { now: NOW }) });
+    const none = item({ ...DONE, id: 'bk_3', adAttribution: null });
+    const out = gx.buildDataManagerExport([denied, withdrawn, none], { now: NOW, ...WINDOW });
+    assert.equal(out.conversions.rowCount, 0);
+    assert.deepEqual(out.excluded.map((e) => e.reason).sort(), ['consent_denied', 'consent_withdrawn', 'no_attribution']);
+  });
+
+  it('respects the 90-day click window', () => {
+    const late = { eventLog: [{ action: 'booking_confirmed', at: '2027-03-01T09:00:00.000Z' }] };
+    const out = gx.buildDataManagerExport([item(late)], { now: new Date('2027-03-02T00:00:00Z') });
+    assert.equal(out.conversions.rowCount, 0);
+    assert.ok(out.excluded.some((e) => e.reason === 'outside_click_window'));
+  });
+
+  it('does not export a confirmation whose cancellation stands; the retraction is review-only', () => {
+    const cancelled = {
+      confirmationAnalytics: { storedApprovedDollars: 250 },
+      jobStatus: 'cancelled',
+      eventLog: [{ action: 'booking_confirmed', at: '2026-11-21T09:00:00.000Z' }, { action: 'booking_cancelled', at: '2026-11-23T09:00:00.000Z' }],
+    };
+    const out = gx.buildDataManagerExport([item(cancelled)], { now: NOW, ...WINDOW });
+    assert.equal(out.conversions.rowCount, 0);
+    assert.ok(out.excluded.some((e) => e.reason === 'cancelled_before_export'));
+    assert.equal(out.adjustments.operationalUse, false);
+    assert.equal(out.adjustments.csv, null, 'no downloadable adjustment file while unverified');
+    assert.deepEqual(out.adjustments.preview.map((r) => [r['Order ID'], r['Adjustment Type']]), [['cd1-bk_test_001-confirmed', 'RETRACT']]);
+  });
+
+  it('previews RESTATE then a final RETRACT for refunds, honouring 24h and 54 days', () => {
+    // Paid 11-24 16:05 → exportable from 11-26 16:05 (48h hold).
+    const paidThenRefunded = item(DONE, { ledgerEntries: [
+      { id: 'r1', kind: 'refund', amountCents: 5000, providerObjectId: 're_1', occurredAt: new Date('2026-11-27T08:00:00Z') },
+      { id: 'r2', kind: 'refund', amountCents: 20000, providerObjectId: 're_2', occurredAt: new Date('2026-11-28T08:00:00Z') },
+    ] });
+    const out = gx.buildDataManagerExport([paidThenRefunded], { now: NOW, ...WINDOW });
+    assert.deepEqual(out.adjustments.preview.map((r) => [r['Adjustment Type'], r['Adjusted Value'], r['Adjustment Time']]), [
+      ['RESTATE', '200.00', '2026-11-27 08:00:00+0000'],
+      ['RETRACT', '', '2026-11-28 08:00:00+0000'],
+    ]);
+    const old = { jobStatus: 'cancelled', eventLog: [{ action: 'booking_confirmed', at: '2026-11-21T09:00:00.000Z' }, { action: 'booking_cancelled', at: '2027-01-20T09:00:00.000Z' }] };
+    const expired = gx.buildDataManagerExport([item(old)], { now: new Date('2027-01-21T00:00:00Z') });
+    assert.ok(expired.excluded.some((e) => e.reason === 'adjustment_window_expired'));
+  });
+
+  it('identifies adjustment candidates only for conversions that could already have been exported', () => {
+    // Refund inside the 48h hold: "Service paid" could never have been uploaded.
+    const early = gx.buildDataManagerExport([item(DONE, { ledgerEntries: [
+      { id: 'r1', kind: 'refund', amountCents: 25000, providerObjectId: 're_1', occurredAt: new Date('2026-11-25T08:00:00Z') },
+    ] })], { now: NOW, ...WINDOW });
+    assert.equal(early.adjustments.preview.length, 0);
+    // Refund after eligibility: identifiable by its stable Order ID and times.
+    const late = gx.buildDataManagerExport([item(DONE, { ledgerEntries: [
+      { id: 'r1', kind: 'refund', amountCents: 25000, providerObjectId: 're_1', occurredAt: new Date('2026-11-29T08:00:00Z') },
+    ] })], { now: NOW, ...WINDOW });
+    assert.equal(late.adjustments.preview.length, 1);
+    const c = late.adjustments.preview[0];
+    assert.deepEqual(
+      [c['Order ID'], c['Conversion Name'], c['Adjustment Type'], c.conversionTime, c.eligibleSince, c.bookingId],
+      ['cd1-bk_test_001-paid', 'Service paid', 'RETRACT', '2026-11-24T16:05:00Z', '2026-11-26T16:05:00.000Z', 'bk_test_001'],
+    );
+    assert.equal(late.adjustments.csv, null);
+    // Order IDs are a stable contract: a code change must not rename them.
+    assert.equal(gx.orderIdFor('CD1-ABC-123', 'paid'), 'cd1-CD1-ABC-123-paid');
+  });
+
+  it('holds "Service paid" on any financial discrepancy but keeps the confirmation', () => {
+    const mismatch = item({
+      ...DONE,
+      ledger: { approvedCents: 25000, entries: [settle('c1', 25000, '2026-11-24T16:05:00.000Z')] },
+    }, { ledgerEntries: [
+      { id: 'p1', kind: 'settlement', amountCents: 12500, providerObjectId: 'cash', providerEventId: 'x1', occurredAt: new Date('2026-11-24T16:05:00Z') },
+      { id: 'p2', kind: 'settlement', amountCents: 12500, providerObjectId: 'cash', providerEventId: 'x2', occurredAt: new Date('2026-11-24T16:05:00Z') },
+    ] });
+    const out = gx.buildDataManagerExport([mismatch], { now: NOW, ...WINDOW });
+    const paid = out.excluded.find((e) => e.stage === 'paid');
+    assert.equal(paid.reason, 'financial_discrepancy');
+    assert.deepEqual(paid.discrepancies, ['cash_card_count_mismatch']);
+    assert.match(out.conversions.csv, /Booking confirmed/);
+    assert.doesNotMatch(out.conversions.csv, /Service paid/);
+
+    const unavailable = gx.buildDataManagerExport([item(DONE, { financialUnavailable: true })], { now: NOW, ...WINDOW });
+    assert.equal(unavailable.excluded.find((e) => e.stage === 'paid').reason, 'financial_discrepancy');
+    const undated = gx.buildDataManagerExport([item({ ...DONE, ledger: { approvedCents: 25000, entries: [settle('a', 25000, '2026-11-24T16:05:00Z'), settle('b', 100)] } })], { now: NOW, ...WINDOW });
+    assert.equal(undated.excluded.find((e) => e.stage === 'paid').reason, 'financial_discrepancy');
+  });
+
+  it('exports only the click ID of the same touch that carries the campaign UTMs', () => {
+    const OLD = 'Cj0OLDCLICK_from_earlier_visit_1';
+    // Later email visit became the last touch: no click ID on it.
+    const emailLast = stored({
+      gclid: OLD,
+      last_touch: { utm_source: 'newsletter', utm_medium: 'email', utm_campaign: 'dec', seen_at: '2026-11-20T10:00:00Z' },
+    });
+    assert.equal(attr.classifyAttribution(emailLast), 'utm');
+    assert.equal(attr.exportableClickId(emailLast), null);
+    assert.equal(rep.reportClass(emailLast), 'utm_other');
+    const out = gx.buildDataManagerExport([item({ ...DONE, adAttribution: emailLast })], { now: NOW, ...WINDOW });
+    assert.equal(out.conversions.rowCount, 0);
+    // Top-level (merged) gclid differs from the last touch: the touch wins.
+    const mixed = stored({ gclid: OLD });
+    assert.equal(attr.exportableClickId(mixed).value, GCLID);
+    const r = rep.buildAttributionReport({ bookings: [booking({ id: 'm', ...DONE, adAttribution: mixed })], from: '2026-11-01T00:00:00Z', to: '2026-12-01T00:00:00Z', campaign: 'cd1-p1-hudson', spendCents: 100 });
+    assert.equal(r.campaignScope.requested, 1);
+    // No last touch captured: top-level UTMs classify, but click IDs never export.
+    const noTouch = stored({ last_touch: null, first_touch: null });
+    assert.equal(attr.exportableClickId(noTouch), null);
+    assert.equal(attr.classifyAttribution(noTouch), 'utm');
+  });
+
+  it('guards CSV cells against formula injection', () => {
+    const csv = gx.toCsv(['a', 'b'], [{ a: '=HYPERLINK("x")', b: 'x,y' }]);
+    assert.equal(csv.split('\r\n')[1], `"'=HYPERLINK(""x"")","x,y"`);
+    assert.equal(gx.ADJUSTMENT_EXPORT_VERIFIED, false);
+  });
+});
+
+// ── Report ─────────────────────────────────────────────────────────────────
+
+describe('admin attribution report', () => {
+  const RANGE = { from: '2026-11-01T00:00:00.000Z', to: '2026-12-01T00:00:00.000Z' };
+  const bookings = [
+    booking({ id: 'bk_click', ...DONE }),
+    // Same person (phone matches bk_click), paid through a UTM-only visit.
+    booking({
+      id: 'bk_utm', email: 'different@example.com',
+      adAttribution: stored({ consent: { analytics: true, marketing: false } }),
+      eventLog: [{ action: 'booking_confirmed', at: '2026-11-22T09:00:00.000Z' }],
+      ledger: { approvedCents: 20000, entries: [settle('t', 20000, '2026-11-26T08:00:00.000Z')] },
+    }),
+    booking({ id: 'bk_other_campaign', adAttribution: stored({ last_touch: { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'winter', gclid: GCLID, seen_at: '2026-11-20T10:00:00Z' } }), ...DONE }),
+    booking({ id: 'bk_unattributed', adAttribution: null, email: 'other@example.com', phone: null }),
+    booking({ id: 'bk_old', finalizedAt: '2026-10-01T00:00:00.000Z' }),
+  ];
+
+  it('separates click-ID, UTM-only and unattributed bookings', () => {
+    const r = rep.buildAttributionReport({ bookings, ...RANGE });
+    assert.equal(r.classes.click_id.requested, 2);
+    assert.equal(r.classes.utm_paid_google.requested, 1);
+    assert.equal(r.classes.unattributed.requested, 1);
+    assert.equal(r.metrics.confirmedBookingCpaCents, null);
+    assert.ok(r.notes.some((n) => n.startsWith('campaign_not_selected')));
+  });
+
+  it('computes CPA, distinct paying customers, net collected revenue and ROAS for one campaign only', () => {
+    const r = rep.buildAttributionReport({ bookings, ...RANGE, campaign: 'cd1-p1-hudson', spendCents: 10000 });
+    assert.equal(r.campaignScope.requested, 2, 'other campaigns are excluded');
+    assert.equal(r.campaignScope.confirmed, 2);
+    assert.equal(r.campaignScope.paidBookings, 2);
+    assert.equal(r.campaignScope.paidCustomers, 1, 'same phone = same customer');
+    assert.equal(r.metrics.confirmedBookingCpaCents, 5000);
+    assert.equal(r.metrics.paidCustomerCpaCents, 10000);
+    assert.equal(r.metrics.attributedNetCollectedCents, 45000);
+    assert.equal(r.metrics.roas, 4.5);
+  });
+
+  it('uses the last tagged touch for the campaign, never the first touch', () => {
+    const r = rep.buildAttributionReport({ bookings: [booking({ id: 'x', ...DONE })], ...RANGE, campaign: 'other-camp', spendCents: 100 });
+    assert.equal(r.campaignScope.requested, 0);
+  });
+
+  it('nets refunds out of collected revenue', () => {
+    const r = rep.buildAttributionReport({
+      bookings: [booking({ id: 'bk_click', ...DONE })],
+      financial: { bk_click: { ledgerEntries: [{ id: 'r', kind: 'refund', amountCents: 5000, providerObjectId: 're_1', occurredAt: new Date('2026-11-26T00:00:00Z') }] } },
+      ...RANGE, campaign: 'cd1-p1-hudson', spendCents: 10000,
+    });
+    assert.equal(r.metrics.attributedNetCollectedCents, 20000);
+    assert.equal(r.metrics.roas, 2);
+  });
+
+  it('returns no personal data, hashes or click IDs', () => {
+    const body = JSON.stringify(rep.buildAttributionReport({ bookings, ...RANGE, campaign: 'cd1-p1-hudson', spendCents: 1 }));
+    assert.doesNotMatch(body, /gmail|example\.com|389-0000|Cj0KCQ|[0-9a-f]{64}/i);
+  });
+});
+
+// ── Admin function ─────────────────────────────────────────────────────────
+
+describe('admin-ads-attribution function', () => {
+  const prev = process.env.CD1_AD_ATTRIBUTION_REPORT;
+  afterEach(() => {
+    admin.__test.setTestDeps(null);
+    if (prev === undefined) delete process.env.CD1_AD_ATTRIBUTION_REPORT;
+    else process.env.CD1_AD_ATTRIBUTION_REPORT = prev;
+  });
+  const store = { rec: null, commits: [] };
+  const deps = (ok = true) => ({
+    verifyAdmin: async () => ({ ok }),
+    listBookings: async () => [booking(DONE)],
+    loadFinancial: async () => ({ byBooking: {}, source: 'test', warning: null }),
+    // Like booking-repository: `booking` is a normalized view, `raw` the stored record.
+    getBookingRecord: async () => (store.rec
+      ? { exists: true, booking: { ...store.rec, vehicles: [{ normalized: true }], _view: 'normalized' }, raw: JSON.parse(JSON.stringify(store.rec)) }
+      : { exists: false }),
+    commitBooking: async (args) => {
+      store.commits.push(args);
+      if (store.beforeCommit) { store.beforeCommit(); store.beforeCommit = null; }
+      if (args.expectedBookingVersion !== store.rec.bookingVersion) return { ok: false, error: 'version_conflict', statusCode: 409 };
+      store.rec = { ...args.nextAggregate, bookingVersion: store.rec.bookingVersion + 1 };
+      return { ok: true, bookingVersion: store.rec.bookingVersion };
+    },
+    now: NOW,
+  });
+  const get = (q) => admin.handler({ httpMethod: 'GET', headers: {}, queryStringParameters: q });
+  const post = (body) => admin.handler({ httpMethod: 'POST', headers: {}, body: JSON.stringify(body) });
+
+  it('GET is disabled by default and requires an admin session', async () => {
+    delete process.env.CD1_AD_ATTRIBUTION_REPORT;
+    admin.__test.setTestDeps(deps());
+    assert.equal((await get({})).statusCode, 404);
+    process.env.CD1_AD_ATTRIBUTION_REPORT = 'on';
+    admin.__test.setTestDeps(deps(false));
+    assert.equal((await get({})).statusCode, 401);
+    assert.equal((await post({ action: 'withdraw_consent' })).statusCode, 401);
+  });
+
+  it('serves no-store responses and validates spend, campaign, dates and windows', async () => {
+    process.env.CD1_AD_ATTRIBUTION_REPORT = 'on';
+    admin.__test.setTestDeps(deps());
+    assert.equal((await get({ spend: '12,5', campaign: 'c' })).statusCode, 400);
+    assert.equal(JSON.parse((await get({ spend: '100' })).body).error, 'campaign_required_with_spend');
+    assert.equal((await get({ from: '2026/11/01' })).statusCode, 400);
+    assert.equal((await get({ from: '2026-02-30' })).statusCode, 400);
+    assert.equal((await get({ tz: 'Mars/Base' })).statusCode, 400);
+    assert.equal(JSON.parse((await get({ view: 'export' })).body).error, 'since_and_until_required');
+    const res = await get({ from: '2026-11-01', to: '2026-11-30', campaign: 'cd1-p1-hudson', spend: '100' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.headers['Cache-Control'], 'no-store');
+    assert.equal(res.headers.Pragma, 'no-cache');
+    const r = JSON.parse(res.body);
+    assert.equal(r.timeZone, 'America/Los_Angeles');
+    assert.equal(r.campaignScope.confirmed, 1);
+    assert.equal(r.metrics.confirmedBookingCpaCents, 10000);
+    const exp = JSON.parse((await get({ view: 'export', since: '2026-11-01', until: '2026-12-02' })).body);
+    assert.equal(exp.conversions.rowCount, 2);
+    assert.equal(exp.adjustments.csv, null);
+  });
+
+  it('uses Google Ads account-time-zone day boundaries (DST-safe)', () => {
+    const d = admin.__test.parseDay('2026-12-01', 'America/Los_Angeles');
+    assert.equal(new Date(d.start).toISOString(), '2026-12-01T08:00:00.000Z');
+    const s = admin.__test.parseDay('2026-07-01', 'America/Los_Angeles');
+    assert.equal(new Date(s.start).toISOString(), '2026-07-01T07:00:00.000Z');
+    const dst = admin.__test.parseDay('2026-03-08', 'America/Los_Angeles');
+    assert.equal(dst.nextStart - dst.start, 23 * 3600 * 1000);
+  });
+
+  it('withdraws consent on a booking even with the report off, idempotently and version-checked', async () => {
+    delete process.env.CD1_AD_ATTRIBUTION_REPORT;
+    store.rec = booking(DONE);
+    store.commits = [];
+    admin.__test.setTestDeps(deps());
+    assert.equal((await post({ action: 'withdraw_consent', bookingId: 'bk_test_001' })).statusCode, 400);
+    const conflict = await post({ action: 'withdraw_consent', bookingId: 'bk_test_001', expectedBookingVersion: 1 });
+    assert.equal(conflict.statusCode, 409);
+    const ok = JSON.parse((await post({ action: 'withdraw_consent', bookingId: 'bk_test_001', expectedBookingVersion: 3 })).body);
+    assert.equal(ok.changed, true);
+    assert.equal(store.rec.adAttribution.gclid, null);
+    assert.equal(store.rec.adAttribution.consent.withdrawnAt, NOW.toISOString());
+    assert.equal(store.commits.at(-1).syncSlots, false, 'attribution-only write');
+    const again = JSON.parse((await post({ action: 'withdraw_consent', bookingId: 'bk_test_001', expectedBookingVersion: 4 })).body);
+    assert.equal(again.changed, false);
+    const out = gx.buildDataManagerExport([{ bookingId: store.rec.id, attribution: store.rec.adAttribution, timeline: ce.deriveCommercialEvents(store.rec) }], { now: NOW, ...WINDOW });
+    assert.equal(out.conversions.rowCount, 0);
+  });
+
+  it('withdrawal changes only attribution and never overwrites a concurrent booking change', async () => {
+    delete process.env.CD1_AD_ATTRIBUTION_REPORT;
+    store.rec = booking({ ...DONE, assignedTech: 'tech_a', adminNotes: 'gate code 12', customField: { keep: true } });
+    store.commits = [];
+    admin.__test.setTestDeps(deps());
+    const before = JSON.parse(JSON.stringify(store.rec));
+    const ok = await post({ action: 'withdraw_consent', bookingId: 'bk_test_001', expectedBookingVersion: 3 });
+    assert.equal(ok.statusCode, 200);
+    const written = store.commits.at(-1).nextAggregate;
+    assert.equal(written._view, undefined, 'the stored record is written, not the normalized view');
+    assert.equal(written.vehicles, undefined);
+    const strip = (r) => { const c = { ...r }; delete c.adAttribution; delete c.bookingVersion; return c; };
+    assert.deepEqual(strip(written), strip(before), 'every non-attribution field is unchanged');
+    assert.equal(written.updatedAt, before.updatedAt);
+
+    // A concurrent edit lands between our read and the compare-and-swap.
+    store.rec = booking({ ...DONE, bookingVersion: 7 });
+    store.commits = [];
+    store.beforeCommit = () => { store.rec = { ...store.rec, bookingVersion: 8, assignedTech: 'tech_b' }; };
+    const raced = await post({ action: 'withdraw_consent', bookingId: 'bk_test_001', expectedBookingVersion: 7 });
+    assert.equal(raced.statusCode, 409);
+    assert.equal(store.rec.assignedTech, 'tech_b', 'the concurrent change survives');
+    assert.equal(store.rec.adAttribution.gclid, GCLID, 'nothing was written');
+  });
+});
