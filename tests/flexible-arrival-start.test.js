@@ -591,8 +591,17 @@ describe('real handlers: checkout and public availability with the gate on', () 
   let index;
   let bookings;
   let doc;
-  // Own date: the checkout duplicate lookup reads the shared Postgres mirror.
-  const HDATE = '2099-09-15'; // Tuesday
+  const HDATE = '2099-09-15'; // Tuesday (availability-only tests)
+  // Checkout tests: an open Tuesday chosen per run. The checkout duplicate
+  // lookup reads the shared Postgres mirror, which keeps earlier runs'
+  // bookings when a local database is reused.
+  const CDATE = (() => {
+    const { slotsForDate } = require('../netlify/lib/operational-availability');
+    for (;;) {
+      const d = new Date(Date.UTC(2099, 8, 15) + 7 * 86400000 * Math.floor(Math.random() * 400)).toISOString().slice(0, 10);
+      if (slotsForDate(d, AVAIL).length === 4) return d;
+    }
+  })();
 
   function bookingStore() {
     const data = new Map();
@@ -607,7 +616,7 @@ describe('real handlers: checkout and public availability with the gate on', () 
   const payload = (phone, email, time, window, overrides = {}) => ({
     firstName: 'Flex', lastName: 'Customer', phone, email,
     address: '1 Main St, Newark, NJ', zipCode: '07102',
-    preferredDate: HDATE, preferredTime: time, preferredArrivalWindow: window, scheduleFlexibility: 'exact',
+    preferredDate: CDATE, preferredTime: time, preferredArrivalWindow: window, scheduleFlexibility: 'exact',
     vehicle: '2024 Honda Civic', vehicleCategory: 'cars', vehicleTier: 'Small Car', package: 'Wash', packageId: 'wash',
     vehicles: [{ vehicleId: 'vehicle-1', cat: 'cars', pkgId: 'wash', pkgName: 'Wash', tierKey: 'small', tierLabel: 'Small Car', vehicleLabel: '2024 Honda Civic', addons: [], addonTotal: 0, basePrice: 125, subtotal: 125 }],
     totalPrice: 125, travelFeeAmount: 0, zoneSurcharge: 0, paymentMethod: '', paymentMethodPreference: 'card_onsite',
@@ -692,18 +701,149 @@ describe('real handlers: checkout and public availability with the gate on', () 
     const d = await post(payload('2015550710', 'flexa@example.com', '8:00 AM', '08:00-11:00', { isDraft: true }));
     const f = await post(payload('2015550710', 'flexa@example.com', '8:00 AM', '08:00-11:00', { draftBookingId: d.body.id, draftSaveToken: d.body.draftSaveToken }));
     assert.equal(f.status, 200, JSON.stringify(f.body));
-    const sel = await get({ action: 'selection', preferredDate: HDATE, preferredArrivalWindow: '10:00-13:00', services });
+    const sel = await get({ action: 'selection', preferredDate: CDATE, preferredArrivalWindow: '10:00-13:00', services });
     assert.equal(sel.status, 200);
     assert.equal(sel.body.available, true, JSON.stringify(sel.body));
     assert.equal(sel.body.preferredTime, '10:00 AM');
-    const chk = await get({ action: 'check_slot', preferredDate: HDATE, preferredTime: '10:00 AM', services });
+    const chk = await get({ action: 'check_slot', preferredDate: CDATE, preferredTime: '10:00 AM', services });
     assert.equal(chk.body.available, true, JSON.stringify(chk.body));
-    const near = await get({ action: 'nearby', fromDate: HDATE, services, limit: '8' });
-    assert.ok(near.body.openings.some((o) => o.preferredDate === HDATE && o.preferredTime === '10:00 AM'), JSON.stringify(near.body));
+    const near = await get({ action: 'nearby', fromDate: CDATE, services, limit: '8' });
+    assert.ok(near.body.openings.some((o) => o.preferredDate === CDATE && o.preferredTime === '10:00 AM'), JSON.stringify(near.body));
 
     process.env.CD1_FLEXIBLE_ARRIVAL_START = 'off';
-    const off = await get({ action: 'check_slot', preferredDate: HDATE, preferredTime: '10:00 AM', services });
+    const off = await get({ action: 'check_slot', preferredDate: CDATE, preferredTime: '10:00 AM', services });
     assert.equal(off.body.available, false, 'gate off: unchanged calendar');
+  });
+
+  /* ---- nearby availability under representative occupancy and latency ---- */
+
+  const weekdaysFrom = (iso, n) => {
+    const out = [];
+    const d = new Date(`${iso}T12:00:00Z`);
+    while (out.length < n) {
+      const dow = d.getUTCDay();
+      if (dow !== 0 && dow !== 6) out.push(d.toISOString().slice(0, 10));
+      d.setUTCDate(d.getUTCDate() + 1);
+    }
+    return out;
+  };
+
+  /** A confirmed 8:00 Wash Small with a flexible plan, its cells and its stamp. */
+  async function seedFlexWash(date, id) {
+    const base = { id, preferredDate: date, preferredTime: '8:00 AM', isDraft: false, kind: 'booking', vehicles: [car('wash', 'small')], appointmentStatus: 'confirmed', jobStatus: 'confirmed', status: 'Confirmed', bookingVersion: 1 };
+    const plan = DE.planEnforcedOccupancy({ booking: base, date, startTime: '8:00 AM', config: AVAIL, ctx: ctxOf(doc), reason: 'admin_create', flex: { holders: [] } });
+    const rec = { ...base, ...DE.planFields(plan) };
+    bookings.data.set(id, rec);
+    await SlotIndex.reserveBookedSpan(rec, NOW, { config: AVAIL });
+    await index.setJSON(Flex.stampKey(date, id), { start: rec.durationSnapshot.interval.startMinutes, end: rec.durationSnapshot.interval.occupiedEndMinutes });
+    return rec;
+  }
+
+  /** Adds latency to every index / booking read and records concurrency. */
+  function instrument({ latencyMs = 15, failIds = new Set() } = {}) {
+    const stats = { inFlight: 0, maxInFlight: 0, recordReads: [], indexGets: 0 };
+    const wrap = (fn) => async (...args) => {
+      stats.inFlight += 1;
+      stats.maxInFlight = Math.max(stats.maxInFlight, stats.inFlight);
+      try { await new Promise((r) => setTimeout(r, latencyMs)); return await fn(...args); } finally { stats.inFlight -= 1; }
+    };
+    const idxGet = index.get.bind(index);
+    index.get = wrap(async (key, opts) => { stats.indexGets += 1; return idxGet(key, opts); });
+    const recGet = bookings.getWithMetadata.bind(bookings);
+    bookings.getWithMetadata = wrap(async (key) => {
+      stats.recordReads.push(String(key));
+      if (failIds.has(String(key))) throw new Error('simulated_read_failure');
+      return recGet(key);
+    });
+    const recGet2 = bookings.get.bind(bookings);
+    bookings.get = wrap(async (key) => {
+      stats.recordReads.push(String(key));
+      if (failIds.has(String(key))) throw new Error('simulated_read_failure');
+      return recGet2(key);
+    });
+    return stats;
+  }
+
+  it('nearby: bounded concurrent reads, early stop, deterministic openings', async () => {
+    const days = weekdaysFrom(HDATE, 20);
+    for (const [i, date] of days.entries()) await seedFlexWash(date, `CD1-FXN${i}`);
+    const stats = instrument();
+    const started = Date.now();
+    const r1 = await get({ action: 'nearby', fromDate: HDATE, services, limit: '6', horizonDays: '28' });
+    const ms = Date.now() - started;
+    assert.equal(r1.status, 200, JSON.stringify(r1.body));
+    const got = r1.body.openings.map((o) => `${o.preferredDate} ${o.preferredTime}`);
+    assert.deepEqual(got, [
+      `${days[0]} 10:00 AM`, `${days[0]} 12:00 PM`, `${days[0]} 2:00 PM`,
+      `${days[1]} 10:00 AM`, `${days[1]} 12:00 PM`, `${days[1]} 2:00 PM`,
+    ]);
+    const datesRead = new Set(stats.recordReads.map((k) => Number(/FXN(\d+)/.exec(k)?.[1])).filter(Number.isFinite));
+    assert.ok(datesRead.size <= Flex.DAY_READ_CONCURRENCY, `read holders of ${datesRead.size} busy days; one chunk is enough`);
+    assert.ok(stats.maxInFlight > 1, 'reads overlap (not sequential)');
+    assert.ok(stats.maxInFlight <= Flex.DAY_READ_CONCURRENCY * Flex.READ_CONCURRENCY, `in flight ${stats.maxInFlight}`);
+    // Same answer again (deterministic).
+    const r2 = await get({ action: 'nearby', fromDate: HDATE, services, limit: '6', horizonDays: '28' });
+    assert.deepEqual(r2.body.openings, r1.body.openings);
+    console.log('[flexible-arrival-start] nearby latency', JSON.stringify({ busyDays: days.length, daysRead: datesRead.size, maxInFlight: stats.maxInFlight, recordReads: stats.recordReads.length, indexGets: stats.indexGets, ms }));
+  });
+
+  it('nearby: a long fully booked horizon reads at most the per-request cap of busy days', async () => {
+    const days = weekdaysFrom(HDATE, 20);
+    // Every slot of every day is taken (Refresh Small from 8:00 holds 8, 10 and 12; a legacy hold at 2:00).
+    for (const [i, date] of days.entries()) {
+      const base = { id: `CD1-FXF${i}`, preferredDate: date, preferredTime: '8:00 AM', isDraft: false, kind: 'booking', vehicles: [car('refresh', 'small')], appointmentStatus: 'confirmed', jobStatus: 'confirmed', status: 'Confirmed', bookingVersion: 1 };
+      const plan = DE.planEnforcedOccupancy({ booking: base, date, startTime: '8:00 AM', config: AVAIL, ctx: ctxOf(doc), reason: 'admin_create', flex: { holders: [] } });
+      const rec = { ...base, ...DE.planFields(plan) };
+      bookings.data.set(rec.id, rec);
+      await SlotIndex.reserveBookedSpan(rec, NOW, { config: AVAIL });
+      const legacy = { id: `CD1-FXL${i}`, preferredDate: date, preferredTime: '2:00 PM', isDraft: false, kind: 'booking', vehicles: [car('wash', 'small')], appointmentStatus: 'confirmed', jobStatus: 'confirmed', status: 'Confirmed', bookingVersion: 1 };
+      bookings.data.set(legacy.id, legacy);
+      await SlotIndex.reserveBookedSpan(legacy, NOW, { config: AVAIL });
+    }
+    const stats = instrument({ latencyMs: 5 });
+    const r = await get({ action: 'nearby', fromDate: HDATE, services, limit: '6', horizonDays: '28' });
+    assert.equal(r.status, 200);
+    assert.ok(r.body.openings.every((o) => !days.includes(o.preferredDate)), 'no false opening on a full day');
+    const datesRead = new Set(stats.recordReads.map((k) => Number(/FX[FL](\d+)/.exec(k)?.[1])).filter(Number.isFinite));
+    assert.ok(datesRead.size <= Flex.MAX_FLEX_DAYS_PER_REQUEST, `read ${datesRead.size} busy days`);
+    assert.ok(stats.maxInFlight <= Flex.DAY_READ_CONCURRENCY * Flex.READ_CONCURRENCY);
+  });
+
+  it('nearby: a day whose holders cannot be read stays cell-only (never a false opening)', async () => {
+    const days = weekdaysFrom(HDATE, 3);
+    for (const [i, date] of days.entries()) await seedFlexWash(date, `CD1-FXE${i}`);
+    instrument({ latencyMs: 2, failIds: new Set(['CD1-FXE1']) });
+    const r = await get({ action: 'nearby', fromDate: HDATE, services, limit: '6', horizonDays: '28' });
+    assert.equal(r.status, 200);
+    const got = r.body.openings.map((o) => `${o.preferredDate} ${o.preferredTime}`);
+    assert.deepEqual(got, [
+      `${days[0]} 10:00 AM`, `${days[0]} 12:00 PM`, `${days[0]} 2:00 PM`,
+      `${days[1]} 12:00 PM`, `${days[1]} 2:00 PM`,
+      `${days[2]} 10:00 AM`,
+    ], 'the unreadable day loses only its flexible 10:00 start');
+  });
+
+  /* ---- concurrent adjacent-window checkout ---- */
+
+  it('a draft planned before the lock is re-planned inside it (adjacent window taken meanwhile)', async () => {
+    // Planned from a read that did not see the 8:00 job: start 10:00.
+    const stale = { id: 'CD1-FXDRAFT', preferredDate: HDATE, preferredTime: '10:00 AM', preferredArrivalWindow: '10:00-13:00', isDraft: true, kind: 'draft', updatedAt: new Date().toISOString(), createdAt: new Date().toISOString(), vehicles: [car('wash', 'small')] };
+    const plan = DE.planEnforcedOccupancy({ booking: stale, date: HDATE, startTime: '10:00 AM', config: AVAIL, ctx: ctxOf(doc), reason: 'checkout', flex: { holders: [] } });
+    Object.assign(stale, DE.planFields(plan));
+    assert.equal(stale.durationSnapshot.interval.startMinutes, 600);
+    // Meanwhile another customer's 8:00 Wash was committed (ends 10:15).
+    await seedFlexWash(HDATE, 'CD1-FXFIRST');
+    const held = await CC.holdDraft(stale, { config: AVAIL, env: FLEX, nowMs: Date.now() });
+    assert.equal(held.ok, true, JSON.stringify(held));
+    assert.equal(stale.durationSnapshot.interval.startMinutes, H('10:15 AM'), 'the draft object the caller persists carries the re-planned start');
+    assert.deepEqual(cellsOf(index, 'CD1-FXDRAFT', HDATE), [], 'draft keys are drafts, not booked');
+    const keys = [...index.data.keys()].map(SlotIndex.parseSlotIndexKey).filter((e) => e && e.bookingId === 'CD1-FXDRAFT').map((e) => e.slotTime).sort();
+    assert.deepEqual(keys, ['10:00 AM', '12:00 PM']);
+    // Gate off: no re-plan (the stale start is then refused by the cell check).
+    const stale2 = { ...stale, id: 'CD1-FXDRAFT2', durationSnapshot: { ...plan.durationSnapshot }, appointmentSchedule: plan.appointmentSchedule };
+    const off = await CC.holdDraft(stale2, { config: AVAIL, env: ENF, nowMs: Date.now() });
+    assert.equal(off.ok, false);
+    assert.equal(stale2.durationSnapshot.interval.startMinutes, 600);
   });
 });
 

@@ -93,20 +93,32 @@ async function durationEnforcementFor() {
 
 /**
  * Flexible Arrival Start (CD1_FLEXIBLE_ARRIVAL_START, off by default): holders
- * of each date with any occupancy, so a start may trail its slot by up to 60
- * minutes. Empty map when the gate is not effective (unchanged calendar).
+ * of each date, so a start may trail its slot by up to 60 minutes. Empty map
+ * when the gate is not effective (unchanged calendar).
+ *
+ * Reads are bounded: dates without occupancy need no read; busy dates are
+ * read DAY_READ_CONCURRENCY at a time, in date order, at most
+ * MAX_FLEX_DAYS_PER_REQUEST per request. stopWhen(map, lastDate) ends the
+ * reading early once later dates cannot change the answer. A date whose
+ * holders cannot be read, or that is not read, stays cell-only (conservative:
+ * never a false opening).
  */
-async function flexDaysFor(de, dates, occupancy, config) {
+async function flexDaysFor(de, dates, occupancy, config, { stopWhen = null } = {}) {
   const map = new Map();
   if (!de || !de.ctx) return map;
   const Flex = require('../lib/flexible-arrival-start');
   if (!Flex.flexActive()) return map;
   const busy = new Set(Object.keys(occupancy || {}).map((k) => k.split('|')[0]));
-  for (const date of dates) {
-    if (!Flex.dateSupportsFlex(de.ctx.capacity, date, config)) continue;
-    if (!busy.has(date)) { map.set(date, { holders: [] }); continue; }
-    const flex = await de.DE.flexContextFor({ booking: { id: 'availability-probe' }, date, ctx: de.ctx, config, reason: 'availability', store: await require('../lib/slot-index').slotIndexStore() });
-    if (flex) map.set(date, flex);
+  const supported = dates.filter((date) => Flex.dateSupportsFlex(de.ctx.capacity, date, config));
+  for (const date of supported) if (!busy.has(date)) map.set(date, { holders: [] });
+  const busyDates = supported.filter((date) => busy.has(date)).slice(0, Flex.MAX_FLEX_DAYS_PER_REQUEST);
+  if (!busyDates.length) return map;
+  const store = await require('../lib/slot-index').slotIndexStore();
+  for (let i = 0; i < busyDates.length; i += Flex.DAY_READ_CONCURRENCY) {
+    const chunk = busyDates.slice(i, i + Flex.DAY_READ_CONCURRENCY);
+    const loaded = await Flex.mapBounded(chunk, Flex.DAY_READ_CONCURRENCY, (date) => de.DE.flexContextFor({ booking: { id: 'availability-probe' }, date, ctx: de.ctx, config, reason: 'availability', store }).catch(() => null));
+    chunk.forEach((date, k) => { if (loaded[k]) map.set(date, loaded[k]); });
+    if (stopWhen && stopWhen(map, chunk[chunk.length - 1])) break;
   }
   return map;
 }
@@ -274,18 +286,25 @@ exports.handler = async (event) => {
       if (!occ.ok) return occupancyUnverified();
       const occupancy = occ.occupancy;
       if (de.mode === de.DE.MODES.ENFORCE && de.ctx) {
-        const flexDays = await flexDaysFor(de, horizonDates(fromDate, horizonDays), occupancy, config);
         // On a flexible date the slot's own cell may be held by the tail of an
         // earlier job; acceptsStart (exact intervals) decides there instead.
-        const nearbyOccupancy = flexDays.size
-          ? Object.fromEntries(Object.entries(occupancy).filter(([k]) => !flexDays.has(k.split('|')[0])))
-          : occupancy;
-        const enforcedOpenings = findNearbyOpenings(fromDate, de.DE.capacityConfig(config), {
+        const openingsWith = (flexDays) => findNearbyOpenings(fromDate, de.DE.capacityConfig(config), {
           limit,
           horizonDays,
-          occupancy: nearbyOccupancy,
+          occupancy: flexDays.size
+            ? Object.fromEntries(Object.entries(occupancy).filter(([k]) => !flexDays.has(k.split('|')[0])))
+            : occupancy,
           acceptsStart: (iso, slot) => enforcedFit(de, q, demand, iso, slot, occupancy, config, flexDays).ok,
-        }).map((opening) => ({
+        });
+        // Openings come in date order: once "limit" of them lie on or before the
+        // last date read, unread later dates cannot change the answer.
+        const flexDays = await flexDaysFor(de, horizonDates(fromDate, horizonDays), occupancy, config, {
+          stopWhen: (map, lastDate) => {
+            const found = openingsWith(map);
+            return found.length >= limit && found[found.length - 1].preferredDate <= lastDate;
+          },
+        });
+        const enforcedOpenings = openingsWith(flexDays).map((opening) => ({
           ...opening,
           preferredArrivalWindow: arrivalWindowForSlot(opening.preferredTime) || null,
         }));

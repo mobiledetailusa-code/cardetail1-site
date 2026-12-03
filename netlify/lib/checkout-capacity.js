@@ -112,7 +112,36 @@ async function atomically(dates, work) {
 async function holdDraft(draft, { previous = null, config = null, env = process.env, nowMs = Date.now() } = {}) {
   if (mode(env) === 'off') return SlotIndex.syncSlotIndex(draft, { previous });
   const id = String(draft && (draft.id || draft.bookingId) || '');
-  return lockedOnce(datesOf(draft, previous), () => flexScoped(draft, nowMs, {}, async () => {
+  return lockedOnce(datesOf(draft, previous), async () => {
+    await replanFlexibleDraft(draft, { config, env });
+    return flexScoped(draft, nowMs, {}, () => holdDraftInsideLock({ draft, previous, id, config, nowMs }));
+  });
+}
+
+/**
+ * Flexible Arrival Start, inside the day lock: re-plan a draft that carries a
+ * planned start against what is committed now (its start was chosen from a
+ * read taken before the lock). The caller persists this same draft object
+ * after the hold, so the record and the cells agree. The stored start is kept
+ * while it is still safe; a failed re-plan keeps the draft as it was (the
+ * capacity checks that follow decide).
+ */
+async function replanFlexibleDraft(draft, { config = null, env = process.env } = {}) {
+  try {
+    const Flex = require('./flexible-arrival-start');
+    const iv = draft && draft.durationSnapshot && draft.durationSnapshot.interval;
+    if (!Flex.flexActive(env) || !Flex.flexMarkerOf(iv) || !config) return;
+    const DE = require('./duration-enforcement');
+    const again = await DE.resolvePlan({ booking: draft, date: draft.preferredDate, startTime: draft.preferredTime, config, reason: 'checkout', env });
+    if (again && again.ok && again.plan && again.plan.ok) Object.assign(draft, DE.planFields(again.plan));
+  } catch (err) {
+    console.warn('[checkout-capacity] flexible_draft_replan_skipped', err && err.message ? String(err.message).slice(0, 120) : 'failed');
+  }
+}
+
+/** holdDraft inside the day lock (and the flexible scope). */
+async function holdDraftInsideLock({ draft, previous, id, config, nowMs }) {
+  {
     const { writes } = SlotIndex.spanWritesFor(draft);
     try {
       for (const slot of writes) {
@@ -125,7 +154,7 @@ async function holdDraft(draft, { previous = null, config = null, env = process.
       return { ok: false, error: 'booking_verification_unavailable' };
     }
     return SlotIndex.syncSlotIndex(draft, { previous });
-  }));
+  }
 }
 
 /**

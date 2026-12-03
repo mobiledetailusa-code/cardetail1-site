@@ -42,6 +42,12 @@ const availability = require('./operational-availability');
 const { SLOT_MINUTES, WINDOW_BOUNDS_MINUTES } = require('./arrival-windows');
 
 const MAX_DELAY_MINUTES = 60;
+/** Concurrent record / stamp reads per day (bounded). */
+const READ_CONCURRENCY = 4;
+/** Days whose holders are read concurrently by one availability request. */
+const DAY_READ_CONCURRENCY = 3;
+/** Most busy days one availability request reads holders for (the rest stay cell-only, conservative). */
+const MAX_FLEX_DAYS_PER_REQUEST = 14;
 const START_STEP_MINUTES = 5;
 const MARKER_SCHEMA_VERSION = 1;
 const EXACT_SOURCES = new Set(['owner_approved', 'owner_adjusted', 'owner_approved_minimum']);
@@ -198,8 +204,7 @@ async function loadDayHolders(date, { nowMs = Date.now(), store = null, readBook
     const ids = [...byId.values()].filter((h) => !recordsFor || recordsFor(h)).map((h) => h.bookingId);
     let records = new Map();
     if (ids.length) records = await (readBookings || readBookingsStrong)(ids);
-    const holders = [];
-    for (const h of byId.values()) {
+    const holders = await mapBounded([...byId.values()], READ_CONCURRENCY, async (h) => {
       const b = (records && (records.get(h.bookingId) || records.get(normalizeId(h.bookingId)))) || null;
       const flex = !!(b && b.durationSnapshot && flexMarkerOf(b.durationSnapshot.interval));
       // An exact interval is trusted only when the interval stamp written under
@@ -212,14 +217,14 @@ async function loadDayHolders(date, { nowMs = Date.now(), store = null, readBook
         const stamp = await s.get(stampKey(parts.iso, h.bookingId), { type: 'json' }).catch(() => null);
         if (stamp && stamp.start === declared.start && stamp.end === declared.end) exact = declared;
       }
-      holders.push({
+      return {
         ...h,
         hasRecord: !!b,
         commitment: b ? commitmentOf(b) : 'unknown',
         exact,
         flex,
-      });
-    }
+      };
+    });
     return { ok: true, date: parts.iso, holders };
   } catch (err) {
     console.warn('[flexible-arrival-start] holders_read_failed', err && err.message ? String(err.message).slice(0, 120) : 'failed');
@@ -230,11 +235,30 @@ async function loadDayHolders(date, { nowMs = Date.now(), store = null, readBook
 /** Strongly consistent record reads (booking repository), keyed by the id asked for. */
 async function readBookingsStrong(ids) {
   const { getBookingRecord } = require('./booking-repository');
-  const out = new Map();
-  for (const id of ids) {
+  const rows = await mapBounded(ids, READ_CONCURRENCY, async (id) => {
     const rec = await getBookingRecord(id, { requireStrong: true });
-    out.set(id, rec && rec.exists ? rec.booking : null);
-  }
+    return [id, rec && rec.exists ? rec.booking : null];
+  });
+  return new Map(rows);
+}
+
+/**
+ * Bounded concurrency, results in input order (deterministic). Any rejection
+ * rejects the whole call (callers fail closed).
+ */
+async function mapBounded(items, limit, fn) {
+  const list = Array.from(items || []);
+  const out = new Array(list.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length) {
+      const i = next;
+      next += 1;
+      out[i] = await fn(list[i], i);
+    }
+  };
+  const n = Math.max(1, Math.min(Math.floor(limit) || 1, list.length));
+  await Promise.all(Array.from({ length: n }, worker));
   return out;
 }
 
@@ -401,6 +425,10 @@ async function compatibleHoldersFor(booking, { nowMs = Date.now(), readBookings 
 
 module.exports = {
   MAX_DELAY_MINUTES,
+  READ_CONCURRENCY,
+  DAY_READ_CONCURRENCY,
+  MAX_FLEX_DAYS_PER_REQUEST,
+  mapBounded,
   START_STEP_MINUTES,
   MARKER_SCHEMA_VERSION,
   COUNTS,
