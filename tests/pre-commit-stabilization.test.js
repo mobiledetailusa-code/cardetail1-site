@@ -240,6 +240,11 @@ test('Netlify Function changes vs production master are limited to approved RevO
     // Server-only booking_confirmed writer. Public revenue-event cannot create it.
     'netlify/lib/revenue-authoritative-confirm.js',
     'netlify/functions/confirm-analytics-recovery.js',
+    // Conversion Attribution V1: read-only admin report/export (default off).
+    'netlify/functions/admin-ads-attribution.js',
+    'netlify/lib/ad-attribution.js',
+    'netlify/lib/ad-attribution-report.js',
+    'netlify/lib/commercial-events.js',
     'netlify/functions/qa-opscore-lifecycle.js',
     'netlify/lib/booking-price-catalog.js',
     // Public car bookings must match the official catalog class.
