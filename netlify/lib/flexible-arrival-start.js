@@ -322,6 +322,11 @@ async function mapBounded(items, limit, fn) {
  */
 const STAMP_PREFIX = 'flex-interval/';
 
+/** Every interval stamp key of `date`. */
+async function listStampKeys(store, date) {
+  return require('./capacity-engine').listKeys(store, `${STAMP_PREFIX}${date}/`);
+}
+
 function stampKey(date, bookingId) {
   return `${STAMP_PREFIX}${date}/${String(bookingId).replace(/\//g, '_')}`;
 }
@@ -591,6 +596,7 @@ module.exports = {
   compatibleHoldersFor,
   refreshStamp,
   stampKey,
+  listStampKeys,
   STAMP_PREFIX,
   readBookingsStrong,
   minutesLabel,

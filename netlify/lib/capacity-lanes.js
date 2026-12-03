@@ -426,10 +426,12 @@ async function techGuardApplies(booking, env = process.env) {
 async function multiTeamReservationsOn(date) {
   try {
     const SlotIndex = require('./slot-index');
-    const CE = require('./capacity-engine');
     const Flex = require('./flexible-arrival-start');
     const store = SlotIndex.scopedSlotIndexStore() || await SlotIndex.slotIndexStore();
-    const keys = await CE.listKeys(store, `${Flex.STAMP_PREFIX}${date}/`);
+    // A store that cannot list holds no stamps (only the slot index store
+    // written under the day lock carries them).
+    if (!store || typeof store.list !== 'function') return false;
+    const keys = await Flex.listStampKeys(store, date);
     if (!keys.length) return false;
     const stamps = await Flex.mapBounded(keys, Flex.READ_CONCURRENCY, (k) => store.get(k, { type: 'json' }).catch(() => null));
     return stamps.some((st) => st && ((Number(st.lanes) || 1) > 1 || (Number(st.lane) || 1) > 1));
