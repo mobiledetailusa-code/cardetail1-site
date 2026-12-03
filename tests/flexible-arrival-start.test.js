@@ -591,6 +591,8 @@ describe('real handlers: checkout and public availability with the gate on', () 
   let index;
   let bookings;
   let doc;
+  // Own date: the checkout duplicate lookup reads the shared Postgres mirror.
+  const HDATE = '2099-09-15'; // Tuesday
 
   function bookingStore() {
     const data = new Map();
@@ -605,7 +607,7 @@ describe('real handlers: checkout and public availability with the gate on', () 
   const payload = (phone, email, time, window, overrides = {}) => ({
     firstName: 'Flex', lastName: 'Customer', phone, email,
     address: '1 Main St, Newark, NJ', zipCode: '07102',
-    preferredDate: DATE, preferredTime: time, preferredArrivalWindow: window, scheduleFlexibility: 'exact',
+    preferredDate: HDATE, preferredTime: time, preferredArrivalWindow: window, scheduleFlexibility: 'exact',
     vehicle: '2024 Honda Civic', vehicleCategory: 'cars', vehicleTier: 'Small Car', package: 'Wash', packageId: 'wash',
     vehicles: [{ vehicleId: 'vehicle-1', cat: 'cars', pkgId: 'wash', pkgName: 'Wash', tierKey: 'small', tierLabel: 'Small Car', vehicleLabel: '2024 Honda Civic', addons: [], addonTotal: 0, basePrice: 125, subtotal: 125 }],
     totalPrice: 125, travelFeeAmount: 0, zoneSurcharge: 0, paymentMethod: '', paymentMethodPreference: 'card_onsite',
@@ -690,17 +692,17 @@ describe('real handlers: checkout and public availability with the gate on', () 
     const d = await post(payload('2015550710', 'flexa@example.com', '8:00 AM', '08:00-11:00', { isDraft: true }));
     const f = await post(payload('2015550710', 'flexa@example.com', '8:00 AM', '08:00-11:00', { draftBookingId: d.body.id, draftSaveToken: d.body.draftSaveToken }));
     assert.equal(f.status, 200, JSON.stringify(f.body));
-    const sel = await get({ action: 'selection', preferredDate: DATE, preferredArrivalWindow: '10:00-13:00', services });
+    const sel = await get({ action: 'selection', preferredDate: HDATE, preferredArrivalWindow: '10:00-13:00', services });
     assert.equal(sel.status, 200);
     assert.equal(sel.body.available, true, JSON.stringify(sel.body));
     assert.equal(sel.body.preferredTime, '10:00 AM');
-    const chk = await get({ action: 'check_slot', preferredDate: DATE, preferredTime: '10:00 AM', services });
+    const chk = await get({ action: 'check_slot', preferredDate: HDATE, preferredTime: '10:00 AM', services });
     assert.equal(chk.body.available, true, JSON.stringify(chk.body));
-    const near = await get({ action: 'nearby', fromDate: DATE, services, limit: '8' });
-    assert.ok(near.body.openings.some((o) => o.preferredDate === DATE && o.preferredTime === '10:00 AM'), JSON.stringify(near.body));
+    const near = await get({ action: 'nearby', fromDate: HDATE, services, limit: '8' });
+    assert.ok(near.body.openings.some((o) => o.preferredDate === HDATE && o.preferredTime === '10:00 AM'), JSON.stringify(near.body));
 
     process.env.CD1_FLEXIBLE_ARRIVAL_START = 'off';
-    const off = await get({ action: 'check_slot', preferredDate: DATE, preferredTime: '10:00 AM', services });
+    const off = await get({ action: 'check_slot', preferredDate: HDATE, preferredTime: '10:00 AM', services });
     assert.equal(off.body.available, false, 'gate off: unchanged calendar');
   });
 });

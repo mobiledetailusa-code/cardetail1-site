@@ -388,6 +388,8 @@ test('Netlify Function changes vs production master are limited to approved RevO
     // Smart Auto-Confirmation V1 (gated, off by default).
     'netlify/lib/auto-confirmation.js',
     'netlify/lib/request-expiry.js',
+    // Flexible Arrival Start V1 (gated off, CD1_FLEXIBLE_ARRIVAL_START).
+    'netlify/lib/flexible-arrival-start.js',
     'netlify/lib/booking-duration-adjustment.js',
     'netlify/functions/request-expiry-sweep.js',
     'netlify/lib/test-isolation.js',
