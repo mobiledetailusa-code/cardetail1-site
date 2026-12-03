@@ -114,7 +114,7 @@ async function holdDraft(draft, { previous = null, config = null, env = process.
   const id = String(draft && (draft.id || draft.bookingId) || '');
   return lockedOnce(datesOf(draft, previous), async () => {
     await replanFlexibleDraft(draft, { config, env });
-    return flexScoped(draft, nowMs, {}, () => holdDraftInsideLock({ draft, previous, id, config, nowMs }));
+    return flexScoped(draft, nowMs, {}, () => holdDraftInsideLock({ draft, previous, id, config, nowMs }), { env });
   });
 }
 
@@ -130,7 +130,7 @@ async function replanFlexibleDraft(draft, { config = null, env = process.env } =
   try {
     const Flex = require('./flexible-arrival-start');
     const iv = draft && draft.durationSnapshot && draft.durationSnapshot.interval;
-    if (!Flex.flexActive(env) || !Flex.flexMarkerOf(iv) || !config) return;
+    if (!(Flex.flexActive(env) || require('./capacity-lanes').lanesActive(env)) || !Flex.plannedMarkerOf(iv) || !config) return;
     const DE = require('./duration-enforcement');
     const again = await DE.resolvePlan({ booking: draft, date: draft.preferredDate, startTime: draft.preferredTime, config, reason: 'checkout', env });
     if (again && again.ok && again.plan && again.plan.ok) Object.assign(draft, DE.planFields(again.plan));
@@ -163,14 +163,19 @@ async function holdDraftInsideLock({ draft, previous, id, config, nowMs }) {
  * is known and disjoint from its own (read now, under the lock). Without a
  * flexible reservation involved this is exactly `work()`.
  */
-async function flexScoped(booking, nowMs, deps, work) {
+async function flexScoped(booking, nowMs, deps, work, { counts = null, env = process.env } = {}) {
   let scope;
   try {
-    scope = await require('./flexible-arrival-start').compatibleHoldersFor(booking, { nowMs, readBookings: deps && deps.readBookings ? deps.readBookings : null });
+    const Flex = require('./flexible-arrival-start');
+    scope = await Flex.compatibleHoldersFor(booking, { nowMs, readBookings: deps && deps.readBookings ? deps.readBookings : null, counts: counts || Flex.COUNTS.all, env });
   } catch {
     scope = null;
   }
   const id = String((booking && (booking.id || booking.bookingId)) || '').trim();
+  // Multi-Team Capacity V1: an assigned job moved or lengthened must not
+  // overlap another job of the same technician (checked under this lock).
+  const tech = await require('./capacity-lanes').techIntervalGuard(booking, env).catch(() => ({ ok: false, error: 'booking_verification_unavailable', statusCode: 503 }));
+  if (!tech.ok) return tech;
   const result = (!scope || !scope.ids || !scope.ids.size || !id) ? await work() : await SlotIndex.withCompatibleHolders(id, scope.ids, work);
   // Still inside the day lock: stamp this booking's exact interval (or drop a
   // stamp that no longer describes it) so later reservations can trust it.
@@ -184,7 +189,7 @@ async function reserveFinal(booking, nowMs = Date.now(), opts = {}) {
   if (mode(env) === 'off') {
     return Object.keys(opts).length ? SlotIndex.reserveBookedSpan(booking, nowMs, stripEnv(opts)) : SlotIndex.reserveBookedSpan(booking, nowMs);
   }
-  return lockedOnce(datesOf(booking), () => flexScoped(booking, nowMs, {}, () => SlotIndex.reserveBookedSpan(booking, nowMs, stripEnv(opts))));
+  return lockedOnce(datesOf(booking), () => flexScoped(booking, nowMs, {}, () => SlotIndex.reserveBookedSpan(booking, nowMs, stripEnv(opts)), { env }));
 }
 
 /** Span readiness check: strongly consistent in atomic mode (no lock needed). */
@@ -199,7 +204,7 @@ async function finalReady(booking, env = process.env) {
 async function relocate({ previous, next, config = null, nowMs, env = process.env } = {}) {
   const args = { previous, next, ...(config ? { config } : {}), ...(nowMs ? { nowMs } : {}) };
   if (mode(env) === 'off') return SlotIndex.relocateBookedSpan(args);
-  return lockedOnce(datesOf(previous, next), () => flexScoped(next, nowMs || Date.now(), {}, () => SlotIndex.relocateBookedSpan(args)));
+  return lockedOnce(datesOf(previous, next), () => flexScoped(next, nowMs || Date.now(), {}, () => SlotIndex.relocateBookedSpan(args), { env }));
 }
 
 function stripEnv(opts) {
@@ -456,7 +461,7 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
     // checked and held here, inside the lock.
     if (!durationPatch) durationPatch = DE.conservativeConfirmFields(fresh) || null;
     const projected = asConfirmed(durationPatch ? { ...fresh, ...durationPatch } : fresh);
-    return flexScoped(projected, nowMs, deps, () => confirmInsideLock({ id, dates, projected, durationPatch, run, cfg, nowMs, deps }));
+    return flexScoped(projected, nowMs, deps, () => confirmInsideLock({ id, dates, projected, durationPatch, run, cfg, nowMs, deps }), { env, counts: require('./flexible-arrival-start').COUNTS.confirmed });
   });
   return normalizeFailure(result);
 }
@@ -571,7 +576,7 @@ async function createWithCapacity({ booking, write, config = null, env = process
     if (!span.ok) return { ok: false, error: span.error || 'booking_time_unavailable', statusCode: 409 };
   }
   const dates = datesOf(booking);
-  const flexOn = !!(resolved.plan && require('./flexible-arrival-start').flexActive(env));
+  const flexOn = !!(resolved.plan && (require('./flexible-arrival-start').flexActive(env) || require('./capacity-lanes').lanesActive(env)));
   const result = await lockedOnce(dates, async () => {
     if (flexOn) {
       // Flexible start: re-plan inside the lock against what is committed now
@@ -580,7 +585,7 @@ async function createWithCapacity({ booking, write, config = null, env = process
       if (!again.ok) return UNAVAILABLE;
       if (again.plan && again.plan.ok) Object.assign(booking, DE.planFields(again.plan));
     }
-    return flexScoped({ ...booking, isDraft: false, kind: 'booking' }, nowMs, deps, () => createInsideLock({ booking, id, dates, write, cfg, nowMs, deps }));
+    return flexScoped({ ...booking, isDraft: false, kind: 'booking' }, nowMs, deps, () => createInsideLock({ booking, id, dates, write, cfg, nowMs, deps }), { env });
   });
   return normalizeFailure(result);
 }
@@ -676,7 +681,7 @@ async function reserveServiceChange({ previous, next, config = null, env = proce
         : UNAVAILABLE;
     }
     return { ok: true };
-  }));
+  }, { env }));
   const out = normalizeFailure(result);
   if (!out || !out.ok) return out;
   const snapshot = before;

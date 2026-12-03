@@ -57,6 +57,12 @@
  *                          enforcement to be effective (`enforce`); otherwise
  *                          it resolves to off. Off never moves or shortens an
  *                          existing flexible reservation.
+ *   capacityLanes        CD1_CAPACITY_LANES = off | enforce
+ *                        enforce: the owner-approved team capacity (lanes per
+ *                          market, weekday, date and arrival window) is used for
+ *                          simultaneous appointments (capacity-lanes.js).
+ *                          Requires duration enforcement to be effective;
+ *                          otherwise it resolves to off (one team everywhere).
  *
  * The historical autoConfirmAppointments flag is never read.
  */
@@ -70,6 +76,7 @@ const IMPLEMENTED = Object.freeze({
   autoConfirmation: true,
   requestExpiry: true,
   flexibleArrivalStart: true,
+  capacityLanes: true,
 });
 
 const ENV = Object.freeze({
@@ -80,6 +87,7 @@ const ENV = Object.freeze({
   autoConfirmation: 'CD1_AUTO_CONFIRMATION',
   requestExpiry: 'CD1_REQUEST_EXPIRY',
   flexibleArrivalStart: 'CD1_FLEXIBLE_ARRIVAL_START',
+  capacityLanes: 'CD1_CAPACITY_LANES',
 });
 
 const ON = new Set(['1', 'true', 'on', 'enabled']);
@@ -140,6 +148,7 @@ function resolveRuntimeGates(env = process.env, ctx = {}) {
     ...(postgresConfigured(env) ? [] : ['postgres_not_configured']),
   ]);
   const flexibleArrivalStart = resolveFlexGate(env, durationEnforcement);
+  const capacityLanes = resolveFlexGate(env, durationEnforcement, 'capacityLanes');
   return {
     requestCapacity: { requested: requestedMode, effective, blockers, env: ENV.requestCapacity },
     confirmedCapacity,
@@ -148,6 +157,7 @@ function resolveRuntimeGates(env = process.env, ctx = {}) {
     autoConfirmation,
     requestExpiry,
     flexibleArrivalStart,
+    capacityLanes,
     historicalAutoConfirmFlag: { read: false },
     adminActivationAvailable: false,
   };
@@ -160,18 +170,18 @@ const FLEX_MODES = new Set(['off', 'enforce']);
  * recognized (anything else is off). A blocked enforce resolves to off: there
  * is no shadow, because the flexible plan changes nothing until it is stored.
  */
-function resolveFlexGate(env, durationEnforcement) {
-  const raw = String((env && env[ENV.flexibleArrivalStart]) || '').trim().toLowerCase();
+function resolveFlexGate(env, durationEnforcement, key = 'flexibleArrivalStart') {
+  const raw = String((env && env[ENV[key]]) || '').trim().toLowerCase();
   const requested = FLEX_MODES.has(raw) ? raw : 'off';
   const blockers = [];
   if (raw && !FLEX_MODES.has(raw)) blockers.push('unrecognized_mode');
   let effective = requested;
   if (requested === 'enforce') {
-    if (!IMPLEMENTED.flexibleArrivalStart) blockers.push('not_implemented_in_this_release');
+    if (!IMPLEMENTED[key]) blockers.push('not_implemented_in_this_release');
     if (!durationEnforcement || durationEnforcement.effective !== 'enforce') blockers.push('requires_duration_enforcement');
     if (blockers.length) effective = 'off';
   }
-  return { requested, effective, blockers, env: ENV.flexibleArrivalStart };
+  return { requested, effective, blockers, env: ENV[key] };
 }
 
 const DURATION_MODES = new Set(['off', 'shadow', 'enforce']);

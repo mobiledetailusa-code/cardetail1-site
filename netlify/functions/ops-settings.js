@@ -22,6 +22,7 @@ const { syncTechRosterFromAccounts } = require('../lib/auction-ops');
 const { SERVICE_DURATION_ACTIONS, serviceDurationsAction } = require('../lib/service-durations');
 const { CAPACITY_ACTIONS, capacityAction } = require('../lib/capacity-engine');
 const { BOOKING_POLICY_ACTIONS, bookingPolicyAction } = require('../lib/booking-policy');
+const { CAPACITY_LANE_ACTIONS, capacityLanesAction } = require('../lib/capacity-lanes');
 const { AUTO_CONFIRM_ACTIONS, autoConfirmationAction } = require('../lib/auto-confirmation');
 const { DURATION_ADJUSTMENT_ACTIONS, durationAdjustmentAction } = require('../lib/booking-duration-adjustment');
 
@@ -409,6 +410,14 @@ exports.handler = async (event) => {
   // never activates it (runtime gates are deployment settings, off by default).
   if (BOOKING_POLICY_ACTIONS.includes(action)) {
     const result = await bookingPolicyAction(action, body, actor);
+    return jsonCors(result.statusCode, result.body);
+  }
+
+  // Team capacity (Multi-Team Capacity V1): draft / approve lanes per market,
+  // weekday, date and arrival window. Approval never activates it
+  // (CD1_CAPACITY_LANES is a deployment setting, off by default).
+  if (CAPACITY_LANE_ACTIONS.includes(action)) {
+    const result = await capacityLanesAction(action, body, actor);
     return jsonCors(result.statusCode, result.body);
   }
 

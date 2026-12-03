@@ -328,7 +328,14 @@ async function assignQuickOpsTech(booking, opts = {}) {
         phoneLast4: phoneE164.slice(-4),
       }),
     };
-  const committed = await commitAssignment(booking, patch);
+  // Multi-Team Capacity V1 (CD1_CAPACITY_LANES): never two overlapping jobs
+  // for one technician; checked and written under the day lock. Gate off:
+  // the commit exactly as before.
+  const committed = await require('./capacity-lanes').guardTechAssignment(
+    booking,
+    { techId: tech ? techIdOf(tech) : null, phone: tech ? null : phoneE164, env: opts.env || process.env },
+    () => commitAssignment(booking, patch),
+  );
   if (!committed.ok) {
     if (minted) await revokeTechQuickOpsToken(minted.tokenHash);
     return committed;

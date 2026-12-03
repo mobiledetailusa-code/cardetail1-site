@@ -107,9 +107,10 @@ async function flexDaysFor(de, dates, occupancy, config, { stopWhen = null } = {
   const map = new Map();
   if (!de || !de.ctx) return map;
   const Flex = require('../lib/flexible-arrival-start');
-  if (!Flex.flexActive()) return map;
+  const lanesOn = require('../lib/capacity-lanes').lanesActive();
+  if (!Flex.flexActive() && !lanesOn) return map;
   const busy = new Set(Object.keys(occupancy || {}).map((k) => k.split('|')[0]));
-  const supported = dates.filter((date) => Flex.dateSupportsFlex(de.ctx.capacity, date, config));
+  const supported = lanesOn ? dates.slice() : dates.filter((date) => Flex.dateSupportsFlex(de.ctx.capacity, date, config));
   for (const date of supported) if (!busy.has(date)) map.set(date, { holders: [] });
   const busyDates = supported.filter((date) => busy.has(date)).slice(0, Flex.MAX_FLEX_DAYS_PER_REQUEST);
   if (!busyDates.length) return map;
@@ -416,7 +417,7 @@ exports.handler = async (event) => {
       if (de.unavailable) return occupancyUnverified();
       if (de.mode === de.DE.MODES.ENFORCE && de.ctx) {
         const Flex = require('../lib/flexible-arrival-start');
-        if (Flex.flexActive() && Flex.dateSupportsFlex(de.ctx.capacity, v.preferredDate, config)) {
+        if (require('../lib/capacity-lanes').lanesActive() || (Flex.flexActive() && Flex.dateSupportsFlex(de.ctx.capacity, v.preferredDate, config))) {
           // Flexible start: exact intervals of the date's holders decide.
           const flexDay = await de.DE.flexContextFor({ booking: { id: q.excludeId || 'availability-probe' }, date: v.preferredDate, ctx: de.ctx, config, reason: 'availability', store: await require('../lib/slot-index').slotIndexStore() });
           if (!flexDay) return occupancyUnverified();
