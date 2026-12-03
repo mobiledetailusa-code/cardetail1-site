@@ -1326,4 +1326,21 @@
   };
   resumePendingDeliveries();
   bindPhoneLinkClicks();
+
+  // Conversion Attribution V1: when Marketing consent is withdrawn, erase the
+  // stored click IDs now instead of on the next page view. captureAttribution()
+  // scrubs gclid/gbraid/wbraid whenever Marketing is not allowed.
+  (function bindConsentWithdrawal() {
+    try {
+      var doc = global.document;
+      if (!doc || typeof doc.addEventListener !== 'function' || global.__cd1AttrConsentBound) return;
+      global.__cd1AttrConsentBound = true;
+      doc.addEventListener('cd1:consent-changed', function (ev) {
+        try {
+          var detail = ev && ev.detail;
+          if (detail && detail.marketing === false) captureAttribution();
+        } catch (e) { /* never break the consent banner */ }
+      });
+    } catch (e) { /* noop */ }
+  })();
 })(typeof window !== 'undefined' ? window : globalThis);

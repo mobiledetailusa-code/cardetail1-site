@@ -38,17 +38,29 @@ const ADJUSTMENT_COLUMNS = Object.freeze([
   'Adjusted Value', 'Adjusted Value Currency',
 ]);
 const ADJUSTMENT_FORMAT_STATUS = 'unverified_template_header';
+// Adjustments stay review-only until a person verifies the template and that
+// Data Manager accepts them. Flip only in a reviewed change, never by env.
+const ADJUSTMENT_EXPORT_VERIFIED = false;
 const EVENT_SOURCES = new Set(['WEB', 'APP', 'IN STORE', 'PHONE', 'OTHER']);
+
+// Google: click-ID (GCLID/GBRAID/WBRAID) conversions can be imported up to 90
+// days after the click; enhanced conversions for leads (hashed user data) only
+// up to 63 days (support.google.com/google-ads/answer/15081888). V1 exports
+// click-ID conversions only.
+const CLICK_IMPORT_WINDOW_DAYS = 90;
+const ENHANCED_LEADS_WINDOW_DAYS = 63;
 
 const DEFAULT_EXPORT_CONFIG = Object.freeze({
   confirmedActionName: 'Booking confirmed',
   paidActionName: 'Service paid',
   eventSource: 'OTHER',
   currency: 'USD',
-  // Google keeps a GCLID for 90 days; conversions later than that cannot match.
-  clickWindowDays: 90,
+  clickWindowDays: CLICK_IMPORT_WINDOW_DAYS,
   adjustmentWindowDays: 54,
   adjustmentMinDelayHours: 24,
+  // A payment must settle this long before "Service paid" is exported, so a
+  // quick refund or correction does not force an irreversible retraction.
+  paidHoldHours: 48,
 });
 
 function googleAdsExportEnabled() {
@@ -190,27 +202,52 @@ function clickSkipReason(attribution) {
   return 'no_click_id';
 }
 
+
 /**
+ * Build the manual Data Manager files.
+ *
+ * Safety rules (PR #447 review):
+ * - Only consented, never-withdrawn click IDs are exported (re-checked here).
+ * - "Booking confirmed" is not exported for a booking whose cancellation
+ *   stands, so no retraction is needed for it.
+ * - "Service paid" is exported only when the service is completed, the
+ *   payment reached the approved amount, no refund request is pending, it is
+ *   not fully refunded, and the payment is older than paidHoldHours.
+ * - Values are fixed historical amounts and each row has a stable Order ID, so
+ *   repeating an export cannot add value; Google rejects a re-uploaded Order ID
+ *   as a duplicate. Exports are bounded by [since, until) on conversion time;
+ *   use consecutive, non-overlapping windows.
+ * - Adjustments are computed for review only (operationalUse false, no CSV)
+ *   until their template is verified.
+ *
  * @param {Array<{bookingId, attribution, timeline}>} items
- * @param {object} [options] { now, since, config }
+ * @param {object} [options] { now, since, until, config }
  */
 function buildDataManagerExport(items, options = {}) {
   const now = options.now ? new Date(options.now) : new Date();
   const nowMs = now.getTime();
   const sinceMs = options.since ? Date.parse(options.since) : null;
+  const untilMs = options.until ? Math.min(Date.parse(options.until), nowMs) : nowMs;
   const config = { ...DEFAULT_EXPORT_CONFIG, ...(options.config || {}) };
   const eventSource = EVENT_SOURCES.has(String(config.eventSource).toUpperCase())
     ? String(config.eventSource).toUpperCase() : 'OTHER';
+  const inWindow = (ms) => (sinceMs == null || ms >= sinceMs) && ms < untilMs;
 
   const conversions = [];
-  const adjustments = [];
+  const adjustmentsPreview = [];
   const excluded = [];
   const seenOrderIds = new Set();
   const seenAdjustments = new Set();
+  const seenBookings = new Set();
 
   (Array.isArray(items) ? items : []).forEach((item) => {
     const bookingId = item && item.bookingId;
     if (!safeBookingId(bookingId)) return;
+    if (seenBookings.has(String(bookingId))) {
+      excluded.push({ bookingId, stage: 'all', reason: 'duplicate_booking' });
+      return;
+    }
+    seenBookings.add(String(bookingId));
     const click = exportableClickId(item.attribution);
     if (!click) {
       excluded.push({ bookingId, stage: 'all', reason: clickSkipReason(item.attribution) });
@@ -220,6 +257,9 @@ function buildDataManagerExport(items, options = {}) {
     const timeline = item.timeline || { events: [] };
     const cancelled = firstEvent(timeline, 'booking_cancelled');
     const paid = firstEvent(timeline, 'service_paid');
+    const completed = firstEvent(timeline, 'service_completed');
+    const refunds = (timeline.events || []).filter((e) => e.type === 'refund_partial' || e.type === 'refund_full');
+    const fullyRefunded = refunds.some((e) => e.type === 'refund_full');
 
     const stages = [
       { stage: 'confirmed', actionName: config.confirmedActionName, event: firstEvent(timeline, 'booking_confirmed') },
@@ -237,12 +277,31 @@ function buildDataManagerExport(items, options = {}) {
         excluded.push({ bookingId, stage, reason: 'outside_click_window' });
         return;
       }
+      if (nowMs - clickAt > config.clickWindowDays * DAY_MS) {
+        excluded.push({ bookingId, stage, reason: 'click_older_than_import_window' });
+        return;
+      }
+      let hold = null;
+      if (stage === 'confirmed' && timeline.cancellationStanding) hold = 'cancelled_before_export';
+      if (stage === 'paid') {
+        if (!completed) hold = 'paid_before_service_completed';
+        else if (timeline.pendingRefund) hold = 'refund_pending';
+        else if (fullyRefunded) hold = 'fully_refunded';
+        else if (timeline.cancellationStanding) hold = 'cancelled_before_export';
+        else if (nowMs < atMs + config.paidHoldHours * 60 * 60 * 1000) hold = 'paid_hold_period';
+      }
       if (seenOrderIds.has(orderId)) {
         excluded.push({ bookingId, stage, reason: 'duplicate_order_id' });
         return;
       }
       seenOrderIds.add(orderId);
-      if (sinceMs == null || atMs >= sinceMs) {
+      if (hold) {
+        excluded.push({ bookingId, stage, reason: hold });
+        // Under these rules the conversion could never have been uploaded, so
+        // there is nothing to adjust either.
+        if (hold === 'paid_before_service_completed' || hold === 'paid_hold_period') return;
+      }
+      if (!hold && inWindow(atMs)) {
         conversions.push({
           GCLID: click.type === 'gclid' ? click.value : '',
           GBRAID: click.type === 'gbraid' ? click.value : '',
@@ -255,18 +314,16 @@ function buildDataManagerExport(items, options = {}) {
         });
       }
 
-      // Adjustments for this conversion, in time order. A RETRACT is final.
+      // Review-only adjustments for conversions that may already be uploaded.
       const changes = [];
-      if (stage === 'confirmed' && cancelled && !paid && Date.parse(cancelled.at) > atMs) {
+      if (stage === 'confirmed' && cancelled && !paid && timeline.cancellationStanding && Date.parse(cancelled.at) > atMs) {
         changes.push({ type: 'RETRACT', at: cancelled.at, valueCents: null });
       }
       if (stage === 'paid') {
-        (timeline.events || [])
-          .filter((e) => (e.type === 'refund_partial' || e.type === 'refund_full') && Date.parse(e.at) > atMs)
-          .forEach((e) => {
-            if (e.type === 'refund_full' || !e.netAfterCents) changes.push({ type: 'RETRACT', at: e.at, valueCents: null });
-            else changes.push({ type: 'RESTATE', at: e.at, valueCents: e.netAfterCents });
-          });
+        refunds.filter((e) => Date.parse(e.at) > atMs).forEach((e) => {
+          if (e.type === 'refund_full' || !e.netAfterCents) changes.push({ type: 'RETRACT', at: e.at, valueCents: null });
+          else changes.push({ type: 'RESTATE', at: e.at, valueCents: e.netAfterCents });
+        });
       }
       for (const change of changes) {
         const changeMs = Date.parse(change.at);
@@ -281,8 +338,8 @@ function buildDataManagerExport(items, options = {}) {
         const key = `${orderId}|${actionName}|${change.at}`;
         if (!seenAdjustments.has(key)) {
           seenAdjustments.add(key);
-          if (sinceMs == null || changeMs >= sinceMs) {
-            adjustments.push({
+          if (inWindow(changeMs)) {
+            adjustmentsPreview.push({
               'Order ID': orderId,
               'Conversion Name': actionName,
               'Adjustment Time': adjustmentTime(change.at),
@@ -299,6 +356,10 @@ function buildDataManagerExport(items, options = {}) {
 
   return {
     generatedAt: now.toISOString(),
+    window: {
+      since: sinceMs == null ? null : new Date(sinceMs).toISOString(),
+      until: new Date(untilMs).toISOString(),
+    },
     conversions: {
       format: 'google_ads_data_manager_offline_conversions',
       columns: [...DATA_MANAGER_CONVERSION_COLUMNS],
@@ -308,16 +369,20 @@ function buildDataManagerExport(items, options = {}) {
     adjustments: {
       format: 'google_ads_conversion_adjustments',
       formatStatus: ADJUSTMENT_FORMAT_STATUS,
+      operationalUse: ADJUSTMENT_EXPORT_VERIFIED,
       columns: [...ADJUSTMENT_COLUMNS],
-      rowCount: adjustments.length,
-      csv: toCsv(ADJUSTMENT_COLUMNS, adjustments),
+      rowCount: adjustmentsPreview.length,
+      // Review only until the template is verified: no downloadable file.
+      csv: ADJUSTMENT_EXPORT_VERIFIED ? toCsv(ADJUSTMENT_COLUMNS, adjustmentsPreview) : null,
+      preview: adjustmentsPreview,
     },
     excluded,
     notes: [
       'Manual import only. Nothing was sent to Google.',
+      `Click-ID imports: up to ${config.clickWindowDays} days after the click. Enhanced conversions for leads (hashed e-mail/phone) allow only ${ENHANCED_LEADS_WINDOW_DAYS} days and are not exported by V1.`,
+      'Use consecutive non-overlapping since/until windows; Order IDs are stable and Google rejects duplicates.',
       'Conversion value uses the conversion action default currency (Data Manager lists no currency column).',
-      'Upload adjustments only after their conversions were imported, in a separate file.',
-      'Adjustment headers are not verified for Data Manager: compare with a freshly downloaded Google Ads template first.',
+      'Adjustments are review-only (no CSV) until the Google Ads template header and Data Manager support are verified.',
     ],
   };
 }
@@ -334,6 +399,9 @@ module.exports = {
   DATA_MANAGER_CONVERSION_COLUMNS,
   ADJUSTMENT_COLUMNS,
   ADJUSTMENT_FORMAT_STATUS,
+  ADJUSTMENT_EXPORT_VERIFIED,
+  CLICK_IMPORT_WINDOW_DAYS,
+  ENHANCED_LEADS_WINDOW_DAYS,
   DEFAULT_EXPORT_CONFIG,
   orderIdFor,
   toCsv,

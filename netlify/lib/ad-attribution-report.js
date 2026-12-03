@@ -1,20 +1,23 @@
 // Conversion Attribution V1 — admin report (pure computation, no I/O).
 //
-// Cohort: bookings whose request (finalizedAt) falls in [from, to). For each
-// cohort booking the report follows the real event timeline from
-// commercial-events.js. Spend is not stored anywhere in the site, so the admin
-// supplies it for the same period (from the Google Ads UI); without it every
-// cost metric is null instead of a guess.
+// Cohort: bookings whose request (finalizedAt) falls in [from, to). Each
+// cohort booking is followed through its real event timeline
+// (commercial-events.js), including confirmations, payments and refunds that
+// happen after the period. Spend is not stored in the site, so the admin enters
+// the cost of ONE campaign for the same period; cost metrics are computed only
+// for that campaign's bookings and are null without a campaign, so unrelated
+// campaigns' spend and revenue are never mixed.
 //
 // Attribution classes:
 //   click_id         consented Google click ID on the booking
 //   utm_paid_google  utm_source=google with a paid medium, no usable click ID
-//   utm_other        other UTM-tagged traffic
-//   unknown          no signal, or no attribution captured on the booking
-// "Paid search" metrics use click_id + utm_paid_google.
+//   utm_other        other UTM-tagged traffic, no usable click ID
+//   unattributed     no signal, or nothing captured on the booking
+// Campaign membership uses one coherent touch (the last tagged touch), never a
+// mix of first-touch and last-touch fields.
 //
 // Output carries booking IDs, campaign tags, dates and amounts only. No names,
-// e-mails, phones, addresses or click IDs.
+// e-mails, phones, addresses, click IDs or hashes.
 
 'use strict';
 
@@ -22,26 +25,28 @@ const { classifyAttribution, hasClickId } = require('./ad-attribution');
 const { deriveCommercialEvents, firstEvent } = require('./commercial-events');
 const { hashEmail, hashPhone } = require('./google-ads-export');
 
-const REPORT_CLASSES = Object.freeze(['click_id', 'utm_paid_google', 'utm_other', 'unknown']);
+const REPORT_CLASSES = Object.freeze(['click_id', 'utm_paid_google', 'utm_other', 'unattributed']);
 const PAID_MEDIUMS = new Set(['cpc', 'ppc', 'paid', 'paidsearch', 'paid_search', 'sem']);
+const UTM_TAGS = ['utm_source', 'utm_medium', 'utm_campaign'];
 
 function reportEnabled(env = process.env) {
   return String(env.CD1_AD_ATTRIBUTION_REPORT || '').trim().toLowerCase() === 'on';
 }
 
+/** One coherent set of tags: the last tagged touch, else the stored top level. */
 function tagsOf(attribution) {
   const a = attribution || {};
-  const t = a.lastTouch || {};
-  const pick = (key) => a[key] || t[key] || (a.firstTouch && a.firstTouch[key]) || null;
+  const last = a.lastTouch && UTM_TAGS.some((k) => a.lastTouch[k]) ? a.lastTouch : null;
+  const src = last || a;
   return {
-    utmSource: pick('utm_source'),
-    utmMedium: pick('utm_medium'),
-    utmCampaign: pick('utm_campaign'),
+    utmSource: src.utm_source || null,
+    utmMedium: src.utm_medium || null,
+    utmCampaign: src.utm_campaign || null,
   };
 }
 
 function reportClass(attribution) {
-  if (!attribution || typeof attribution !== 'object') return 'unknown';
+  if (!attribution || typeof attribution !== 'object') return 'unattributed';
   const base = classifyAttribution(attribution);
   if (base === 'click_id') return 'click_id';
   if (base === 'utm') {
@@ -50,20 +55,35 @@ function reportClass(attribution) {
     const medium = String(tags.utmMedium || '').toLowerCase();
     return source === 'google' && PAID_MEDIUMS.has(medium) ? 'utm_paid_google' : 'utm_other';
   }
-  return 'unknown';
+  return 'unattributed';
 }
 
-function customerKey(booking) {
-  // In-memory only, to count distinct paying customers. Never returned.
-  return hashEmail(booking.email || booking.customerEmail)
-    || hashPhone(booking.phone || booking.customerPhone)
-    || `booking:${booking.id}`;
+/**
+ * Distinct paying customers: bookings sharing a normalized e-mail OR an E.164
+ * phone are one customer (union-find). Hashes stay in memory only.
+ */
+function countDistinctCustomers(bookings) {
+  const parent = new Map();
+  const find = (x) => {
+    while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); }
+    return x;
+  };
+  const add = (x) => { if (!parent.has(x)) parent.set(x, x); };
+  const union = (a, b) => { const ra = find(a); const rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+  bookings.forEach((b) => {
+    const node = `b:${b.id}`;
+    add(node);
+    [hashEmail(b.email || b.customerEmail), hashPhone(b.phone || b.customerPhone)]
+      .filter(Boolean)
+      .forEach((h) => { const k = `h:${h}`; add(k); union(node, k); });
+  });
+  return new Set(bookings.map((b) => find(`b:${b.id}`))).size;
 }
 
 function emptyBucket() {
   return {
     requested: 0, confirmed: 0, completed: 0, paidBookings: 0, paidCustomers: 0,
-    cancelled: 0, refunded: 0, attributedRevenueCents: 0,
+    cancelled: 0, refunded: 0, netCollectedCents: 0,
   };
 }
 
@@ -75,36 +95,34 @@ function inRange(iso, fromMs, toMs) {
   return true;
 }
 
-function ratio(numerator, denominator) {
-  if (numerator == null || !denominator) return null;
-  return Math.round((numerator / denominator) * 100) / 100;
-}
-
 /**
  * @param {object} input
  * @param {Array}  input.bookings          stored booking records
- * @param {object} [input.financial]       { [bookingId]: { ledgerEntries, approvedCents } }
+ * @param {object} [input.financial]       { [bookingId]: { ledgerEntries, approvedCents, pendingRefund } }
  * @param {string} [input.from] ISO        cohort start (inclusive)
  * @param {string} [input.to]   ISO        cohort end (exclusive)
- * @param {number} [input.spendCents]      admin-entered ad spend for the period
- * @param {string} [input.campaign]        utm_campaign filter for paid search
+ * @param {string} [input.campaign]        utm_campaign whose spend is entered
+ * @param {number} [input.spendCents]      that campaign's cost for the period
  */
 function buildAttributionReport(input = {}) {
   const fromMs = input.from ? Date.parse(input.from) : null;
   const toMs = input.to ? Date.parse(input.to) : null;
   const financial = input.financial || {};
   const campaign = input.campaign ? String(input.campaign).trim().toLowerCase() : null;
-  const spendCents = Number.isFinite(Number(input.spendCents)) && Number(input.spendCents) >= 0 && input.spendCents !== null && input.spendCents !== ''
-    ? Math.round(Number(input.spendCents)) : null;
+  const rawSpend = input.spendCents;
+  const spendCents = rawSpend != null && rawSpend !== '' && Number.isFinite(Number(rawSpend)) && Number(rawSpend) >= 0
+    ? Math.round(Number(rawSpend)) : null;
 
   const buckets = {};
   REPORT_CLASSES.forEach((c) => { buckets[c] = emptyBucket(); });
-  const paidSearch = emptyBucket();
-  const paidCustomerSets = { all: {}, paidSearch: new Set() };
-  REPORT_CLASSES.forEach((c) => { paidCustomerSets.all[c] = new Set(); });
+  const campaignScope = emptyBucket();
+  const paidByClass = {};
+  REPORT_CLASSES.forEach((c) => { paidByClass[c] = []; });
+  const paidInCampaign = [];
   const rows = [];
   const warnings = {};
   let notCaptured = 0;
+  let clickIdWithoutCampaign = 0;
 
   (Array.isArray(input.bookings) ? input.bookings : []).forEach((booking) => {
     if (!booking || !booking.id || booking.isDraft === true) return;
@@ -113,8 +131,8 @@ function buildAttributionReport(input = {}) {
     if (!attribution) notCaptured += 1;
     const cls = reportClass(attribution);
     const tags = tagsOf(attribution);
-    const fin = financial[booking.id] || {};
-    const timeline = deriveCommercialEvents(booking, fin);
+    if (cls === 'click_id' && !tags.utmCampaign) clickIdWithoutCampaign += 1;
+    const timeline = deriveCommercialEvents(booking, financial[booking.id] || {});
     timeline.warnings.forEach((w) => { warnings[w] = (warnings[w] || 0) + 1; });
 
     const confirmed = firstEvent(timeline, 'booking_confirmed');
@@ -122,11 +140,12 @@ function buildAttributionReport(input = {}) {
     const paid = firstEvent(timeline, 'service_paid');
     const cancelled = firstEvent(timeline, 'booking_cancelled');
     const refund = (timeline.events || []).find((e) => e.type === 'refund_partial' || e.type === 'refund_full');
-    const inPaidSearch = (cls === 'click_id' || cls === 'utm_paid_google')
-      && (!campaign || String(tags.utmCampaign || '').toLowerCase() === campaign);
+    const inCampaign = !!campaign
+      && (cls === 'click_id' || cls === 'utm_paid_google')
+      && String(tags.utmCampaign || '').toLowerCase() === campaign;
 
     const targets = [buckets[cls]];
-    if (inPaidSearch) targets.push(paidSearch);
+    if (inCampaign) targets.push(campaignScope);
     targets.forEach((b) => {
       b.requested += 1;
       if (confirmed) b.confirmed += 1;
@@ -134,12 +153,11 @@ function buildAttributionReport(input = {}) {
       if (paid) b.paidBookings += 1;
       if (cancelled) b.cancelled += 1;
       if (refund) b.refunded += 1;
-      b.attributedRevenueCents += timeline.money.netRevenueCents;
+      b.netCollectedCents += timeline.money.netRevenueCents;
     });
     if (paid) {
-      const key = customerKey(booking);
-      paidCustomerSets.all[cls].add(key);
-      if (inPaidSearch) paidCustomerSets.paidSearch.add(key);
+      paidByClass[cls].push(booking);
+      if (inCampaign) paidInCampaign.push(booking);
     }
 
     rows.push({
@@ -156,33 +174,36 @@ function buildAttributionReport(input = {}) {
       completedAt: completed ? completed.at : null,
       paidAt: paid ? paid.at : null,
       cancelledAt: cancelled ? cancelled.at : null,
-      netRevenueCents: timeline.money.netRevenueCents,
-      paidSearch: inPaidSearch,
+      netCollectedCents: timeline.money.netRevenueCents,
+      inCampaign,
       warnings: timeline.warnings,
     });
   });
 
-  REPORT_CLASSES.forEach((c) => { buckets[c].paidCustomers = paidCustomerSets.all[c].size; });
-  paidSearch.paidCustomers = paidCustomerSets.paidSearch.size;
+  REPORT_CLASSES.forEach((c) => { buckets[c].paidCustomers = countDistinctCustomers(paidByClass[c]); });
+  campaignScope.paidCustomers = countDistinctCustomers(paidInCampaign);
 
+  const costable = campaign != null && spendCents != null;
   const metrics = {
-    spendCents,
-    confirmedBookingCpaCents: spendCents == null ? null : (paidSearch.confirmed ? Math.round(spendCents / paidSearch.confirmed) : null),
-    paidCustomerCpaCents: spendCents == null ? null : (paidSearch.paidCustomers ? Math.round(spendCents / paidSearch.paidCustomers) : null),
-    attributedRevenueCents: paidSearch.attributedRevenueCents,
-    roas: spendCents ? ratio(paidSearch.attributedRevenueCents, spendCents) : null,
+    campaign,
+    spendCents: costable ? spendCents : null,
+    confirmedBookingCpaCents: costable && campaignScope.confirmed ? Math.round(spendCents / campaignScope.confirmed) : null,
+    paidCustomerCpaCents: costable && campaignScope.paidCustomers ? Math.round(spendCents / campaignScope.paidCustomers) : null,
+    attributedNetCollectedCents: campaign ? campaignScope.netCollectedCents : null,
+    roas: costable && spendCents > 0 ? Math.round((campaignScope.netCollectedCents / spendCents) * 100) / 100 : null,
   };
 
-  const notes = [];
-  if (spendCents == null) notes.push('spend_not_provided: enter the Google Ads cost for the same period to compute CPA and ROAS');
-  if (campaign) notes.push(`paid_search_filtered_by_utm_campaign=${campaign}`);
+  const notes = ['cohort_by_request_date: outcomes after the period are included for bookings requested in it'];
+  if (!campaign) notes.push('campaign_not_selected: cost metrics need one campaign and its spend for the same period');
+  else if (spendCents == null) notes.push('spend_not_provided: enter this campaign cost for the same period');
   if (notCaptured) notes.push(`${notCaptured} booking(s) have no captured attribution (before capture was enabled, or none sent)`);
+  if (clickIdWithoutCampaign) notes.push(`${clickIdWithoutCampaign} click-ID booking(s) carry no utm_campaign and cannot be assigned to a campaign`);
 
   rows.sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
   return {
     period: { from: input.from || null, to: input.to || null },
     classes: buckets,
-    paidSearch,
+    campaignScope,
     metrics,
     rows,
     warnings,
@@ -194,5 +215,6 @@ module.exports = {
   REPORT_CLASSES,
   reportEnabled,
   reportClass,
+  countDistinctCustomers,
   buildAttributionReport,
 };
