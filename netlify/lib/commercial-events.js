@@ -26,6 +26,18 @@ const EVENT_TYPES = Object.freeze([
   'payment_partial', 'service_paid', 'refund_partial', 'refund_full',
   'booking_cancelled',
 ]);
+// Any of these means the money picture for the booking is not trustworthy
+// enough to report a paid conversion to Google.
+const FINANCIAL_DISCREPANCY_WARNINGS = Object.freeze([
+  'postgres_settlement_missing_from_blob',
+  'cash_card_count_mismatch',
+  'settlement_from_import_seed_undated',
+  'ledger_entry_without_stable_id',
+  'money_without_timestamp',
+  'approved_amount_unknown',
+  'event_log_refund_ignored_ledger_authoritative',
+  'financial_source_unavailable',
+]);
 
 function isoOrNull(value) {
   if (value == null || value === '') return null;
@@ -198,7 +210,7 @@ function targetCents(booking, opts) {
 function deriveCommercialEvents(booking, opts = {}) {
   const events = [];
   const warnings = [];
-  if (!booking || typeof booking !== 'object') return { events, cancellationStanding: false, pendingRefund: false, money: emptyMoney(), warnings: ['no_booking'] };
+  if (!booking || typeof booking !== 'object') return { events, cancellationStanding: false, pendingRefund: false, financialDiscrepancies: [], money: emptyMoney(), warnings: ['no_booking'] };
 
   const requestedAt = isoOrNull(booking.finalizedAt);
   if (requestedAt) {
@@ -284,10 +296,14 @@ function deriveCommercialEvents(booking, opts = {}) {
   events.sort((a, b) => a.at.localeCompare(b.at) || EVENT_TYPES.indexOf(a.type) - EVENT_TYPES.indexOf(b.type));
   const allSettled = money.filter((m) => m.kind === 'settlement').reduce((s, m) => s + m.amountCents, 0);
   const allRefunded = money.filter((m) => m.kind === 'refund').reduce((s, m) => s + m.amountCents, 0);
+  // Postgres could not be read: refunds and Stripe payments may be missing.
+  if (opts.financialUnavailable === true) warnings.push('financial_source_unavailable');
+  const uniqueWarnings = [...new Set(warnings)];
   return {
     events,
     cancellationStanding,
     pendingRefund: opts.pendingRefund === true,
+    financialDiscrepancies: uniqueWarnings.filter((w) => FINANCIAL_DISCREPANCY_WARNINGS.includes(w)),
     money: {
       targetCents: target || null,
       grossSettledCents: allSettled,
@@ -296,7 +312,7 @@ function deriveCommercialEvents(booking, opts = {}) {
       paidAt,
       sources: [...new Set(money.map((m) => m.source))],
     },
-    warnings: [...new Set(warnings)],
+    warnings: uniqueWarnings,
   };
 }
 
@@ -310,6 +326,7 @@ function firstEvent(timeline, type) {
 
 module.exports = {
   EVENT_TYPES,
+  FINANCIAL_DISCREPANCY_WARNINGS,
   deriveCommercialEvents,
   mergeLedgerEntries,
   resolveMoney,

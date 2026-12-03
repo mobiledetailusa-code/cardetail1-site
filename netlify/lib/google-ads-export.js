@@ -281,14 +281,17 @@ function buildDataManagerExport(items, options = {}) {
         excluded.push({ bookingId, stage, reason: 'click_older_than_import_window' });
         return;
       }
+      const holdMs = config.paidHoldHours * 60 * 60 * 1000;
+      const discrepancies = Array.isArray(timeline.financialDiscrepancies) ? timeline.financialDiscrepancies : [];
       let hold = null;
       if (stage === 'confirmed' && timeline.cancellationStanding) hold = 'cancelled_before_export';
       if (stage === 'paid') {
         if (!completed) hold = 'paid_before_service_completed';
+        else if (discrepancies.length) hold = 'financial_discrepancy';
         else if (timeline.pendingRefund) hold = 'refund_pending';
         else if (fullyRefunded) hold = 'fully_refunded';
         else if (timeline.cancellationStanding) hold = 'cancelled_before_export';
-        else if (nowMs < atMs + config.paidHoldHours * 60 * 60 * 1000) hold = 'paid_hold_period';
+        else if (nowMs < atMs + holdMs) hold = 'paid_hold_period';
       }
       if (seenOrderIds.has(orderId)) {
         excluded.push({ bookingId, stage, reason: 'duplicate_order_id' });
@@ -296,10 +299,7 @@ function buildDataManagerExport(items, options = {}) {
       }
       seenOrderIds.add(orderId);
       if (hold) {
-        excluded.push({ bookingId, stage, reason: hold });
-        // Under these rules the conversion could never have been uploaded, so
-        // there is nothing to adjust either.
-        if (hold === 'paid_before_service_completed' || hold === 'paid_hold_period') return;
+        excluded.push({ bookingId, stage, reason: hold, ...(hold === 'financial_discrepancy' ? { discrepancies } : {}) });
       }
       if (!hold && inWindow(atMs)) {
         conversions.push({
@@ -314,6 +314,13 @@ function buildDataManagerExport(items, options = {}) {
         });
       }
 
+      // Earliest moment this conversion could have been exported under these
+      // rules. Only a later change can concern an already-uploaded conversion;
+      // that makes every adjustment candidate identifiable by its stable
+      // Order ID without storing export history.
+      const completedMs = completed ? Date.parse(completed.at) : Infinity;
+      const eligibleSinceMs = stage === 'confirmed' ? atMs : Math.max(atMs + holdMs, completedMs);
+
       // Review-only adjustments for conversions that may already be uploaded.
       const changes = [];
       if (stage === 'confirmed' && cancelled && !paid && timeline.cancellationStanding && Date.parse(cancelled.at) > atMs) {
@@ -327,6 +334,7 @@ function buildDataManagerExport(items, options = {}) {
       }
       for (const change of changes) {
         const changeMs = Date.parse(change.at);
+        if (!(changeMs > eligibleSinceMs)) continue; // never exportable before this change
         if (changeMs - atMs > config.adjustmentWindowDays * DAY_MS) {
           excluded.push({ bookingId, stage, reason: 'adjustment_window_expired' });
           break;
@@ -346,6 +354,11 @@ function buildDataManagerExport(items, options = {}) {
               'Adjustment Type': change.type,
               'Adjusted Value': change.type === 'RESTATE' ? dollars(change.valueCents) : '',
               'Adjusted Value Currency': change.type === 'RESTATE' ? config.currency : '',
+              bookingId,
+              conversionTime: isoSeconds(event.at),
+              eligibleSince: new Date(eligibleSinceMs).toISOString(),
+              reviewStatus: 'review_only_check_uploaded_files_for_this_order_id',
+              requiresManualCheck: discrepancies.length > 0,
             });
           }
         }

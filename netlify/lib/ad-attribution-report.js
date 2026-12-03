@@ -21,27 +21,24 @@
 
 'use strict';
 
-const { classifyAttribution, hasClickId } = require('./ad-attribution');
+const { classifyAttribution, attributionTouch, exportableClickId } = require('./ad-attribution');
 const { deriveCommercialEvents, firstEvent } = require('./commercial-events');
 const { hashEmail, hashPhone } = require('./google-ads-export');
 
 const REPORT_CLASSES = Object.freeze(['click_id', 'utm_paid_google', 'utm_other', 'unattributed']);
 const PAID_MEDIUMS = new Set(['cpc', 'ppc', 'paid', 'paidsearch', 'paid_search', 'sem']);
-const UTM_TAGS = ['utm_source', 'utm_medium', 'utm_campaign'];
 
 function reportEnabled(env = process.env) {
   return String(env.CD1_AD_ATTRIBUTION_REPORT || '').trim().toLowerCase() === 'on';
 }
 
-/** One coherent set of tags: the last tagged touch, else the stored top level. */
+/** Tags of the single attribution touch, the same touch the click ID comes from. */
 function tagsOf(attribution) {
-  const a = attribution || {};
-  const last = a.lastTouch && UTM_TAGS.some((k) => a.lastTouch[k]) ? a.lastTouch : null;
-  const src = last || a;
+  const touch = attributionTouch(attribution) || {};
   return {
-    utmSource: src.utm_source || null,
-    utmMedium: src.utm_medium || null,
-    utmCampaign: src.utm_campaign || null,
+    utmSource: touch.utm_source || null,
+    utmMedium: touch.utm_medium || null,
+    utmCampaign: touch.utm_campaign || null,
   };
 }
 
@@ -123,6 +120,7 @@ function buildAttributionReport(input = {}) {
   const warnings = {};
   let notCaptured = 0;
   let clickIdWithoutCampaign = 0;
+  let financialDiscrepancyBookings = 0;
 
   (Array.isArray(input.bookings) ? input.bookings : []).forEach((booking) => {
     if (!booking || !booking.id || booking.isDraft === true) return;
@@ -132,7 +130,8 @@ function buildAttributionReport(input = {}) {
     const cls = reportClass(attribution);
     const tags = tagsOf(attribution);
     if (cls === 'click_id' && !tags.utmCampaign) clickIdWithoutCampaign += 1;
-    const timeline = deriveCommercialEvents(booking, financial[booking.id] || {});
+    const timeline = deriveCommercialEvents(booking, { ...(financial[booking.id] || {}), financialUnavailable: input.financialUnavailable === true });
+    if (timeline.financialDiscrepancies.length) financialDiscrepancyBookings += 1;
     timeline.warnings.forEach((w) => { warnings[w] = (warnings[w] || 0) + 1; });
 
     const confirmed = firstEvent(timeline, 'booking_confirmed');
@@ -163,7 +162,7 @@ function buildAttributionReport(input = {}) {
     rows.push({
       bookingId: booking.id,
       attributionClass: cls,
-      hasClickId: hasClickId(attribution),
+      hasClickId: !!exportableClickId(attribution),
       consentWithdrawn: !!(attribution && attribution.consent && attribution.consent.withdrawnAt),
       utmSource: tags.utmSource,
       utmMedium: tags.utmMedium,
@@ -177,6 +176,7 @@ function buildAttributionReport(input = {}) {
       netCollectedCents: timeline.money.netRevenueCents,
       inCampaign,
       warnings: timeline.warnings,
+      financialDiscrepancies: timeline.financialDiscrepancies,
     });
   });
 
@@ -197,6 +197,7 @@ function buildAttributionReport(input = {}) {
   if (!campaign) notes.push('campaign_not_selected: cost metrics need one campaign and its spend for the same period');
   else if (spendCents == null) notes.push('spend_not_provided: enter this campaign cost for the same period');
   if (notCaptured) notes.push(`${notCaptured} booking(s) have no captured attribution (before capture was enabled, or none sent)`);
+  if (financialDiscrepancyBookings) notes.push(`${financialDiscrepancyBookings} booking(s) have financial discrepancies: their paid conversions are not exported and their revenue needs review`);
   if (clickIdWithoutCampaign) notes.push(`${clickIdWithoutCampaign} click-ID booking(s) carry no utm_campaign and cannot be assigned to a campaign`);
 
   rows.sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
@@ -204,6 +205,7 @@ function buildAttributionReport(input = {}) {
     period: { from: input.from || null, to: input.to || null },
     classes: buckets,
     campaignScope,
+    financialDiscrepancyBookings,
     metrics,
     rows,
     warnings,

@@ -126,11 +126,10 @@ function sanitizeBookingAttribution(raw, { now = new Date() } = {}) {
     };
     UTM_KEYS.forEach((key) => { record[key] = cleanText(raw[key]); });
     CLICK_ID_KEYS.forEach((key) => { record[key] = allowClickIds ? cleanClickId(raw[key]) : null; });
-    // The click time Google measures the import window from. The stored touch
-    // that carried a click ID is the best first-party approximation.
-    const clickTouch = [record.lastTouch, record.firstTouch]
-      .find((t) => t && CLICK_ID_KEYS.some((key) => t[key]));
-    record.clickSeenAt = (clickTouch && clickTouch.seen_at) || (hasClickId(record) ? (record.lastSeenAt || record.capturedAt) : null);
+    // The click time Google measures the import window from: the attribution
+    // touch's own time. Only a click ID on that same touch is ever used.
+    const touch = attributionTouch(record);
+    record.clickSeenAt = touch && touchClickId(touch) ? (touch.seen_at || null) : null;
     // A record with no attribution signal at all is not worth storing.
     const signal = hasClickId(record)
       || UTM_KEYS.some((key) => record[key])
@@ -153,26 +152,58 @@ function consentAllowsClickIds(record) {
   return !!(consent && consent.marketing === true && consent.adUserData === 'granted' && !consent.withdrawnAt);
 }
 
-/**
- * click_id: a consented Google click ID; utm: campaign tags without a usable
- * click ID; unknown: neither. Withdrawn consent downgrades click_id.
- */
-function classifyAttribution(record) {
-  if (!record || typeof record !== 'object') return 'unknown';
-  if (hasClickId(record) && consentAllowsClickIds(record)) return 'click_id';
-  const touches = [record, record.lastTouch, record.firstTouch].filter(Boolean);
-  if (touches.some((t) => t.utm_source || t.utm_medium || t.utm_campaign)) return 'utm';
-  return 'unknown';
-}
-
-/** The single click ID Google expects per row: gclid, else gbraid, else wbraid. */
-function exportableClickId(record) {
-  if (!record || !consentAllowsClickIds(record)) return null;
+function touchClickId(touch) {
+  if (!touch || typeof touch !== 'object') return null;
   for (const key of CLICK_ID_KEYS) {
-    const v = cleanClickId(record[key]);
+    const v = cleanClickId(touch[key]);
     if (v) return { type: key, value: v };
   }
   return null;
+}
+
+/**
+ * The single attribution touch (last-touch model). revenue-events.js writes
+ * last_touch as one object from one landing URL: its UTMs and its click ID
+ * arrived together. The top-level fields are merged field by field across
+ * visits and can mix touches, so they are used only when no last touch was
+ * captured, and never for click IDs.
+ */
+function attributionTouch(record) {
+  if (!record || typeof record !== 'object') return null;
+  const lt = record.lastTouch;
+  if (lt && typeof lt === 'object'
+    && (UTM_KEYS.some((k) => lt[k]) || CLICK_ID_KEYS.some((k) => lt[k]) || lt.landing_page || lt.referrer_domain)) {
+    return { ...lt, fromLastTouch: true };
+  }
+  const top = {};
+  UTM_KEYS.forEach((k) => { top[k] = record[k] || null; });
+  CLICK_ID_KEYS.forEach((k) => { top[k] = null; });
+  top.landing_page = record.landingPage || null;
+  top.seen_at = null;
+  top.fromLastTouch = false;
+  return UTM_KEYS.some((k) => top[k]) ? top : null;
+}
+
+/**
+ * click_id: a consented Google click ID on the attribution touch; utm: campaign
+ * tags on that touch without a usable click ID; unknown: neither. Withdrawn
+ * consent downgrades click_id.
+ */
+function classifyAttribution(record) {
+  if (!record || typeof record !== 'object') return 'unknown';
+  const touch = attributionTouch(record);
+  if (touch && touchClickId(touch) && consentAllowsClickIds(record)) return 'click_id';
+  if (touch && (touch.utm_source || touch.utm_medium || touch.utm_campaign)) return 'utm';
+  return 'unknown';
+}
+
+/**
+ * The click ID Google expects per row (gclid, else gbraid, else wbraid), taken
+ * only from the attribution touch, so it always matches that touch's campaign.
+ */
+function exportableClickId(record) {
+  if (!record || !consentAllowsClickIds(record)) return null;
+  return touchClickId(attributionTouch(record));
 }
 
 /**
@@ -233,4 +264,6 @@ module.exports = {
   exportableClickId,
   recordConsentWithdrawal,
   hasClickId,
+  attributionTouch,
+  touchClickId,
 };

@@ -448,18 +448,84 @@ describe('Data Manager export safety', () => {
   });
 
   it('previews RESTATE then a final RETRACT for refunds, honouring 24h and 54 days', () => {
+    // Paid 11-24 16:05 → exportable from 11-26 16:05 (48h hold).
     const paidThenRefunded = item(DONE, { ledgerEntries: [
-      { id: 'r1', kind: 'refund', amountCents: 5000, providerObjectId: 're_1', occurredAt: new Date('2026-11-26T08:00:00Z') },
-      { id: 'r2', kind: 'refund', amountCents: 20000, providerObjectId: 're_2', occurredAt: new Date('2026-11-27T08:00:00Z') },
+      { id: 'r1', kind: 'refund', amountCents: 5000, providerObjectId: 're_1', occurredAt: new Date('2026-11-27T08:00:00Z') },
+      { id: 'r2', kind: 'refund', amountCents: 20000, providerObjectId: 're_2', occurredAt: new Date('2026-11-28T08:00:00Z') },
     ] });
     const out = gx.buildDataManagerExport([paidThenRefunded], { now: NOW, ...WINDOW });
     assert.deepEqual(out.adjustments.preview.map((r) => [r['Adjustment Type'], r['Adjusted Value'], r['Adjustment Time']]), [
-      ['RESTATE', '200.00', '2026-11-26 08:00:00+0000'],
-      ['RETRACT', '', '2026-11-27 08:00:00+0000'],
+      ['RESTATE', '200.00', '2026-11-27 08:00:00+0000'],
+      ['RETRACT', '', '2026-11-28 08:00:00+0000'],
     ]);
     const old = { jobStatus: 'cancelled', eventLog: [{ action: 'booking_confirmed', at: '2026-11-21T09:00:00.000Z' }, { action: 'booking_cancelled', at: '2027-01-20T09:00:00.000Z' }] };
     const expired = gx.buildDataManagerExport([item(old)], { now: new Date('2027-01-21T00:00:00Z') });
     assert.ok(expired.excluded.some((e) => e.reason === 'adjustment_window_expired'));
+  });
+
+  it('identifies adjustment candidates only for conversions that could already have been exported', () => {
+    // Refund inside the 48h hold: "Service paid" could never have been uploaded.
+    const early = gx.buildDataManagerExport([item(DONE, { ledgerEntries: [
+      { id: 'r1', kind: 'refund', amountCents: 25000, providerObjectId: 're_1', occurredAt: new Date('2026-11-25T08:00:00Z') },
+    ] })], { now: NOW, ...WINDOW });
+    assert.equal(early.adjustments.preview.length, 0);
+    // Refund after eligibility: identifiable by its stable Order ID and times.
+    const late = gx.buildDataManagerExport([item(DONE, { ledgerEntries: [
+      { id: 'r1', kind: 'refund', amountCents: 25000, providerObjectId: 're_1', occurredAt: new Date('2026-11-29T08:00:00Z') },
+    ] })], { now: NOW, ...WINDOW });
+    assert.equal(late.adjustments.preview.length, 1);
+    const c = late.adjustments.preview[0];
+    assert.deepEqual(
+      [c['Order ID'], c['Conversion Name'], c['Adjustment Type'], c.conversionTime, c.eligibleSince, c.bookingId],
+      ['cd1-bk_test_001-paid', 'Service paid', 'RETRACT', '2026-11-24T16:05:00Z', '2026-11-26T16:05:00.000Z', 'bk_test_001'],
+    );
+    assert.equal(late.adjustments.csv, null);
+    // Order IDs are a stable contract: a code change must not rename them.
+    assert.equal(gx.orderIdFor('CD1-ABC-123', 'paid'), 'cd1-CD1-ABC-123-paid');
+  });
+
+  it('holds "Service paid" on any financial discrepancy but keeps the confirmation', () => {
+    const mismatch = item({
+      ...DONE,
+      ledger: { approvedCents: 25000, entries: [settle('c1', 25000, '2026-11-24T16:05:00.000Z')] },
+    }, { ledgerEntries: [
+      { id: 'p1', kind: 'settlement', amountCents: 12500, providerObjectId: 'cash', providerEventId: 'x1', occurredAt: new Date('2026-11-24T16:05:00Z') },
+      { id: 'p2', kind: 'settlement', amountCents: 12500, providerObjectId: 'cash', providerEventId: 'x2', occurredAt: new Date('2026-11-24T16:05:00Z') },
+    ] });
+    const out = gx.buildDataManagerExport([mismatch], { now: NOW, ...WINDOW });
+    const paid = out.excluded.find((e) => e.stage === 'paid');
+    assert.equal(paid.reason, 'financial_discrepancy');
+    assert.deepEqual(paid.discrepancies, ['cash_card_count_mismatch']);
+    assert.match(out.conversions.csv, /Booking confirmed/);
+    assert.doesNotMatch(out.conversions.csv, /Service paid/);
+
+    const unavailable = gx.buildDataManagerExport([item(DONE, { financialUnavailable: true })], { now: NOW, ...WINDOW });
+    assert.equal(unavailable.excluded.find((e) => e.stage === 'paid').reason, 'financial_discrepancy');
+    const undated = gx.buildDataManagerExport([item({ ...DONE, ledger: { approvedCents: 25000, entries: [settle('a', 25000, '2026-11-24T16:05:00Z'), settle('b', 100)] } })], { now: NOW, ...WINDOW });
+    assert.equal(undated.excluded.find((e) => e.stage === 'paid').reason, 'financial_discrepancy');
+  });
+
+  it('exports only the click ID of the same touch that carries the campaign UTMs', () => {
+    const OLD = 'Cj0OLDCLICK_from_earlier_visit_1';
+    // Later email visit became the last touch: no click ID on it.
+    const emailLast = stored({
+      gclid: OLD,
+      last_touch: { utm_source: 'newsletter', utm_medium: 'email', utm_campaign: 'dec', seen_at: '2026-11-20T10:00:00Z' },
+    });
+    assert.equal(attr.classifyAttribution(emailLast), 'utm');
+    assert.equal(attr.exportableClickId(emailLast), null);
+    assert.equal(rep.reportClass(emailLast), 'utm_other');
+    const out = gx.buildDataManagerExport([item({ ...DONE, adAttribution: emailLast })], { now: NOW, ...WINDOW });
+    assert.equal(out.conversions.rowCount, 0);
+    // Top-level (merged) gclid differs from the last touch: the touch wins.
+    const mixed = stored({ gclid: OLD });
+    assert.equal(attr.exportableClickId(mixed).value, GCLID);
+    const r = rep.buildAttributionReport({ bookings: [booking({ id: 'm', ...DONE, adAttribution: mixed })], from: '2026-11-01T00:00:00Z', to: '2026-12-01T00:00:00Z', campaign: 'cd1-p1-hudson', spendCents: 100 });
+    assert.equal(r.campaignScope.requested, 1);
+    // No last touch captured: top-level UTMs classify, but click IDs never export.
+    const noTouch = stored({ last_touch: null, first_touch: null });
+    assert.equal(attr.exportableClickId(noTouch), null);
+    assert.equal(attr.classifyAttribution(noTouch), 'utm');
   });
 
   it('guards CSV cells against formula injection', () => {
@@ -543,9 +609,13 @@ describe('admin-ads-attribution function', () => {
     verifyAdmin: async () => ({ ok }),
     listBookings: async () => [booking(DONE)],
     loadFinancial: async () => ({ byBooking: {}, source: 'test', warning: null }),
-    getBookingRecord: async () => (store.rec ? { exists: true, booking: store.rec } : { exists: false }),
+    // Like booking-repository: `booking` is a normalized view, `raw` the stored record.
+    getBookingRecord: async () => (store.rec
+      ? { exists: true, booking: { ...store.rec, vehicles: [{ normalized: true }], _view: 'normalized' }, raw: JSON.parse(JSON.stringify(store.rec)) }
+      : { exists: false }),
     commitBooking: async (args) => {
       store.commits.push(args);
+      if (store.beforeCommit) { store.beforeCommit(); store.beforeCommit = null; }
       if (args.expectedBookingVersion !== store.rec.bookingVersion) return { ok: false, error: 'version_conflict', statusCode: 409 };
       store.rec = { ...args.nextAggregate, bookingVersion: store.rec.bookingVersion + 1 };
       return { ok: true, bookingVersion: store.rec.bookingVersion };
@@ -613,5 +683,30 @@ describe('admin-ads-attribution function', () => {
     assert.equal(again.changed, false);
     const out = gx.buildDataManagerExport([{ bookingId: store.rec.id, attribution: store.rec.adAttribution, timeline: ce.deriveCommercialEvents(store.rec) }], { now: NOW, ...WINDOW });
     assert.equal(out.conversions.rowCount, 0);
+  });
+
+  it('withdrawal changes only attribution and never overwrites a concurrent booking change', async () => {
+    delete process.env.CD1_AD_ATTRIBUTION_REPORT;
+    store.rec = booking({ ...DONE, assignedTech: 'tech_a', adminNotes: 'gate code 12', customField: { keep: true } });
+    store.commits = [];
+    admin.__test.setTestDeps(deps());
+    const before = JSON.parse(JSON.stringify(store.rec));
+    const ok = await post({ action: 'withdraw_consent', bookingId: 'bk_test_001', expectedBookingVersion: 3 });
+    assert.equal(ok.statusCode, 200);
+    const written = store.commits.at(-1).nextAggregate;
+    assert.equal(written._view, undefined, 'the stored record is written, not the normalized view');
+    assert.equal(written.vehicles, undefined);
+    const strip = (r) => { const c = { ...r }; delete c.adAttribution; delete c.bookingVersion; return c; };
+    assert.deepEqual(strip(written), strip(before), 'every non-attribution field is unchanged');
+    assert.equal(written.updatedAt, before.updatedAt);
+
+    // A concurrent edit lands between our read and the compare-and-swap.
+    store.rec = booking({ ...DONE, bookingVersion: 7 });
+    store.commits = [];
+    store.beforeCommit = () => { store.rec = { ...store.rec, bookingVersion: 8, assignedTech: 'tech_b' }; };
+    const raced = await post({ action: 'withdraw_consent', bookingId: 'bk_test_001', expectedBookingVersion: 7 });
+    assert.equal(raced.statusCode, 409);
+    assert.equal(store.rec.assignedTech, 'tech_b', 'the concurrent change survives');
+    assert.equal(store.rec.adAttribution.gclid, GCLID, 'nothing was written');
   });
 });

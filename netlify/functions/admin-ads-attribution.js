@@ -152,18 +152,28 @@ async function withdrawConsent(body) {
   const commit = deps && deps.commitBooking ? deps.commitBooking : commitBooking;
   const current = await read(bookingId);
   if (!current || !current.exists || !current.booking) return respond(404, { ok: false, error: 'not_found' });
-  const attribution = current.booking.adAttribution;
+  // Write back the record exactly as stored (not the normalized view), so the
+  // only change is attribution. The caller's version must match what we read,
+  // and commitBooking re-checks it with a compare-and-swap at write time: any
+  // booking change made in between is never overwritten (409 instead).
+  const stored = current.raw && typeof current.raw === 'object' ? current.raw : current.booking;
+  const actual = Math.max(0, Math.round(Number(stored.bookingVersion) || 0));
+  if (actual !== expected) {
+    return respond(409, { ok: false, error: 'version_conflict', expectedBookingVersion: expected, actualBookingVersion: actual });
+  }
+  const attribution = stored.adAttribution;
   if (!attribution) return respond(200, { ok: true, bookingId, changed: false, reason: 'no_attribution_stored' });
   if (attribution.consent && attribution.consent.withdrawnAt) {
     return respond(200, { ok: true, bookingId, changed: false, withdrawnAt: attribution.consent.withdrawnAt });
   }
   const now = deps && deps.now ? new Date(deps.now) : new Date();
   const next = {
-    ...current.booking,
+    ...stored,
     adAttribution: recordConsentWithdrawal(attribution, { now }),
-    updatedAt: now.toISOString(),
   };
-  // Attribution only: no slot sync, no notifications, no money.
+  delete next.__etag;
+  delete next._etag;
+  // Attribution only: no slot sync, no notifications, no money, no other field.
   const result = await commit({ bookingId, expectedBookingVersion: expected, nextAggregate: next, syncSlots: false });
   if (!result || !result.ok) {
     return respond(result && result.statusCode === 409 ? 409 : 503, { ok: false, error: (result && result.error) || 'commit_failed' });
@@ -223,7 +233,7 @@ exports.handler = async (event) => {
         && Date.parse(b.finalizedAt) >= fromMs && Date.parse(b.finalizedAt) < toMs);
       const financial = await loadFinancial(bookings.map((b) => String(b.id)));
       const report = buildAttributionReport({
-        bookings, financial: financial.byBooking, from, to, spendCents, campaign,
+        bookings, financial: financial.byBooking, financialUnavailable: !!financial.warning, from, to, spendCents, campaign,
       });
       console.log('[admin-ads-attribution] report', { bookings: bookings.length, financialSource: financial.source });
       return respond(200, {
@@ -243,7 +253,7 @@ exports.handler = async (event) => {
       const items = bookings.map((b) => ({
         bookingId: b.id,
         attribution: b.adAttribution,
-        timeline: deriveCommercialEvents(b, financial.byBooking[b.id] || {}),
+        timeline: deriveCommercialEvents(b, { ...(financial.byBooking[b.id] || {}), financialUnavailable: !!financial.warning }),
       }));
       const file = buildDataManagerExport(items, {
         now,
