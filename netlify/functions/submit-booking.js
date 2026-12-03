@@ -259,9 +259,20 @@ async function enforceScheduleFields(b, { checkSlot = false, excludeId = null, b
     return hasSlotConflict(bookingsForLock, dateIso, slot, excludeId, { nowMs, config: capacityConfig, bookedOnly });
   }
 
-  function spanFor(dateIso, startSlot) {
+  // Flexible Arrival Start (CD1_FLEXIBLE_ARRIVAL_START, off by default): the
+  // holders of each date, read once. null → the slot start, unchanged checks.
+  const flexDays = new Map();
+  async function flexDayFor(dateIso) {
+    if (!durationCtx) return null;
+    if (!flexDays.has(dateIso)) {
+      flexDays.set(dateIso, await DE.flexContextFor({ booking: { ...b, id: excludeId || b.id }, date: dateIso, ctx: durationCtx, config, reason: 'checkout' }));
+    }
+    return flexDays.get(dateIso);
+  }
+
+  function spanFor(dateIso, startSlot, flex = null) {
     if (durationCtx) {
-      const plan = DE.planEnforcedOccupancy({ booking: b, date: dateIso, startTime: startSlot, config, ctx: durationCtx, reason: 'checkout' });
+      const plan = DE.planEnforcedOccupancy({ booking: b, date: dateIso, startTime: startSlot, config, ctx: durationCtx, reason: 'checkout', flex });
       durationPlans.set(`${dateIso}|${startSlot}`, plan);
       if (!plan.ok) return { ok: false, error: plan.error, message: plan.userMessage || null, nextValidStart: plan.nextValidStart || null };
       return plan.span;
@@ -278,8 +289,26 @@ async function enforceScheduleFields(b, { checkSlot = false, excludeId = null, b
   }
 
   async function spanTaken(dateIso, startSlot) {
-    const span = spanFor(dateIso, startSlot);
+    const flex = await flexDayFor(dateIso);
+    const span = spanFor(dateIso, startSlot, flex);
     if (!span.ok) return { taken: true, span };
+    const plan = flex ? durationPlans.get(`${dateIso}|${startSlot}`) : null;
+    const iv = plan && plan.ok && plan.durationSnapshot ? plan.durationSnapshot.interval : null;
+    if (iv && iv.flex && !(plan.appointmentSchedule && plan.appointmentSchedule.multiDay)) {
+      // Exact intervals decide; holders without one still count per cell.
+      // The reservation itself is re-verified under the day lock.
+      const Flex = require('../lib/flexible-arrival-start');
+      const { capacityForSlot } = require('../lib/booking-schedule');
+      if (plan.cells.some((cell) => Math.min(1, capacityForSlot(dateIso, cell, capacityConfig, new Date())) < 1)) return { taken: true, span };
+      const blocked = Flex.blockedBy({
+        cells: plan.cells,
+        interval: { start: iv.startMinutes, end: iv.occupiedEndMinutes },
+        holders: flex.holders,
+        selfId: excludeId || b.id || null,
+        counts: bookedOnly ? Flex.COUNTS.booked : Flex.COUNTS.all,
+      });
+      return { taken: blocked.blocked, span };
+    }
     for (const day of spanDays(span, dateIso)) {
       for (const slot of day.slots || []) {
         if (await slotTaken(day.date, slot)) return { taken: true, span };

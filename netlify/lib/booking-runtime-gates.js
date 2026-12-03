@@ -50,6 +50,13 @@
  *                          (request-expiry.js). enforce requires atomic request
  *                          capacity, confirmed capacity enforcement and
  *                          Postgres; otherwise it falls back to shadow.
+ *   flexibleArrivalStart CD1_FLEXIBLE_ARRIVAL_START = off | enforce
+ *                        enforce: a new plan may start up to 60 minutes after
+ *                          its operational slot, inside the arrival window
+ *                          (flexible-arrival-start.js). Requires duration
+ *                          enforcement to be effective (`enforce`); otherwise
+ *                          it resolves to off. Off never moves or shortens an
+ *                          existing flexible reservation.
  *
  * The historical autoConfirmAppointments flag is never read.
  */
@@ -62,6 +69,7 @@ const IMPLEMENTED = Object.freeze({
   alternativeOffers: false,
   autoConfirmation: true,
   requestExpiry: true,
+  flexibleArrivalStart: true,
 });
 
 const ENV = Object.freeze({
@@ -71,6 +79,7 @@ const ENV = Object.freeze({
   alternativeOffers: 'CD1_ALTERNATIVE_OFFERS',
   autoConfirmation: 'CD1_AUTO_CONFIRMATION',
   requestExpiry: 'CD1_REQUEST_EXPIRY',
+  flexibleArrivalStart: 'CD1_FLEXIBLE_ARRIVAL_START',
 });
 
 const ON = new Set(['1', 'true', 'on', 'enabled']);
@@ -130,6 +139,7 @@ function resolveRuntimeGates(env = process.env, ctx = {}) {
     ...(durationEnforcement.effective === 'enforce' ? [] : ['requires_duration_enforcement']),
     ...(postgresConfigured(env) ? [] : ['postgres_not_configured']),
   ]);
+  const flexibleArrivalStart = resolveFlexGate(env, durationEnforcement);
   return {
     requestCapacity: { requested: requestedMode, effective, blockers, env: ENV.requestCapacity },
     confirmedCapacity,
@@ -137,9 +147,31 @@ function resolveRuntimeGates(env = process.env, ctx = {}) {
     alternativeOffers,
     autoConfirmation,
     requestExpiry,
+    flexibleArrivalStart,
     historicalAutoConfirmFlag: { read: false },
     adminActivationAvailable: false,
   };
+}
+
+const FLEX_MODES = new Set(['off', 'enforce']);
+
+/**
+ * Flexible arrival start: off | enforce. Only those exact values are
+ * recognized (anything else is off). A blocked enforce resolves to off: there
+ * is no shadow, because the flexible plan changes nothing until it is stored.
+ */
+function resolveFlexGate(env, durationEnforcement) {
+  const raw = String((env && env[ENV.flexibleArrivalStart]) || '').trim().toLowerCase();
+  const requested = FLEX_MODES.has(raw) ? raw : 'off';
+  const blockers = [];
+  if (raw && !FLEX_MODES.has(raw)) blockers.push('unrecognized_mode');
+  let effective = requested;
+  if (requested === 'enforce') {
+    if (!IMPLEMENTED.flexibleArrivalStart) blockers.push('not_implemented_in_this_release');
+    if (!durationEnforcement || durationEnforcement.effective !== 'enforce') blockers.push('requires_duration_enforcement');
+    if (blockers.length) effective = 'off';
+  }
+  return { requested, effective, blockers, env: ENV.flexibleArrivalStart };
 }
 
 const DURATION_MODES = new Set(['off', 'shadow', 'enforce']);

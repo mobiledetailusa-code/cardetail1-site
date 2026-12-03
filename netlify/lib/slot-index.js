@@ -63,6 +63,27 @@ function withSlotIndexStore(store, fn) {
   return _scopedStore.run(store, fn);
 }
 
+/** The call-scoped store (inside the capacity day lock), or null. */
+function scopedSlotIndexStore() {
+  return _scopedStore.getStore() || null;
+}
+
+// Flexible Arrival Start: inside the day lock, the reservation of `bookingId`
+// may share a cell with holders whose exact interval is known to be disjoint
+// (flexible-arrival-start.compatibleHoldersFor). Only reads that exclude that
+// same booking skip them; every other read is unchanged.
+const _compatible = new AsyncLocalStorage();
+
+function withCompatibleHolders(bookingId, ids, fn) {
+  if (!bookingId || !ids || !ids.size) return fn();
+  return _compatible.run({ bookingId: String(bookingId), ids: new Set([...ids].map(String)) }, fn);
+}
+
+function compatibleSkip(excludeId, holderId) {
+  const scope = _compatible.getStore();
+  return !!(scope && excludeId && String(excludeId) === scope.bookingId && scope.ids.has(String(holderId)));
+}
+
 /** Test seam — same shape as ops-db.setOpsStoreOverride. */
 function setSlotIndexStoreOverride(store) {
   _storeOverride = store || null;
@@ -218,6 +239,7 @@ async function readSlotHolds(slotDate, slotTime, { excludeId = null, nowMs = Dat
     if (!entryIsActive(e, nowMs)) return false;
     if (bookedOnly && e.state !== STATE_BOOKED) return false;
     if (excludeId && String(e.bookingId) === String(excludeId)) return false;
+    if (compatibleSkip(excludeId, e.bookingId)) return false;
     return true;
   });
 }
@@ -803,5 +825,7 @@ module.exports = {
   dropSpanKeysUnlessNeeded,
   scheduleSlotIndexSync,
   withSlotIndexStore,
+  scopedSlotIndexStore,
+  withCompatibleHolders,
   spanWritesFor,
 };

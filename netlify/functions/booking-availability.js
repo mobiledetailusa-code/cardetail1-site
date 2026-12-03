@@ -91,8 +91,43 @@ async function durationEnforcementFor() {
   return { DE, mode, ctx: ctx.ok && ctx.ready ? ctx : null, shadow: true };
 }
 
-function enforcedFit(de, q, demand, iso, slot, occupancy, config) {
+/**
+ * Flexible Arrival Start (CD1_FLEXIBLE_ARRIVAL_START, off by default): holders
+ * of each date, so a start may trail its slot by up to 60 minutes. Empty map
+ * when the gate is not effective (unchanged calendar).
+ *
+ * Reads are bounded: dates without occupancy need no read; busy dates are
+ * read DAY_READ_CONCURRENCY at a time, in date order, at most
+ * MAX_FLEX_DAYS_PER_REQUEST per request. stopWhen(map, lastDate) ends the
+ * reading early once later dates cannot change the answer. A date whose
+ * holders cannot be read, or that is not read, stays cell-only (conservative:
+ * never a false opening).
+ */
+async function flexDaysFor(de, dates, occupancy, config, { stopWhen = null } = {}) {
+  const map = new Map();
+  if (!de || !de.ctx) return map;
+  const Flex = require('../lib/flexible-arrival-start');
+  if (!Flex.flexActive()) return map;
+  const busy = new Set(Object.keys(occupancy || {}).map((k) => k.split('|')[0]));
+  const supported = dates.filter((date) => Flex.dateSupportsFlex(de.ctx.capacity, date, config));
+  for (const date of supported) if (!busy.has(date)) map.set(date, { holders: [] });
+  const busyDates = supported.filter((date) => busy.has(date)).slice(0, Flex.MAX_FLEX_DAYS_PER_REQUEST);
+  if (!busyDates.length) return map;
+  const store = await require('../lib/slot-index').slotIndexStore();
+  for (let i = 0; i < busyDates.length; i += Flex.DAY_READ_CONCURRENCY) {
+    const chunk = busyDates.slice(i, i + Flex.DAY_READ_CONCURRENCY);
+    const loaded = await Flex.mapBounded(chunk, Flex.DAY_READ_CONCURRENCY, (date) => de.DE.flexContextFor({ booking: { id: 'availability-probe' }, date, ctx: de.ctx, config, reason: 'availability', store }).catch(() => null));
+    chunk.forEach((date, k) => { if (loaded[k]) map.set(date, loaded[k]); });
+    if (stopWhen && stopWhen(map, chunk[chunk.length - 1])) break;
+  }
+  return map;
+}
+
+function enforcedFit(de, q, demand, iso, slot, occupancy, config, flexDays = null) {
   return de.DE.enforcedStartFits({
+    excludeId: q.excludeId || null,
+    flexDay: flexDays && flexDays.get(iso) ? flexDays.get(iso) : null,
+    arrivalWindow: String(q.preferredArrivalWindow || q.window || '').trim() || arrivalWindowForSlot(slot) || null,
     vehicles: de.DE.parseServicesParam(q.services),
     durationMinutes: demand.durationMinutes,
     companionInterior: demand.companionInterior,
@@ -104,10 +139,10 @@ function enforcedFit(de, q, demand, iso, slot, occupancy, config) {
   });
 }
 
-function pickEnforcedStart(de, q, demand, date, eligible, occupancy, config) {
+function pickEnforcedStart(de, q, demand, date, eligible, occupancy, config, flexDays = null) {
   let firstFailure = null;
   for (const slot of eligible || []) {
-    const fit = enforcedFit(de, q, demand, date, slot, occupancy, config);
+    const fit = enforcedFit(de, q, demand, date, slot, occupancy, config, flexDays);
     if (fit.ok) return { slot, failure: null };
     if (!firstFailure && fit.error !== 'booking_slot_unavailable') firstFailure = fit;
   }
@@ -251,12 +286,25 @@ exports.handler = async (event) => {
       if (!occ.ok) return occupancyUnverified();
       const occupancy = occ.occupancy;
       if (de.mode === de.DE.MODES.ENFORCE && de.ctx) {
-        const enforcedOpenings = findNearbyOpenings(fromDate, de.DE.capacityConfig(config), {
+        // On a flexible date the slot's own cell may be held by the tail of an
+        // earlier job; acceptsStart (exact intervals) decides there instead.
+        const openingsWith = (flexDays) => findNearbyOpenings(fromDate, de.DE.capacityConfig(config), {
           limit,
           horizonDays,
-          occupancy,
-          acceptsStart: (iso, slot) => enforcedFit(de, q, demand, iso, slot, occupancy, config).ok,
-        }).map((opening) => ({
+          occupancy: flexDays.size
+            ? Object.fromEntries(Object.entries(occupancy).filter(([k]) => !flexDays.has(k.split('|')[0])))
+            : occupancy,
+          acceptsStart: (iso, slot) => enforcedFit(de, q, demand, iso, slot, occupancy, config, flexDays).ok,
+        });
+        // Openings come in date order: once "limit" of them lie on or before the
+        // last date read, unread later dates cannot change the answer.
+        const flexDays = await flexDaysFor(de, horizonDates(fromDate, horizonDays), occupancy, config, {
+          stopWhen: (map, lastDate) => {
+            const found = openingsWith(map);
+            return found.length >= limit && found[found.length - 1].preferredDate <= lastDate;
+          },
+        });
+        const enforcedOpenings = openingsWith(flexDays).map((opening) => ({
           ...opening,
           preferredArrivalWindow: arrivalWindowForSlot(opening.preferredTime) || null,
         }));
@@ -297,7 +345,8 @@ exports.handler = async (event) => {
       if (!occ.ok) return occupancyUnverified();
       const occupancy = occ.occupancy;
       if (de.mode === de.DE.MODES.ENFORCE && de.ctx) {
-        const enforced = pickEnforcedStart(de, q, demand, date, resolved.eligible, occupancy, config);
+        const flexDays = await flexDaysFor(de, [date], occupancy, config);
+        const enforced = pickEnforcedStart(de, q, demand, date, resolved.eligible, occupancy, config, flexDays);
         if (!enforced.slot) {
           return publicJson(200, {
             ok: true,
@@ -366,6 +415,19 @@ exports.handler = async (event) => {
       const de = await durationEnforcementFor();
       if (de.unavailable) return occupancyUnverified();
       if (de.mode === de.DE.MODES.ENFORCE && de.ctx) {
+        const Flex = require('../lib/flexible-arrival-start');
+        if (Flex.flexActive() && Flex.dateSupportsFlex(de.ctx.capacity, v.preferredDate, config)) {
+          // Flexible start: exact intervals of the date's holders decide.
+          const flexDay = await de.DE.flexContextFor({ booking: { id: q.excludeId || 'availability-probe' }, date: v.preferredDate, ctx: de.ctx, config, reason: 'availability', store: await require('../lib/slot-index').slotIndexStore() });
+          if (!flexDay) return occupancyUnverified();
+          const fit = enforcedFit(de, { ...q }, demandFromQuery(q), v.preferredDate, v.preferredTime, {}, config, new Map([[v.preferredDate, flexDay]]));
+          if (!fit.ok && fit.error !== 'booking_slot_unavailable') return publicJson(200, { ok: true, available: false, error: fit.error, userMessage: fit.userMessage || null, validation: v });
+          // A plan without a flexible start (unknown duration, special service)
+          // falls through to the cell check below.
+          if (!fit.ok || fit.plannedStart !== undefined) {
+            return publicJson(200, { ok: true, available: !!fit.ok, error: fit.ok ? null : 'booking_slot_unavailable', validation: v });
+          }
+        }
         const virtual = {
           id: 'availability-probe',
           vehicles: de.DE.parseServicesParam(q.services) || [{ cat: 'unknown' }],

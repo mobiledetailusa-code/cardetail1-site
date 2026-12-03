@@ -272,6 +272,16 @@ function listMoneySummary(b) {
  * Lightweight Admin Jobs list/poll row.
  * Full appointment detail remains projectJobForAdmin via get_job.
  */
+/** Flexible Arrival Start: planned operational start label (e.g. "10:15 AM") when it trails the slot, else ''. */
+function plannedOperationalStartOf(b) {
+  try {
+    const summary = require('./flexible-arrival-start').plannedStartSummary(b);
+    return summary && summary.delayMinutes > 0 ? summary.plannedStart : '';
+  } catch {
+    return '';
+  }
+}
+
 function projectJobForAdminList(b) {
   if (!b || typeof b !== 'object') {
     return {
@@ -299,6 +309,7 @@ function projectJobForAdminList(b) {
     phone: b.phone || '',
     preferredDate: b.preferredDate || '',
     preferredTime: b.preferredTime || '',
+    plannedOperationalStart: plannedOperationalStartOf(b),
     confirmedDate: b.confirmedDate || '',
     confirmedTime: b.confirmedTime || '',
     confirmedTimeWindow: b.confirmedTimeWindow || '',

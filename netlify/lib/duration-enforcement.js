@@ -320,9 +320,12 @@ const NOT_SCHEDULABLE_MESSAGE = 'That time cannot hold this service. Please choo
  * @param {string} args.reason             checkout | admin_create | confirm | reschedule | service_change | availability
  * @param {boolean} [args.reuseSnapshot]   keep the booking's snapshot when its inputs are unchanged (default true)
  * @param {string} [args.nowIso]
+ * @param {object|null} [args.flex]        Flexible Arrival Start context ({ holders, counts, selfId }),
+ *                                         only when that gate is effective for this date. null: the
+ *                                         operational start is the slot (or a stored planned start is kept).
  * @returns {{ ok: true, enforced: boolean, minutes, companionInterior, span, appointmentSchedule, durationSnapshot, legacyCells, cells } | { ok: false, error, statusCode }}
  */
-function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, reuseSnapshot = true, nowIso = new Date().toISOString() }) {
+function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, reuseSnapshot = true, nowIso = new Date().toISOString(), flex = null }) {
   const parts = availability.isoDateParts(date);
   const time = Schedule.normalizePreferredTime(startTime);
   if (!parts || !time) return failure('booking_time_unavailable', 409, NOT_SCHEDULABLE_MESSAGE);
@@ -413,13 +416,17 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
   } else if (klass.kind === 'approved' || klass.kind === 'adjusted' || klass.kind === 'partial') {
     source = klass.kind === 'adjusted' ? SOURCE.OWNER_ADJUSTED
       : (klass.kind === 'partial' ? SOURCE.OWNER_APPROVED_MINIMUM : SOURCE.OWNER_APPROVED);
-    const completion = start + chosen.serviceMinutes + chosen.prepCleanupMinutes;
-    const end = completion + chosen.travelBufferMinutes;
     if (workday.startMinutes === null || workday.endMinutes === null) return failure('duration_configuration_incomplete', 503);
+    // Flexible Arrival Start: the planned operational start may trail the
+    // slot (`start`, the label). Cells always run from the label to the end
+    // of the exact interval (conservative for every cell-counting reader).
+    const planned = plannedStartFor({ booking, prior, date: parts.iso, time, label: start, chosen, workday, legacy, legacyCells, inventory, reason, flex });
+    const completion = planned.startMinutes + chosen.serviceMinutes + chosen.prepCleanupMinutes;
+    const end = completion + chosen.travelBufferMinutes;
     if (start < workday.startMinutes || completion > workday.endMinutes) {
       return failure('outside_working_hours', 409, OUTSIDE_HOURS_MESSAGE);
     }
-    interval = { ...interval, completionMinutes: completion, occupiedEndMinutes: end };
+    interval = { ...interval, startMinutes: planned.startMinutes, completionMinutes: completion, occupiedEndMinutes: end, ...(planned.marker ? { flex: planned.marker } : {}) };
     const approvedCells = inventory.filter((c) => { const m = slotMinutes(c); return m !== null && m >= start && m < end; });
     cells = sortCells([...approvedCells, ...legacyCells]);
   } else {
@@ -427,7 +434,13 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
     source = SOURCE.UNKNOWN_UNTIL_DAY_END;
     const dayCells = inventory.filter((c) => { const m = slotMinutes(c); return m !== null && m >= start; });
     cells = sortCells([...dayCells, ...legacyCells]);
-    interval = { ...interval, occupiedEndMinutes: workday.endMinutes !== null ? Math.max(workday.endMinutes, start) : null };
+    const dayEnd = workday.endMinutes !== null ? Math.max(workday.endMinutes, start) : null;
+    // A flexible request keeps its planned start when it becomes conservative
+    // (it never starts at the slot inside the previous job's tail).
+    const plannedU = dayEnd !== null
+      ? plannedStartFor({ booking, prior, date: parts.iso, time, label: start, chosen: null, fixedEndMinutes: dayEnd, workday, legacy, legacyCells, inventory, reason, flex })
+      : { startMinutes: start, marker: null };
+    interval = { ...interval, startMinutes: plannedU.startMinutes, occupiedEndMinutes: dayEnd, ...(plannedU.marker ? { flex: plannedU.marker } : {}) };
   }
   if (enforced) {
     if (!cells.length || !cells.includes(time)) return failure('booking_time_unavailable', 409, NOT_SCHEDULABLE_MESSAGE);
@@ -491,11 +504,90 @@ function planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, 
   };
 }
 
+/**
+ * Reasons that may choose a new planned start when the flexible gate is on:
+ * a new request, a draft being re-planned, a pending request being confirmed,
+ * an admin creation and the public calendar. Every other operation on a
+ * booking that already has a planned start at the same date and slot keeps
+ * it (a confirmed appointment is never moved automatically).
+ */
+const FLEX_REPLAN_REASONS = new Set(['checkout', 'confirm', 'admin_create', 'availability']);
+
+/** { startMinutes, marker } for an exact-duration plan. Pure. */
+function plannedStartFor({ booking, prior, date, time, label, chosen, fixedEndMinutes = null, workday, legacy, legacyCells, inventory, reason, flex }) {
+  const Flex = require('./flexible-arrival-start');
+  const multiDay = !!(legacy && legacy.appointmentSchedule && legacy.appointmentSchedule.multiDay);
+  if (multiDay) return { startMinutes: label, marker: null };
+  const window = (booking && booking.preferredArrivalWindow) || null;
+  const priorInterval = prior && prior.interval && prior.interval.date === date && prior.interval.startTime === time ? prior.interval : null;
+  const priorFlex = priorInterval ? Flex.flexMarkerOf(priorInterval) : null;
+  const replan = !!flex && FLEX_REPLAN_REASONS.has(String(reason || ''));
+  if (priorFlex && !replan && Number.isFinite(priorInterval.startMinutes) && priorInterval.startMinutes >= label) {
+    return {
+      startMinutes: priorInterval.startMinutes,
+      marker: Flex.buildMarker({ labelMinutes: label, plannedStartMinutes: priorInterval.startMinutes, arrivalWindow: priorFlex.arrivalWindow || window }),
+    };
+  }
+  if (!flex) return { startMinutes: label, marker: null };
+  // A new start is chosen only for a new or pending plan, or an explicit move
+  // to another date / slot. A booking already at this slot without a planned
+  // start keeps the slot start (it is never moved automatically).
+  const mayChoose = replan || (reason === 'reschedule' && !priorInterval);
+  if (!mayChoose) return { startMinutes: label, marker: null };
+  const cellsAt = (end) => sortCells([
+    ...inventory.filter((c) => { const m = slotMinutes(c); return m !== null && m >= label && m < end; }),
+    ...legacyCells,
+  ]);
+  const picked = Flex.chooseStart({
+    labelMinutes: label,
+    serviceMinutes: chosen ? chosen.serviceMinutes : 0,
+    prepCleanupMinutes: chosen ? chosen.prepCleanupMinutes : 0,
+    travelBufferMinutes: chosen ? chosen.travelBufferMinutes : 0,
+    fixedEndMinutes,
+    workday,
+    windowEndMinutes: Flex.windowEndFor(window),
+    cellsAt,
+    holders: flex.holders || [],
+    selfId: flex.selfId || (booking && (booking.id || booking.bookingId)) || null,
+    counts: flex.counts || Flex.COUNTS.all,
+    preferStartMinutes: priorFlex && Number.isFinite(priorInterval.startMinutes) ? priorInterval.startMinutes : null,
+  });
+  const startMinutes = picked ? picked.startMinutes : label;
+  return { startMinutes, marker: Flex.buildMarker({ labelMinutes: label, plannedStartMinutes: startMinutes, arrivalWindow: window }) };
+}
+
+/**
+ * Flexible Arrival Start context for planning `booking` on `date`, or null
+ * when the gate is not effective, the date is not single-team, or the holders
+ * cannot be read (then the slot start is used and the ordinary capacity
+ * checks decide, exactly as without the gate).
+ */
+async function flexContextFor({ booking, date, ctx, config, reason, env = process.env, store = null, readBookings = null }) {
+  const Flex = require('./flexible-arrival-start');
+  if (!Flex.flexActive(env)) return null;
+  const parts = availability.isoDateParts(date);
+  if (!parts || !ctx || !Flex.dateSupportsFlex(ctx.capacity, parts.iso, config)) return null;
+  let s = store;
+  try {
+    s = s || require('./slot-index').scopedSlotIndexStore() || await engine().strongIndexStore();
+  } catch {
+    return null;
+  }
+  const day = await Flex.loadDayHolders(parts.iso, { store: s, readBookings });
+  if (!day.ok) return null;
+  return {
+    holders: day.holders,
+    counts: reason === 'confirm' ? Flex.COUNTS.confirmed : Flex.COUNTS.all,
+    selfId: booking ? (booking.id || booking.bookingId || null) : null,
+  };
+}
+
 /** Previous snapshots, newest last (bounded). A replaced snapshot is never silent. */
 function historyWith(prior, cells, interval, nowIso, reason, sameInputs) {
   const history = prior && Array.isArray(prior.history) ? prior.history.slice() : [];
   if (prior) {
-    const moved = !!(prior.interval && (prior.interval.date !== interval.date || prior.interval.startTime !== interval.startTime));
+    const moved = !!(prior.interval && (prior.interval.date !== interval.date || prior.interval.startTime !== interval.startTime
+      || (Number.isFinite(prior.interval.startMinutes) && Number.isFinite(interval.startMinutes) && prior.interval.startMinutes !== interval.startMinutes)));
     const changed = !sameInputs || moved || JSON.stringify(prior.cells || []) !== JSON.stringify(cells);
     if (changed) {
       history.push({
@@ -555,7 +647,8 @@ async function resolvePlan({ booking, date, startTime, config, reason, env = pro
     }
     return { ok: true, mode, plan: null, blocked: ctx.blockers };
   }
-  const plan = planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason });
+  const flex = await flexContextFor({ booking, date, ctx, config, reason, env });
+  const plan = planEnforcedOccupancy({ booking, date, startTime, config, ctx, reason, flex });
   return { ok: true, mode, plan };
 }
 
@@ -647,15 +740,30 @@ function parseServicesParam(raw) {
  * Whether a prospective cart can start at (date, slot) given an occupancy
  * map (`date|slot` → holds). Single team: every enforced cell must be free.
  */
-function enforcedStartFits({ vehicles, durationMinutes = 0, companionInterior = false, date, slot, occupancy, config, ctx }) {
+function enforcedStartFits({ vehicles, durationMinutes = 0, companionInterior = false, date, slot, occupancy, config, ctx, flexDay = null, arrivalWindow = null, excludeId = null }) {
   const virtual = {
     id: 'availability-probe',
     vehicles: Array.isArray(vehicles) && vehicles.length ? vehicles : [{ cat: 'unknown' }],
     appointmentDurationMinutes: Number(durationMinutes) > 0 ? Number(durationMinutes) : null,
     companionInterior: !!companionInterior,
+    ...(arrivalWindow ? { preferredArrivalWindow: arrivalWindow } : {}),
   };
-  const plan = planEnforcedOccupancy({ booking: virtual, date, startTime: slot, config, ctx, reason: 'availability', reuseSnapshot: false });
+  const selfId = excludeId ? String(excludeId) : virtual.id;
+  const flex = flexDay && Array.isArray(flexDay.holders) ? { holders: flexDay.holders, selfId } : null;
+  const plan = planEnforcedOccupancy({ booking: virtual, date, startTime: slot, config, ctx, reason: 'availability', reuseSnapshot: false, flex });
   if (!plan.ok) return { ok: false, error: plan.error, userMessage: plan.userMessage || null };
+  const iv = plan.durationSnapshot && plan.durationSnapshot.interval;
+  if (flex && iv && iv.flex && !(plan.appointmentSchedule && plan.appointmentSchedule.multiDay)) {
+    // Flexible start: exact intervals decide; cells of holders whose exact
+    // interval is unknown still count.
+    for (const cell of plan.cells) {
+      if (Math.min(1, availability.capacityForSlot(date, cell, config)) < 1) return { ok: false, error: 'booking_slot_unavailable' };
+    }
+    const Flex = require('./flexible-arrival-start');
+    const b = Flex.blockedBy({ cells: plan.cells, interval: { start: iv.startMinutes, end: iv.occupiedEndMinutes }, holders: flexDay.holders, selfId });
+    if (b.blocked) return { ok: false, error: 'booking_slot_unavailable' };
+    return { ok: true, cells: plan.cells, source: plan.durationSnapshot.source, plannedStart: iv.flex.plannedStart, delayMinutes: iv.flex.delayMinutes };
+  }
   const days = plan.appointmentSchedule && plan.appointmentSchedule.multiDay
     ? plan.appointmentSchedule.days
     : [{ date, slots: plan.cells }];
@@ -757,6 +865,9 @@ function conservativeConfirmFields(booking, nowIso = new Date().toISOString()) {
     replacedFor: 'confirm',
   }]).slice(-MAX_HISTORY);
   const dayEnd = snap.workday && Number.isFinite(snap.workday.endMinutes) ? Math.max(snap.workday.endMinutes, start) : null;
+  const flex = require('./flexible-arrival-start').flexMarkerOf(snap.interval);
+  const plannedStart = flex && snap.interval.date === parts.iso && snap.interval.startTime === time && Number.isFinite(snap.interval.startMinutes) && snap.interval.startMinutes >= start
+    ? snap.interval.startMinutes : start;
   return {
     appointmentSchedule: { multiDay: false, extendedAppointment: false, durationEnforced: true, days: [{ date: parts.iso, slots: cells }], message: null },
     durationSnapshot: {
@@ -764,7 +875,7 @@ function conservativeConfirmFields(booking, nowIso = new Date().toISOString()) {
       enforced: true,
       source: SOURCE.UNKNOWN_UNTIL_DAY_END,
       cells,
-      interval: { ...(snap.interval || {}), date: parts.iso, startTime: time, startMinutes: start, completionMinutes: null, occupiedEndMinutes: dayEnd },
+      interval: { ...(snap.interval || {}), date: parts.iso, startTime: time, startMinutes: plannedStart, completionMinutes: null, occupiedEndMinutes: dayEnd },
       manualReview: snap.manualReview || MANUAL.ADDON_UNKNOWN,
       autoConfirmEligible: false,
       keptPreviousSnapshot: false,
@@ -809,6 +920,8 @@ module.exports = {
   assessConfiguration,
   loadDurationContext,
   planEnforcedOccupancy,
+  flexContextFor,
+  FLEX_REPLAN_REASONS,
   planFromSnapshotOnly,
   resolvePlan,
   planFields,

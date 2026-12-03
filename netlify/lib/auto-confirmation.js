@@ -224,8 +224,13 @@ async function capacityReasons(booking, patch, config, nowMs, deps) {
     return r && r.exists ? r.booking : null;
   });
   const CE = require('./capacity-engine');
+  // Flexible Arrival Start: a holder whose exact interval is known and
+  // disjoint may share a conservative cell (same rule as protectConfirmation).
+  const scope = await require('./flexible-arrival-start').compatibleHoldersFor(projected, { nowMs }).catch(() => null);
+  const shared = scope && scope.ids ? scope.ids : new Set();
   for (const slot of writes) {
-    const holds = await SlotIndex.readSlotHolds(slot.slotDate, slot.slotTime, { excludeId: id, nowMs, bookedOnly: true });
+    const holds = (await SlotIndex.readSlotHolds(slot.slotDate, slot.slotTime, { excludeId: id, nowMs, bookedOnly: true }))
+      .filter((h) => !shared.has(String(h.bookingId)));
     let confirmedHolders = 0;
     for (const h of holds) {
       const b = await readOne(String(h.bookingId));
@@ -267,7 +272,8 @@ async function evaluate({ booking, env = process.env, nowMs = Date.now(), deps =
   }
   let plan = null;
   if (!reasons.includes('no_schedule') && !reasons.includes('no_vehicles')) {
-    plan = DE.planEnforcedOccupancy({ booking, date: booking.preferredDate, startTime: booking.preferredTime, config, ctx, reason: 'confirm' });
+    const flex = await DE.flexContextFor({ booking, date: booking.preferredDate, ctx, config, reason: 'confirm', env }).catch(() => null);
+    plan = DE.planEnforcedOccupancy({ booking, date: booking.preferredDate, startTime: booking.preferredTime, config, ctx, reason: 'confirm', flex });
     reasons.push(...durationReasons(plan));
     if (plan && plan.ok) {
       try { reasons.push(...await dayReasons(booking, nowMs)); } catch { reasons.push('occupancy_unreadable'); }
