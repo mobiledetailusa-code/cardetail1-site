@@ -97,11 +97,14 @@ function consentFrom(raw) {
   const c = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const version = typeof c.version === 'string' && c.version.length <= 40 ? c.version : null;
   // Marketing given under an older banner did not cover offline attribution.
-  const marketing = c.marketing === true && ACCEPTED_CONSENT_VERSIONS.includes(version);
+  // Global Privacy Control is an advertising opt-out: no click IDs.
+  const gpc = c.gpc === true;
+  const marketing = c.marketing === true && !gpc && ACCEPTED_CONSENT_VERSIONS.includes(version);
   return {
     marketing,
-    analytics: c.analytics === true,
+    analytics: c.analytics === true && ACCEPTED_CONSENT_VERSIONS.includes(version),
     version,
+    gpc,
     adUserData: marketing ? 'granted' : 'denied',
     adPersonalization: marketing ? 'granted' : 'denied',
   };
@@ -121,6 +124,9 @@ function sanitizeBookingAttribution(raw, { now = new Date() } = {}) {
     if (!Number.isFinite(nowMs)) return null;
 
     const consent = consentFrom(raw.consent);
+    // Campaign attribution needs Analytics or Marketing under the current
+    // consent version; click IDs need Marketing.
+    if (!consent.analytics && !consent.marketing) return null;
     const allowClickIds = consent.marketing;
     const record = {
       schemaVersion: SCHEMA_VERSION,

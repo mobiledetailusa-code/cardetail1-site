@@ -32,7 +32,7 @@ function load(userAgent) {
     crypto: { randomUUID: (() => { let n = 0; return () => `uuid-${++n}`; })() },
     location: { pathname: '/', search: '' },
     innerWidth: 1200,
-    Cardetail1Consent: { getConsent: () => ({ analytics: false, marketing: false }) },
+    Cardetail1Consent: { getConsent: () => ({ analytics: true, marketing: false }) },
     console: { debug() {}, warn() {} },
     setTimeout: () => 0,
     fetch(url, options) {
@@ -168,7 +168,7 @@ function loadFullStack(userAgent, search) {
     sessionStorage: store(),
     localStorage: store(),
     dataLayer: [],
-    Cardetail1Consent: { getConsent: () => ({ analytics: false, marketing: true }), onChange() {} },
+    Cardetail1Consent: { getConsent: () => ({ analytics: true, marketing: true }), onChange() {} },
     innerWidth: 1024,
     navigator: { userAgent },
   };

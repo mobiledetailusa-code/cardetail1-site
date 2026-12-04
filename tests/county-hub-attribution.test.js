@@ -168,8 +168,8 @@ describe('county hub ads attribution', () => {
       assert.equal(events.includes('booking_submitted'), false);
     });
 
-    it(`stores UTMs for ${hub.path} and withholds click IDs when marketing consent is declined`, () => {
-      const hubPage = boot(hub, consentRecord(false, false));
+    it(`stores UTMs for ${hub.path} and withholds click IDs when only Analytics is accepted`, () => {
+      const hubPage = boot(hub, consentRecord(false, true));
       const attr = stored(hubPage.window);
       assert.equal(attr.utm_source, 'google');
       assert.equal(attr.utm_campaign, 'county');
@@ -184,15 +184,19 @@ describe('county hub ads attribution', () => {
       assert.equal(kept.wbraid, null);
     });
 
+    it(`stores nothing for ${hub.path} without consent and nothing when everything is declined`, () => {
+      const declined = boot(hub, consentRecord(false, false));
+      assert.equal(stored(declined.window), null);
+    });
+
     it(`waits to store the ${hub.path} click ID until marketing consent is granted`, () => {
       const hubPage = boot(hub, null);
-      const before = stored(hubPage.window);
-      assert.equal(before.utm_source, 'google');
-      assert.equal(before.gclid, null);
+      // Privacy V2: no campaign data is stored before a consent choice.
+      assert.equal(stored(hubPage.window), null);
       assert.equal(hubPage.window.document.getElementById('cd1-consent-banner') != null, true);
       const href = packageLink(hubPage.window, hub).getAttribute('href');
       const booking = openBooking(href, hubPage.window);
-      assert.equal(stored(booking.window).gclid, null);
+      assert.equal(stored(booking.window), null);
       booking.window.Cardetail1Consent.saveConsent({ analytics: true, marketing: true });
       const granted = stored(booking.window);
       assert.equal(granted.gclid, 'CLICK1');

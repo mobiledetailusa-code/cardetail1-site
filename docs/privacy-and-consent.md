@@ -4,8 +4,8 @@
 
 | Category | Includes | Required for |
 |----------|----------|--------------|
-| **Necessary** | Booking, security, session, payment init, the consent record, and first-party booking measurement (`revenue-event`, random session id, campaign tags; no contact details, no third-party cookies) | Always on |
-| **Analytics** | GA4 (`G-FBJ6NLD5GJ`, id served by `analytics-public-config`); GTM and Microsoft Clarity only if `CD1_GTM_CONTAINER_ID` / `CD1_CLARITY_PROJECT_ID` are configured (neither is configured today) | Opt-in |
+| **Necessary** | Booking, security, payment init, the consent record, and **essential** first-party events only (`ESSENTIAL_EVENTS` in `revenue-events.js`: booking submit/attempt/success/failure/error, setup intent, payment method saved, quote/fleet quote, lead created, slot unavailable). Without Analytics they carry only `ESSENTIAL_PROPS` (booking reference, step, error/failure code, package/category, value) and an in-memory per-page id; no campaign/referrer data, nothing stored | Always on |
+| **Analytics** | Behavioral first-party events (page views, steps, clicks, chat, interest signals) with the per-tab session id and campaign/referrer properties; storing campaign data in `cd1_rev_attr` and on the booking (`adAttribution` without click IDs); GA4 (`G-FBJ6NLD5GJ`, id served by `analytics-public-config`); GTM and Microsoft Clarity only if `CD1_GTM_CONTAINER_ID` / `CD1_CLARITY_PROJECT_ID` are configured (neither is configured today) | Opt-in |
 | **Marketing** | Google Ads tag `AW-11321647982` cookies and ad personalization; storing ad click IDs (gclid/gbraid/wbraid) in the browser and with a booking; offline conversion reporting (Booking confirmed / Service paid); enhanced conversions (Google-side hashing of contact fields, only with `ad_user_data` granted) | Opt-in |
 
 ## Banner and consent record
@@ -19,6 +19,15 @@
 - Expiry: a choice older than **12 months** is treated as no choice (optional categories off, banner shown).
 - **Privacy choices**: a permanent control is added to the footer of every page that loads `consent-manager.js`. Any link to `#privacy-choices` and any element with `data-cd1-open-privacy-choices` opens the choices. The Privacy Policy page loads only `consent-manager.js` (no tags) and has a Privacy choices button in section 8.
 - API: `Cardetail1Consent.getConsent()`, `saveConsent()`, `renderBanner()`, `openPreferences()`, `applyConsentEffects()`.
+
+## Global Privacy Control
+
+`navigator.globalPrivacyControl === true` is an advertising opt-out:
+
+- `getConsent()` returns Marketing off (`gpc: true`). The stored choice is kept, but it does not apply while the signal is on.
+- The banner says so.
+- The Google Ads tag is **not loaded**, so no cookieless pings are sent and booking, call and quote conversions are skipped.
+- The booking snapshot carries `consent.gpc`, and the server drops click IDs when it is true.
 
 ## Google Consent Mode v2
 
@@ -54,7 +63,7 @@ Whenever a category is not granted (withdrawal, decline, expiry, v1 migration), 
 | Data | Limit | Enforcement |
 |---|---|---|
 | Click IDs in the browser (`cd1_rev_attr`) | 90 days after the click (`click_ids_at`) | Scrubbed on read (`expireClickIds`) and before any booking snapshot |
-| Click IDs saved with a booking (`adAttribution`) | 120 days after capture | Never exported or reported after 120 days. `POST admin-ads-attribution {action:'purge_expired_click_ids'}` removes them (dry run unless `dryRun:false`, version-checked writes, attribution only) |
+| Click IDs saved with a booking (`adAttribution`) | 120 days after capture | Never exported or reported after 120 days. The scheduled function `attribution-retention-purge` (daily, 09:17 UTC) deletes them. It is active whenever `CD1_AD_ATTRIBUTION_CAPTURE=on` or `CD1_AD_ATTRIBUTION_RETENTION_PURGE=on`; **keep the latter on for 120 days after capture is turned off**. The admin `purge_expired_click_ids` action is the same code (dry run unless `dryRun:false`). Writes are version-checked and touch attribution only |
 | Consent choice | 12 months | Asked again |
 
 ## Analytics property allowlist
@@ -107,5 +116,5 @@ Get a legal review before:
 
 ## Open owner decisions
 
-- **First-party booking measurement** runs as Necessary (disclosed). The alternative is to gate it on Analytics; that would break funnel and RevOps attribution for visitors who decline.
+- **First-party telemetry** is split (PR #448 final review): only essential events run without consent. Behavioral events and campaign attribution need Analytics, so funnel and RevOps reports now cover consenting visitors only.
 - **Enhanced conversions** are active in the Google Ads account. The site never sends `user_data` itself. Confirm in Ads whether automatic detection is on.

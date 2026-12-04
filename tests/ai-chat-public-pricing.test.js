@@ -195,6 +195,7 @@ const REVOPS_FUNCTION_ALLOWLIST = new Set([
   'netlify/functions/confirm-analytics-recovery.js',
   // Conversion Attribution V1: read-only admin report/export (default off).
   'netlify/functions/admin-ads-attribution.js',
+  'netlify/functions/attribution-retention-purge.js',
 ]);
 
 function assertOnlyAllowedFunctionDiff(tracked, label) {

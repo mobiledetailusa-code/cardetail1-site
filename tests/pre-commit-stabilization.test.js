@@ -242,6 +242,8 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/functions/confirm-analytics-recovery.js',
     // Conversion Attribution V1: read-only admin report/export (default off).
     'netlify/functions/admin-ads-attribution.js',
+    'netlify/functions/attribution-retention-purge.js',
+    'netlify/lib/attribution-retention.js',
     'netlify/lib/ad-attribution.js',
     'netlify/lib/ad-attribution-report.js',
     'netlify/lib/commercial-events.js',

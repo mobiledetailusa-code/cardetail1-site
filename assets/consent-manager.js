@@ -46,7 +46,27 @@
    *   that had Marketing on is shown the banner again (needsRenewal). A record
    *   without Marketing stays decided: its choices are still valid.
    */
+  function gpcActive() {
+    try { return !!(global.navigator && global.navigator.globalPrivacyControl === true); }
+    catch (e) { return false; }
+  }
+
+  /**
+   * Global Privacy Control is an opt-out of advertising: while the browser
+   * sends it, Marketing is off whatever was chosen. The stored choice is kept,
+   * so it applies again if the signal is turned off.
+   */
   function getConsent() {
+    var c = storedConsent();
+    if (gpcActive()) {
+      c.gpc = true;
+      if (c.marketing) c.marketingBlockedByGpc = true;
+      c.marketing = false;
+    }
+    return c;
+  }
+
+  function storedConsent() {
     var s = readState();
     if (!s) return defaultState();
     var updated = Date.parse(s.updatedAt || '');
@@ -92,9 +112,12 @@
       updatedAt: new Date().toISOString(),
     };
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch (e) { /* private mode */ }
-    applyConsentEffects(next);
-    document.dispatchEvent(new CustomEvent('cd1:consent-changed', { detail: next }));
-    return next;
+    // Effects and listeners always get the effective state (GPC applied).
+    var effective = getConsent();
+    if (!effective.decided) effective = Object.assign({}, next, { marketing: next.marketing && !gpcActive(), gpc: gpcActive() });
+    applyConsentEffects(effective);
+    document.dispatchEvent(new CustomEvent('cd1:consent-changed', { detail: effective }));
+    return effective;
   }
 
   function canAnalytics() { return !!getConsent().analytics; }
@@ -275,9 +298,11 @@
         : '<strong>Privacy choices.</strong> ');
     return lead +
       'Necessary storage runs booking and security. ' +
-      'Analytics (Google Analytics) helps us improve the site. ' +
+      'Analytics (Google Analytics and our own usage statistics) helps us improve the site. ' +
       'Marketing lets Google Ads measure which ads lead to bookings, including saving the ad click ID with your booking. ' +
-      'Both are optional. <a href="' + POLICY_URL + '" style="color:#4da3ff">Privacy Policy</a>';
+      'Both are optional. ' +
+      (state && state.gpc ? 'Your browser sends a Global Privacy Control signal, so Marketing stays off. ' : '') +
+      '<a href="' + POLICY_URL + '" style="color:#4da3ff">Privacy Policy</a>';
   }
 
   function currentMode(state) {

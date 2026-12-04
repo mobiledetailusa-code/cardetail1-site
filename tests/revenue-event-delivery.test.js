@@ -31,7 +31,9 @@ function response(status, headers = {}) {
   };
 }
 
-function clientHarness({ outcomes = [], sessionStorage, localStorage, consent = false } = {}) {
+// Delivery mechanics are tested for behavioral events, which need Analytics
+// consent since Privacy & Consent V2 (see tests/privacy-consent-v2.test.js).
+function clientHarness({ outcomes = [], sessionStorage, localStorage, consent = true } = {}) {
   const session = sessionStorage || memoryStorage();
   const local = localStorage || memoryStorage();
   const timers = [];

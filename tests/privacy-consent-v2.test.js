@@ -25,14 +25,22 @@ const V1 = '2026-07-revops-v1';
 const DAY = 24 * 60 * 60 * 1000;
 const GCLID = 'Cj0KCQiA_privacy-test_0123456789';
 
-function boot({ consent, attrRecord, cookies = [], html, url = 'https://cardetail1.com/hudson-county-hub', withRevenue = true } = {}) {
+function boot({ consent, attrRecord, cookies = [], html, url = 'https://cardetail1.com/hudson-county-hub', withRevenue = true, gpc = false, carry = null, fetches = null } = {}) {
   const dom = new JSDOM(html || '<!doctype html><html><body><main>page</main><footer id="f">footer</footer></body></html>', {
     url,
     runScripts: 'outside-only',
     pretendToBeVisual: true,
   });
   const w = dom.window;
-  w.fetch = () => Promise.resolve({ ok: true, status: 200, headers: { get() { return null; } }, json: async () => ({ ok: true }) });
+  if (gpc) Object.defineProperty(w.navigator, 'globalPrivacyControl', { value: true, configurable: true });
+  w.fetch = (u, o) => {
+    if (fetches) fetches.push({ url: String(u), body: o && o.body ? JSON.parse(o.body) : null });
+    return Promise.resolve({ ok: true, status: 200, headers: { get() { return null; } }, json: async () => ({ ok: true }) });
+  };
+  if (carry) {
+    Object.keys(carry.local).forEach((k) => w.localStorage.setItem(k, carry.local[k]));
+    carry.cookies.forEach((c) => { w.document.cookie = `${c}; path=/`; });
+  }
   cookies.forEach((c) => { w.document.cookie = `${c}; path=/`; });
   if (consent) w.localStorage.setItem('cd1_consent_v1', JSON.stringify(consent));
   if (attrRecord) w.localStorage.setItem('cd1_rev_attr', JSON.stringify(attrRecord));
@@ -41,7 +49,13 @@ function boot({ consent, attrRecord, cookies = [], html, url = 'https://cardetai
   w.eval(read('assets/consent-manager.js'));
   if (withRevenue) w.eval(read('assets/revenue-events.js'));
   if (w.document.readyState === 'loading') w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
-  return { w, events, cookieNames: () => w.document.cookie.split(';').map((p) => p.split('=')[0].trim()).filter(Boolean) };
+  const cookieNames = () => w.document.cookie.split(';').map((p) => p.split('=')[0].trim()).filter(Boolean);
+  // Browser state to carry into a new page (simulated reload).
+  const persist = () => ({
+    local: Object.fromEntries(Object.keys(w.localStorage).map((k) => [k, w.localStorage.getItem(k)])),
+    cookies: w.document.cookie.split(';').map((p) => p.trim()).filter(Boolean),
+  });
+  return { w, events, cookieNames, persist };
 }
 
 const record = (over = {}) => ({ version: V2, necessary: true, analytics: false, marketing: false, decided: true, updatedAt: new Date().toISOString(), ...over });
@@ -247,12 +261,15 @@ describe('server: consent version gate and 120-day booking retention', () => {
 
   it('accepts click IDs only with Marketing under the disclosed consent version', () => {
     assert.equal(attr.sanitizeBookingAttribution(raw({ marketing: true, version: V2 }), { now: NOW }).gclid, GCLID);
-    for (const c of [{ marketing: true, version: V1 }, { marketing: true }, { marketing: true, version: 123 }, { marketing: false, version: V2 }]) {
-      const r = attr.sanitizeBookingAttribution(raw(c), { now: NOW });
-      assert.equal(r.gclid, null, JSON.stringify(c));
-      assert.equal(r.lastTouch.gclid, null);
-      assert.equal(r.consent.adUserData, 'denied');
+    for (const c of [{ marketing: true, version: V1 }, { marketing: true }, { marketing: true, version: 123 }, { marketing: false, version: V2 }, { analytics: true, marketing: true, version: V1 }]) {
+      assert.equal(attr.sanitizeBookingAttribution(raw(c), { now: NOW }), null, JSON.stringify(c));
     }
+    const analyticsOnly = attr.sanitizeBookingAttribution(raw({ analytics: true, marketing: false, version: V2 }), { now: NOW });
+    assert.equal(analyticsOnly.gclid, null);
+    assert.equal(analyticsOnly.utm_campaign, 'cd1-p1-hudson');
+    const gpc = attr.sanitizeBookingAttribution(raw({ analytics: true, marketing: true, version: V2, gpc: true }), { now: NOW });
+    assert.equal(gpc.gclid, null, 'GPC drops click IDs server-side');
+    assert.equal(gpc.consent.adUserData, 'denied');
   });
 
   it('never exports booking click IDs older than 120 days and can purge them', () => {
@@ -330,10 +347,13 @@ describe('Privacy Policy disclosures', () => {
       /Policy version: 2026-12-privacy-v2/,
       /Google Analytics 4/, /Google Ads tag with Google Consent Mode/, /Microsoft Clarity/,
       /advertising click identifier/, /gclid, gbraid or wbraid/,
-      /offline conversion import/, /enhanced conversions/,
+      /offline conversion import/, /enhanced conversions/i,
       /up to 90 days after the ad click/, /up to 120 days after the booking request/, /12 months/,
       /We do not sell personal information/, /data-cd1-open-privacy-choices/,
-      /Necessary\.<\/strong>[^<]*booking measurement/,
+      /cookieless measurement pings/, /IP address, browser type, the page address and the time/, /Global Privacy Control/,
+      /Providers in use today:<\/strong> Google Analytics 4/, /Not in use today:<\/strong> Google Tag Manager and Microsoft Clarity/,
+      /<em>Not in use yet:<\/em>/, /automated daily process then deletes them/,
+      /Necessary \(always on\)\.<\/strong>[^<]*essential service events[^<]*do not include campaign or referral information/,
     ]) assert.match(html, re);
   });
 
@@ -341,5 +361,179 @@ describe('Privacy Policy disclosures', () => {
     assert.match(html, /Mobile information and SMS opt-in data or consent are not shared with third parties or affiliates for their own marketing or promotional purposes/);
     assert.match(html, /<script src="assets\/consent-manager\.js"><\/script>/);
     assert.doesNotMatch(html, /revenue-events\.js|googletagmanager|clarity\.ms|gtag\(/);
+  });
+});
+
+// ── Final review (PR #448): purposes, GPC, reloads, checkout after rejection ──
+
+const sentEvents = (fetches) => fetches
+  .filter((f) => /revenue-event/.test(f.url) && f.body)
+  .map((f) => f.body);
+
+describe('first-party telemetry by purpose', () => {
+  it('without Analytics: no behavioral events, essential events with operational data only', () => {
+    const fetches = [];
+    const { w } = boot({ consent: record(), fetches, url: 'https://cardetail1.com/hudson-county-hub?utm_source=google&utm_medium=cpc&utm_campaign=x&gclid=' + GCLID });
+    assert.equal(w.Cardetail1Revenue.track('page_view', { page_type: 'hub' }), null);
+    assert.equal(w.Cardetail1Revenue.track('booking_step_viewed', { booking_step: 'vehicle' }), null);
+    const id = w.Cardetail1Revenue.track('booking_submitted', { booking_reference: 'CD1-ABC', booking_step: 'review', utm_source: 'google', household_segment: 'x' });
+    assert.equal(typeof id, 'string');
+    const sent = sentEvents(fetches);
+    assert.deepEqual(sent.map((e) => e.event), ['booking_submitted']);
+    const props = sent[0].properties;
+    assert.deepEqual(Object.keys(props).sort(), ['anonymous_session_id', 'booking_reference', 'booking_step', 'event_id', 'source_page', 'timestamp']);
+    assert.match(sent[0].anonymous_session_id, /^sess_ess_/);
+    assert.equal(w.sessionStorage.getItem('cd1_rev_session'), null, 'no stored visit id');
+    assert.equal(w.localStorage.getItem('cd1_rev_attr'), null, 'no campaign data stored');
+  });
+
+  it('with Analytics: behavioral events with campaign data and the per-tab visit id', () => {
+    const fetches = [];
+    const { w } = boot({ consent: record({ analytics: true }), fetches, url: 'https://cardetail1.com/hudson-county-hub?utm_source=google&utm_medium=cpc&utm_campaign=x' });
+    w.Cardetail1Revenue.track('page_view', { page_type: 'hub' });
+    const sent = sentEvents(fetches);
+    assert.equal(sent[0].event, 'page_view');
+    assert.equal(sent[0].properties.utm_campaign, 'x');
+    assert.equal(sent[0].anonymous_session_id, w.sessionStorage.getItem('cd1_rev_session'));
+  });
+
+  it('withdrawing Analytics drops queued behavioral events but keeps essential ones', () => {
+    const { w } = boot({ consent: record({ analytics: true }) });
+    w.fetch = () => new Promise(() => {}); // keep everything pending
+    w.Cardetail1Revenue.track('page_view', { page_type: 'hub' });
+    w.Cardetail1Revenue.track('booking_submitted', { booking_reference: 'CD1-1' });
+    w.Cardetail1Consent.saveConsent({ analytics: false, marketing: false });
+    const queued = Object.values(JSON.parse(w.sessionStorage.getItem('cd1_rev_delivery_v2') || w.localStorage.getItem('cd1_rev_delivery_v2')).events).map((e) => e.eventName);
+    assert.deepEqual(queued, ['booking_submitted']);
+  });
+});
+
+describe('Global Privacy Control', () => {
+  it('keeps Marketing off, says so, and the stored choice comes back without the signal', () => {
+    const on = boot({ consent: record({ analytics: true, marketing: true }), gpc: true });
+    const c = on.w.Cardetail1Consent.getConsent();
+    assert.deepEqual([c.analytics, c.marketing, c.gpc, c.marketingBlockedByGpc], [true, false, true, true]);
+    on.w.Cardetail1Consent.openPreferences();
+    assert.match(on.w.document.getElementById('cd1-consent-banner').textContent, /Global Privacy Control signal, so Marketing stays off/);
+    const off = boot({ consent: record({ analytics: true, marketing: true }) });
+    assert.equal(off.w.Cardetail1Consent.getConsent().marketing, true);
+  });
+
+  it('loads no Google Ads tag and sends no Ads pings, and no click IDs reach the booking', () => {
+    const { w } = boot({ consent: record({ analytics: true, marketing: true }), gpc: true, url: `https://cardetail1.com/hudson-county-hub?gclid=${GCLID}&utm_source=google` });
+    w.Cardetail1Revenue.initAdapters();
+    const srcs = [...w.document.querySelectorAll('script[src]')].map((s) => s.src);
+    assert.ok(!srcs.some((s) => /gtag\/js\?id=AW-/.test(s)), srcs.join(' '));
+    assert.equal(w.Cardetail1Revenue.trackGoogleAdsBookingConversion({ ok: true, bookingCreated: true, transaction_id: 'bk_gpc', approvedFinalAmount: 250 }), false);
+    assert.equal((w.dataLayer || []).filter((x) => x && x[0] === 'event' && x[1] === 'conversion').length, 0);
+    w.Cardetail1Revenue.captureAttribution();
+    const snap = w.Cardetail1Revenue.getBookingAttribution();
+    assert.equal(snap.gclid, null);
+    assert.equal(snap.consent.gpc, true);
+    assert.equal(snap.consent.marketing, false);
+    assert.equal(attr.sanitizeBookingAttribution(snap, { now: new Date() }).gclid, null);
+  });
+});
+
+describe('withdrawal and expiry survive reloads', () => {
+  const COOKIES = ['_gcl_au=1.1.1', '_ga=GA1.1.2'];
+
+  it('after withdrawal, a reloaded page keeps identifiers gone and the choice respected', () => {
+    const first = boot({ consent: record({ analytics: true, marketing: true }), cookies: COOKIES });
+    first.w.Cardetail1Consent.saveConsent({ analytics: false, marketing: false });
+    const state = first.persist();
+    // Third-party scripts could rewrite cookies before the next load.
+    state.cookies.push('_gcl_au=rewritten', '_ga=rewritten');
+    const second = boot({ carry: state });
+    const names = second.cookieNames();
+    assert.ok(!names.some((n) => /^(_gcl_|_ga)/.test(n)), names.join(','));
+    const c = second.w.Cardetail1Consent.getConsent();
+    assert.deepEqual([c.decided, c.analytics, c.marketing], [true, false, false]);
+    second.w.Cardetail1Consent.renderBanner();
+    assert.equal(second.w.document.getElementById('cd1-consent-banner'), null, 'no re-prompt after a valid choice');
+  });
+
+  it('an expired choice is enforced on reload: identifiers removed and the question asked again', () => {
+    const old = record({ analytics: true, marketing: true, updatedAt: new Date(Date.now() - 400 * DAY).toISOString() });
+    const { w, cookieNames } = boot({ consent: old, cookies: COOKIES });
+    assert.ok(!cookieNames().some((n) => /^(_gcl_|_ga)/.test(n)));
+    w.Cardetail1Consent.renderBanner();
+    assert.ok(w.document.getElementById('cd1-consent-banner'));
+  });
+});
+
+describe('checkout after rejecting optional tracking', () => {
+  afterEach(() => { delete globalThis.Cardetail1Revenue; });
+  const Review = require('../assets/booking-review-runtime.js');
+
+  it('the booking request is sent unchanged, essential events and the cookieless conversion still work', () => {
+    const fetches = [];
+    const { w } = boot({ consent: record(), fetches, url: `https://cardetail1.com/hudson-county-hub?gclid=${GCLID}&utm_source=google` });
+    assert.equal(w.Cardetail1Revenue.getBookingAttribution(), null);
+    globalThis.Cardetail1Revenue = w.Cardetail1Revenue;
+    const body = { id: 'draft', name: 'x' };
+    assert.equal(Review.withAdAttribution(body), body, 'no attribution added');
+    assert.equal(typeof w.Cardetail1Revenue.track('booking_submitted', { booking_reference: 'CD1-OK' }), 'string');
+    assert.equal(w.Cardetail1Revenue.trackGoogleAdsBookingConversion({ ok: true, bookingCreated: true, transaction_id: 'bk_ok', approvedFinalAmount: 250 }), true);
+    assert.ok(sentEvents(fetches).some((e) => e.event === 'booking_submitted'));
+  });
+});
+
+describe('automatic retention purge', () => {
+  const fn = require('../netlify/functions/attribution-retention-purge');
+  afterEach(() => fn.__test.setTestDeps(null));
+  const NOW = new Date('2026-12-03T15:00:00.000Z');
+  const oldRec = attr.sanitizeBookingAttribution({
+    gclid: GCLID, last_touch: { gclid: GCLID, utm_source: 'google', seen_at: '2026-07-01T00:00:00Z' }, consent: { marketing: true, version: V2 },
+  }, { now: new Date('2026-07-01T00:00:00Z') });
+
+  it('is inert unless capture or the retention gate is on', async () => {
+    let listed = 0;
+    fn.__test.setTestDeps({ env: {}, ignorePreview: true, io: { listBookings: async () => { listed += 1; return []; } } });
+    const r = JSON.parse((await fn.handler()).body);
+    assert.deepEqual([r.skipped, r.reason, listed], [true, 'disabled', 0]);
+  });
+
+  it('deletes expired click IDs daily when capture is on, attribution only', async () => {
+    const store = { a: { id: 'a', bookingVersion: 4, adminNotes: 'keep', adAttribution: oldRec } };
+    fn.__test.setTestDeps({
+      env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' },
+      ignorePreview: true,
+      now: NOW,
+      io: {
+        listBookings: async () => Object.values(store),
+        getBookingRecord: async (id) => ({ exists: true, raw: JSON.parse(JSON.stringify(store[id])) }),
+        commitBooking: async ({ bookingId, expectedBookingVersion, nextAggregate, syncSlots }) => {
+          assert.equal(syncSlots, false);
+          if (store[bookingId].bookingVersion !== expectedBookingVersion) return { ok: false, error: 'version_conflict' };
+          store[bookingId] = { ...nextAggregate, bookingVersion: expectedBookingVersion + 1 };
+          return { ok: true };
+        },
+      },
+    });
+    const r = JSON.parse((await fn.handler()).body);
+    assert.equal(r.purged, 1);
+    assert.equal(store.a.adAttribution.gclid, null);
+    assert.equal(store.a.adminNotes, 'keep');
+    const toml = read('netlify.toml');
+    assert.match(toml, /\[functions\."attribution-retention-purge"\]\s+schedule = "17 9 \* \* \*"/);
+  });
+});
+
+describe('visit id without Analytics', () => {
+  it('removes a stored visit id on load and never stores a new one', () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://cardetail1.com/', runScripts: 'outside-only' });
+    const w = dom.window;
+    w.fetch = () => Promise.resolve({ ok: true, status: 200, headers: { get() { return null; } }, json: async () => ({}) });
+    w.sessionStorage.setItem('cd1_rev_session', 'sess_old');
+    w.localStorage.setItem('cd1_rev_attr', JSON.stringify({ utm_source: 'google' }));
+    w.localStorage.setItem('cd1_consent_v1', JSON.stringify(record()));
+    w.eval(read('assets/consent-manager.js'));
+    w.eval(read('assets/revenue-events.js'));
+    assert.equal(w.sessionStorage.getItem('cd1_rev_session'), null);
+    assert.equal(w.localStorage.getItem('cd1_rev_attr'), null);
+    const id = w.Cardetail1Revenue.getSessionId();
+    assert.match(id, /^sess_ess_/);
+    assert.equal(w.sessionStorage.getItem('cd1_rev_session'), null);
   });
 });

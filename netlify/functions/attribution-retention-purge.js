@@ -1,0 +1,46 @@
+// Daily retention job: removes advertising click IDs from bookings captured
+// more than 120 days ago (Privacy Policy, section 7). Inert unless
+// CD1_AD_ATTRIBUTION_CAPTURE=on or CD1_AD_ATTRIBUTION_RETENTION_PURGE=on: it
+// then returns at once without reading anything. Preview deploys never write.
+// Changes only booking.adAttribution; never confirms, charges or notifies.
+
+'use strict';
+
+const { sharedPreviewContext } = require('../lib/preview-write-guard');
+const { retentionPurgeEnabled, runAttributionRetentionPurge } = require('../lib/attribution-retention');
+
+let deps = null;
+function setTestDeps(next) { deps = next || null; }
+
+function json(statusCode, payload) {
+  return {
+    statusCode,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    body: JSON.stringify(payload),
+  };
+}
+
+exports.handler = async () => {
+  const env = (deps && deps.env) || process.env;
+  if (!retentionPurgeEnabled(env)) return json(200, { ok: true, skipped: true, reason: 'disabled' });
+  if (!(deps && deps.ignorePreview) && sharedPreviewContext()) {
+    return json(200, { ok: true, skipped: true, reason: 'preview' });
+  }
+  try {
+    const repo = require('../lib/booking-repository');
+    const io = (deps && deps.io) || {
+      listBookings: async () => (await repo.listSubmittedBookings({ includeArchivedTest: true })).bookings,
+      getBookingRecord: (id) => repo.getBookingRecord(id),
+      commitBooking: (args) => repo.commitBooking(args),
+    };
+    const result = await runAttributionRetentionPurge(io, { now: deps && deps.now, limit: 200 });
+    console.log('[attribution-retention-purge]', { candidates: result.candidates, purged: result.purged, skipped: result.skipped.length });
+    return json(200, { ok: true, candidates: result.candidates, purged: result.purged, skipped: result.skipped.length });
+  } catch (err) {
+    console.warn('[attribution-retention-purge] failed', String(err && err.name || 'error'));
+    return json(503, { ok: false, reason: 'purge_failed' });
+  }
+};
+
+exports.config = { schedule: '17 9 * * *' };
+exports.__test = { setTestDeps };

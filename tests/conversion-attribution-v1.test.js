@@ -89,13 +89,14 @@ describe('capture: server sanitizer and consent at capture', () => {
     assert.equal(r.attributionClass, 'click_id');
   });
 
-  it('drops every click ID when Marketing consent is denied or missing', () => {
-    for (const consent of [{ analytics: true, marketing: false }, undefined, { marketing: 'true' }]) {
-      const r = stored({ consent });
-      assert.equal(r.gclid, null);
-      assert.equal(r.lastTouch.gclid, null);
-      assert.equal(r.consent.adUserData, 'denied');
-      assert.equal(r.attributionClass, 'utm');
+  it('drops every click ID without Marketing, and stores nothing without any consent', () => {
+    const r = stored({ consent: { analytics: true, marketing: false, version: '2026-12-privacy-v2' } });
+    assert.equal(r.gclid, null);
+    assert.equal(r.lastTouch.gclid, null);
+    assert.equal(r.consent.adUserData, 'denied');
+    assert.equal(r.attributionClass, 'utm');
+    for (const consent of [undefined, { marketing: 'true' }, { analytics: true }, { analytics: false, marketing: false, version: '2026-12-privacy-v2' }]) {
+      assert.equal(stored({ consent }), null, JSON.stringify(consent));
     }
   });
 
@@ -418,7 +419,7 @@ describe('Data Manager export safety', () => {
   });
 
   it('excludes consent denial, withdrawal and missing attribution', () => {
-    const denied = item({ ...DONE, id: 'bk_1', adAttribution: stored({ consent: { analytics: true, marketing: false } }) });
+    const denied = item({ ...DONE, id: 'bk_1', adAttribution: stored({ consent: { analytics: true, marketing: false, version: '2026-12-privacy-v2' } }) });
     const withdrawn = item({ ...DONE, id: 'bk_2', adAttribution: attr.recordConsentWithdrawal(stored(), { now: NOW }) });
     const none = item({ ...DONE, id: 'bk_3', adAttribution: null });
     const out = gx.buildDataManagerExport([denied, withdrawn, none], { now: NOW, ...WINDOW });
@@ -544,7 +545,7 @@ describe('admin attribution report', () => {
     // Same person (phone matches bk_click), paid through a UTM-only visit.
     booking({
       id: 'bk_utm', email: 'different@example.com',
-      adAttribution: stored({ consent: { analytics: true, marketing: false } }),
+      adAttribution: stored({ consent: { analytics: true, marketing: false, version: '2026-12-privacy-v2' } }),
       eventLog: [{ action: 'booking_confirmed', at: '2026-11-22T09:00:00.000Z' }],
       ledger: { approvedCents: 20000, entries: [settle('t', 20000, '2026-11-26T08:00:00.000Z')] },
     }),
