@@ -43,6 +43,12 @@ Verified on production 2026-12-03 (read-only, no choice made):
 | `ad_storage`, `ad_user_data`, `ad_personalization` | Marketing |
 | `analytics_storage` | Analytics |
 
+**ads_data_redaction (#450):** `gtag('set','ads_data_redaction',true)` is set after the denied default and before any `config`, and re-asserted on every consent sync. Verified 2026-12-04 with the real tag on a test page under default-denied consent: gclid/gbraid/wbraid are sent as `0` in their own parameters, in the page URL (`dl`) and in the referrer (`dr`).
+
+**Privacy requests:** access, correction and deletion via admin@cardetail1.com (Google Workspace mailbox, verified active 2026-12-04) or (551) 389-3986, with a 45-day response and legal retention exceptions.
+
+**Google tag (AW-11321647982):** the served config still had automatic user-provided data collection ON on 2026-12-04 (`isAutoEnabled`, `autoEmailEnabled` and `autoPhoneEnabled` all true) although both Enhanced Conversions are OFF in Ads. The owner must turn off "Include user-provided data from your website" in the Google tag admin. Verify by re-fetching gtag/js and checking for `vtp_isAutoEnabled":false`.
+
 ## Withdrawal and identifier removal
 
 Whenever a category is not granted (withdrawal, decline, expiry, v1 migration), on every page load and on every change:

@@ -93,7 +93,8 @@ describe('public transactional SMS consent surface', () => {
   });
 
   it('Privacy Policy distinguishes service-provider processing from marketing sharing', () => {
-    assert.match(privacy, /Mobile information and SMS opt-in data or consent are not shared with third parties or affiliates for their own marketing or promotional purposes/i);
+    assert.match(privacy, /No mobile information will be shared with third parties or affiliates for marketing, promotional or advertising purposes/i);
+    assert.match(privacy, /Text messaging originator opt-in data and consent will not be shared with any third parties/i);
     assert.match(privacy, /including Twilio, only as needed to operate, transmit, secure, and support the messaging program/i);
     assert.match(privacy, /server-generated timestamp, the consent text version, and the opt-in source or method/i);
     assert.match(privacy, /replying <strong>STOP<\/strong>/i);
