@@ -6,7 +6,7 @@
 |----------|----------|--------------|
 | **Necessary** | Booking, security, payment init, the consent record, and **essential** first-party events only (`ESSENTIAL_EVENTS` in `revenue-events.js`: booking submit/attempt/success/failure/error, setup intent, payment method saved, quote/fleet quote, lead created, slot unavailable). Without Analytics they carry only `ESSENTIAL_PROPS` (booking reference, step, error/failure code, package/category, value) and an in-memory per-page id; no campaign/referrer data, nothing stored | Always on |
 | **Analytics** | Behavioral first-party events (page views, steps, clicks, chat, interest signals) with the per-tab session id and campaign/referrer properties; storing campaign data in `cd1_rev_attr` and on the booking (`adAttribution` without click IDs); GA4 (`G-FBJ6NLD5GJ`, id served by `analytics-public-config`); GTM and Microsoft Clarity only if `CD1_GTM_CONTAINER_ID` / `CD1_CLARITY_PROJECT_ID` are configured (neither is configured today) | Opt-in |
-| **Marketing** | Google Ads tag `AW-11321647982` cookies and ad personalization; storing ad click IDs (gclid/gbraid/wbraid) in the browser and with a booking; offline conversion reporting (Booking confirmed / Service paid); enhanced conversions (Google-side hashing of contact fields, only with `ad_user_data` granted) | Opt-in |
+| **Marketing** | Google Ads tag `AW-11321647982` cookies and ad personalization; storing ad click IDs (gclid/gbraid/wbraid) in the browser and with a booking; offline conversion reporting (Booking confirmed / Service paid); enhanced conversions **email only** (currently OFF in Google Ads; never phone or address) | Opt-in |
 
 ## Banner and consent record
 
@@ -117,4 +117,5 @@ Get a legal review before:
 ## Open owner decisions
 
 - **First-party telemetry** is split (PR #448 final review): only essential events run without consent. Behavioral events and campaign attribution need Analytics, so funnel and RevOps reports now cover consenting visitors only.
-- **Enhanced conversions** are active in the Google Ads account. The site never sends `user_data` itself. Confirm in Ads whether automatic detection is on.
+- **Enhanced conversions: email only, currently OFF (2026-12-04).** Both "Enhanced conversions" (web) and "Enhanced conversions for leads" were switched off in Google Ads (Goals > Conversion settings), because the Google tag method used automatic detection, which also collects phone numbers and cannot be limited to email. Phone numbers stay covered by the SMS non-sharing promise (A2P/10DLC) and are never sent for advertising. Re-enabling requires: (1) the Google tag's "Include user-provided data" set to manual/code, not automatic; (2) site code that sets `user_data` with the email only, under Marketing consent and never with GPC; (3) a policy update removing "Not in use yet". Owner to confirm in the Google tag admin that "Include user-provided data from your website" is off.
+- **Retention purge:** set `CD1_AD_ATTRIBUTION_RETENTION_PURGE=on` (production, functions scope) before the release of master that ships `attribution-retention-purge`, and never remove it.

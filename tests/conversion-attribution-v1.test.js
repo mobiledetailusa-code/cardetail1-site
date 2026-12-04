@@ -363,7 +363,7 @@ describe('normalization and hashing', () => {
     assert.equal(gx.normalizePhoneE164('389-3986'), null);
     assert.equal(gx.hashPhone('551.389.3986'), sha('+15513893986'));
     const rec = gx.buildConversionRecord({ phone: '(551) 389-3986', email: ' J.Doe@Gmail.com ' });
-    assert.equal(rec.hashedPhone, sha('+15513893986'));
+    assert.equal(rec.hashedPhone, null, 'phone numbers are never exported for advertising');
     assert.equal(rec.hashedEmail, sha('jdoe@gmail.com'));
   });
 
