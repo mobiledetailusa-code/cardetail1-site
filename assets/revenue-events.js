@@ -851,6 +851,11 @@
       });
       global.__cd1GtagConsentDefaulted = true;
     }
+    // Privacy V2 (#450): while ad_storage is denied, Google tags redact ad click
+    // identifiers (gclid/gbraid/wbraid) from the requests they send. Set before
+    // any config/event and re-asserted on every consent sync; it has no effect
+    // once Marketing (ad_storage) is granted.
+    global.gtag('set', 'ads_data_redaction', true);
     var marketing = !!(consent && consent.marketing);
     var analytics = !!(consent && consent.analytics);
     global.gtag('consent', 'update', {

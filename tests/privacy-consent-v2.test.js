@@ -353,13 +353,19 @@ describe('Privacy Policy disclosures', () => {
       /We do not sell personal information/, /data-cd1-open-privacy-choices/,
       /cookieless measurement pings/, /IP address, browser type, the page address and the time/, /Global Privacy Control/,
       /Providers in use today:<\/strong> Google Analytics 4/, /Not in use today:<\/strong> Google Tag Manager and Microsoft Clarity/,
-      /<em>Not in use yet:<\/em>/, /automated daily process then deletes them/,
+      /<em>Not in use yet:<\/em>/, /An automated process runs every day and deletes them/,
       /Necessary \(always on\)\.<\/strong>[^<]*essential service events[^<]*do not include campaign or referral information/,
     ]) assert.match(html, re);
   });
 
   it('keeps the SMS disclosures and loads no tracking tags', () => {
-    assert.match(html, /Mobile information and SMS opt-in data or consent are not shared with third parties or affiliates for their own marketing or promotional purposes/);
+    assert.match(html, /No mobile information will be shared with third parties or affiliates for marketing, promotional or advertising purposes, including advertising measurement/);
+    assert.match(html, /Text messaging originator opt-in data and consent will not be shared with any third parties/);
+    assert.match(html, /mailto:admin@cardetail1\.com/);
+    assert.match(html, /access to, correction of, or deletion of your personal information/);
+    assert.match(html, /deletes them within about 24 hours after the 120 days end/);
+    assert.match(html, /advertising click identifier in the page address or referring address is removed \(redacted\)/);
+    assert.doesNotMatch(html, /no click identifier, but/);
     assert.match(html, /<script src="assets\/consent-manager\.js"><\/script>/);
     assert.doesNotMatch(html, /revenue-events\.js|googletagmanager|clarity\.ms|gtag\(/);
   });
@@ -536,5 +542,43 @@ describe('visit id without Analytics', () => {
     const id = w.Cardetail1Revenue.getSessionId();
     assert.match(id, /^sess_ess_/);
     assert.equal(w.sessionStorage.getItem('cd1_rev_session'), null);
+  });
+});
+
+describe('ads_data_redaction (PR #450)', () => {
+  const calls = (w) => (w.dataLayer || []).map((x) => Array.from(x));
+  const redactIdx = (c) => c.map((x, i) => (x[0] === 'set' && x[1] === 'ads_data_redaction' && x[2] === true ? i : -1)).filter((i) => i >= 0);
+  const firstConfig = (c) => c.findIndex((x) => x[0] === 'config');
+
+  it('is set before the Google tag config on initial denial', () => {
+    const { w } = boot({ url: `https://cardetail1.com/hudson-county-hub?gclid=${GCLID}` });
+    w.Cardetail1Revenue.initAdapters();
+    const c = calls(w);
+    const r = redactIdx(c);
+    assert.ok(r.length >= 1, 'redaction set');
+    assert.ok(firstConfig(c) > r[0], 'redaction precedes config');
+    assert.ok(c.findIndex((x) => x[0] === 'consent' && x[1] === 'default') < r[0], 'after the denied default');
+  });
+
+  it('is re-asserted on acceptance, withdrawal and after a reload', () => {
+    const first = boot();
+    first.w.Cardetail1Revenue.initAdapters();
+    const before = redactIdx(calls(first.w)).length;
+    first.w.Cardetail1Consent.saveConsent({ analytics: true, marketing: true });
+    first.w.Cardetail1Consent.saveConsent({ analytics: false, marketing: false });
+    assert.ok(redactIdx(calls(first.w)).length >= before + 2, 'set again on each consent change');
+    const second = boot({ carry: first.persist() });
+    second.w.Cardetail1Revenue.initAdapters();
+    const c = calls(second.w);
+    assert.ok(redactIdx(c).length >= 1 && firstConfig(c) > redactIdx(c)[0], 'reload: redaction precedes config');
+  });
+
+  it('with GPC the Ads tag is not loaded and redaction still applies to any gtag use', () => {
+    const { w } = boot({ consent: record({ analytics: true, marketing: true }), gpc: true });
+    w.Cardetail1Revenue.initAdapters();
+    const srcs = [...w.document.querySelectorAll('script[src]')].map((s) => s.src);
+    assert.ok(!srcs.some((s) => /id=AW-/.test(s)));
+    const c = calls(w);
+    if (c.some((x) => x[0] === 'config')) assert.ok(redactIdx(c).length >= 1 && firstConfig(c) > redactIdx(c)[0]);
   });
 });
