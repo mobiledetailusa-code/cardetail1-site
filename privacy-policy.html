@@ -38,6 +38,7 @@
   strong{color:var(--white)}a{color:var(--blue)}
   .notice{background:rgba(77,163,255,.07);border:1px solid rgba(77,163,255,.2);border-radius:10px;padding:14px 18px;margin-bottom:24px;font-size:13px;color:var(--mu);line-height:1.6}
   .foot{color:var(--mu);font-size:12.5px;margin-top:24px;text-align:center}.foot a{text-decoration:none}
+  .choices-btn{min-height:40px;padding:8px 14px;border-radius:8px;border:1px solid rgba(77,163,255,.5);background:transparent;color:#4da3ff;font:inherit;font-weight:600;cursor:pointer;margin-right:6px}
 </style>
 <link rel="stylesheet" href="assets/public-surface.css">
 </head>
@@ -50,16 +51,17 @@
 
     <h1>PRIVACY<br>POLICY</h1>
     <div class="sub">Cardetail1 is a registered DBA of Detailing Zone L.L.C.</div>
-    <div class="version">Policy version: 2026-08-sms-v2 · Last updated: August 28, 2026</div>
+    <div class="version">Policy version: 2026-12-privacy-v2 · Last updated: December 3, 2026</div>
 
     <div class="notice">
-      This policy explains how Cardetail1, a registered DBA of Detailing Zone L.L.C., handles information used for booking and service communications, including the optional Cardetail1 transactional SMS program.
+      This policy explains how Cardetail1, a registered DBA of Detailing Zone L.L.C., handles information used for booking and service communications, including the optional Cardetail1 transactional SMS program, and how our website uses analytics and advertising measurement. You can change your website privacy choices at any time with <a href="#privacy-choices" data-cd1-open-privacy-choices>Privacy choices</a>.
     </div>
 
     <section class="card">
       <h2>1. Information We Collect</h2>
       <p>We collect information you provide when requesting or managing service, such as your name, email address, mobile phone number, service address, vehicle and service details, scheduling preferences, access notes, and communications with us. If you use the first-visit welcome offer, we store the email address you submit so we can confirm the offer and apply it at booking.</p>
       <p>We also record booking and service status, consent choices, and limited technical information needed to operate, secure, and troubleshoot our website and customer tools. Payment card details are processed by Stripe; Cardetail1 does not store raw card numbers or CVV.</p>
+      <p>When you use our website we also collect information about the visit: pages viewed, booking steps reached, errors, device and browser type, with Analytics or Marketing consent the website or ad campaign that referred you (for example campaign tags in the link), and, only with Marketing consent, the advertising click identifier added by Google Ads to the link you clicked. Section 5 explains each category and your choices.</p>
       <p>Service photos are kept for documentation and quality. They are not used in public marketing without the customer's consent.</p>
     </section>
 
@@ -71,6 +73,8 @@
         <li>Maintain customer-facing booking history, prevent fraud or misuse, and meet operational and legal obligations.</li>
         <li>Send transactional SMS only when the customer has expressly opted in to that program.</li>
         <li>Send a first-visit welcome-offer confirmation to the email address you submit in the on-site offer, and optional promotional emails only when you consent.</li>
+        <li>Understand and improve how our website and booking flow work.</li>
+        <li>With your Marketing consent, measure which Google Ads lead to booking requests, confirmed appointments and paid services, so we spend less on ads that do not work.</li>
       </ul>
     </section>
 
@@ -87,26 +91,52 @@
       <p>We may provide mobile phone and message data to service providers, including Twilio, only as needed to operate, transmit, secure, and support the messaging program. Those providers process the information on our behalf; this service-provider processing is not permission for their own marketing.</p>
     </section>
 
+    <section class="card" id="cookies-analytics-advertising">
+      <h2>5. Cookies, Analytics &amp; Advertising</h2>
+      <p>Our website asks for your choice the first time you visit. Analytics and Marketing are optional, off until you accept them, and you can change your choice at any time with Privacy choices. Your choice is stored in your browser and asked again after 12 months or when we change what a category covers.</p>
+      <p><strong>Necessary (always on).</strong> Browser storage that runs booking, payments and security, and remembers your privacy choice. We also record essential service events: a booking request was submitted, failed or hit an error; a payment step or quote request happened. These records hold only what we need to run and fix booking and payments (such as a booking reference, the step and an error code) with a random identifier that is not stored in your browser. They do not include campaign or referral information.</p>
+      <p><strong>Analytics (optional).</strong> With Analytics we record how the site is used: pages and booking steps viewed, the campaign tags and referring website of the link that brought you, and a random visit identifier kept in your browser for the current tab. We may save those campaign tags with your booking request to learn which campaigns bring bookings. With Analytics we also load <strong>Google Analytics 4</strong>, which sets cookies (such as <code>_ga</code>) on our domain.</p>
+      <p><strong>Marketing (optional).</strong> With Marketing, Google Ads may set advertising cookies (such as <code>_gcl_au</code>) to measure which ads lead to bookings, and may use this for ad personalization, for example to show our ads to people who visited the site. Marketing also covers:</p>
+      <ul>
+        <li>Keeping the advertising click identifier from the Google ad you clicked (gclid, gbraid or wbraid) in your browser for up to 90 days after the click.</li>
+        <li>Saving that click identifier and the campaign tags with your booking request, and later telling Google Ads, with that identifier and a booking reference, that the booking was confirmed or the service was paid, with its value (offline conversion import). We never send your name, email, phone or address in that report. <em>Not in use yet:</em> we do not currently save click identifiers with bookings or send these reports; this policy will be updated before we start.</li>
+        <li>Enhanced conversions: Google may use contact details typed on our booking page, in hashed (encoded) form, to match a booking to an ad click. Google does this only when ad user data is granted.</li>
+      </ul>
+      <p><strong>Google Ads tag before or without Marketing consent.</strong> We use the Google Ads tag with Google Consent Mode on our booking pages. Without Marketing consent, the tag still loads and sends Google cookieless measurement pings: for example when a page loads and when a booking request is submitted (with the booking value and a booking reference). These pings carry no advertising cookies and no click identifier, but like any web request they include technical information such as your IP address, browser type, the page address and the time, and they tell Google that consent was not given. Google may use them, in aggregate, to estimate how many conversions its ads produced. If your browser sends a <strong>Global Privacy Control</strong> signal, we treat it as an opt-out of advertising: Marketing stays off and the Google Ads tag is not loaded at all, so these pings are not sent.</p>
+      <p><strong>Withdrawal.</strong> If you decline or withdraw Analytics, we delete Google Analytics cookies, stop sending analytics events and remove stored campaign data from your browser. If you decline or withdraw Marketing, we delete Google advertising cookies and stored click identifiers from your browser, stop saving click identifiers with bookings, and do not report your bookings to Google Ads with a click identifier. This happens on the current page and again on every page you open. Google’s use of data is described at <a href="https://policies.google.com/technologies/partner-sites" rel="noopener">How Google uses information from sites that use its services</a>.</p>
+      <p><strong>Providers in use today:</strong> Google Analytics 4 (Analytics) and Google Ads (Marketing and the cookieless pings above). <strong>Not in use today:</strong> Google Tag Manager and Microsoft Clarity. Our site can load them only with Analytics consent, and we will update this policy before enabling either.</p>
+      <p>We do not sell personal information. We do not share your contact details with advertisers.</p>
+    </section>
+
     <section class="card">
-      <h2>5. Service Providers &amp; Required Disclosures</h2>
-      <p>We use service providers to host the website and booking records, deliver email and SMS, process payments, and support security and operations. Depending on the service, these providers may include Netlify, database and infrastructure providers, Resend, Twilio, and Stripe. We disclose only the information reasonably needed for the provider’s role.</p>
+      <h2>6. Service Providers &amp; Required Disclosures</h2>
+      <p>We use service providers to host the website and booking records, deliver email and SMS, process payments, measure website use and advertising, and support security and operations. Depending on the service, these providers may include Netlify, database and infrastructure providers, Resend, Twilio, Stripe, and Google (Google Analytics and Google Ads). Microsoft Clarity is not in use today (see section 5). We disclose only the information reasonably needed for the provider’s role.</p>
       <p>We may also disclose information when required by law, to protect customers or the public, or to investigate abuse, fraud, or security issues.</p>
     </section>
 
     <section class="card">
-      <h2>6. Retention &amp; Security</h2>
+      <h2>7. Retention &amp; Security</h2>
       <p>We retain booking, communication, consent, and opt-out records for as long as reasonably needed to provide service, document consent or withdrawal, resolve disputes, maintain security, and meet legal obligations. Retention may vary by record and operational need.</p>
+      <ul>
+        <li>Advertising click identifiers in your browser: up to 90 days after the ad click.</li>
+        <li>Advertising click identifiers saved with a booking: up to 120 days after the booking request; an automated daily process then deletes them. Campaign tags (such as the campaign name) may be kept with the booking record.</li>
+        <li>Your website privacy choice: 12 months, then we ask again.</li>
+        <li>Campaign data in your browser without Analytics or Marketing consent: none; it is deleted.</li>
+      </ul>
       <p>We use reasonable administrative, technical, and organizational safeguards. No online system can guarantee absolute security.</p>
     </section>
 
-    <section class="card">
-      <h2>7. Choices &amp; Contact</h2>
-      <p>You may book without agreeing to SMS. You may also contact us to ask about or correct your customer information, subject to identity verification and applicable recordkeeping requirements.</p>
+    <section class="card" id="privacy-choices">
+      <h2>8. Choices &amp; Contact</h2>
+      <p><button type="button" data-cd1-open-privacy-choices class="choices-btn">Privacy choices</button> Open your website privacy choices to accept, decline or withdraw Analytics and Marketing. A <strong>Privacy choices</strong> link is also at the bottom of our booking pages. Your browser settings can also block or delete cookies.</p>
+      <p>You may book without agreeing to SMS, Analytics or Marketing. You may also contact us to ask about or correct your customer information, or to remove advertising click identifiers saved with your booking, subject to identity verification and applicable recordkeeping requirements.</p>
       <p>Questions about this policy or the SMS program: call or text <a href="tel:+15513893986">(551) 389-3986</a>. See also our <a href="/terms-conditions">Terms &amp; Conditions</a>.</p>
     </section>
 
     <div class="foot">Cardetail1 is a registered DBA of Detailing Zone L.L.C.<br><a href="/">Book a service</a> &nbsp;·&nbsp; <a href="/terms-conditions">Terms &amp; Conditions</a></div>
   </main>
   <script src="assets/back-to-top.js" defer></script>
+  <!-- Privacy choices only: this page loads no analytics or advertising tags. -->
+  <script src="assets/consent-manager.js"></script>
 </body>
 </html>

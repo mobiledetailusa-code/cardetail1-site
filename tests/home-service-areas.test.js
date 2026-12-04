@@ -193,6 +193,8 @@ test('no Netlify Function files changed in this scope', () => {
     'netlify/functions/garage-plan-submit.js',
     'netlify/functions/revenue-admin.js',
     'netlify/functions/admin-ads-attribution.js',
+    'netlify/functions/attribution-retention-purge.js',
+    'netlify/lib/attribution-retention.js',
     'netlify/lib/ad-attribution.js',
     'netlify/lib/ad-attribution-report.js',
     'netlify/lib/commercial-events.js',

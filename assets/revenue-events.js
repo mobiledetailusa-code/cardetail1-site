@@ -59,6 +59,52 @@
     weekend_selected: 1, funnel_step: 1, failure_code: 1, service_category: 1,
   };
 
+  // Privacy V2: first-party events are split by purpose.
+  // Essential events keep booking, payment, security and error handling working
+  // and are sent whatever the consent, with operational properties only and an
+  // in-memory id (nothing stored, no campaign or referrer data). Every other
+  // event is behavioral analytics and is sent only with Analytics consent.
+  var ESSENTIAL_EVENTS = {
+    booking_submitted: 1, booking_submit_attempted: 1, booking_submit_succeeded: 1,
+    booking_submit_failed: 1, booking_error: 1, setup_intent_started: 1,
+    payment_method_saved: 1, quote_requested: 1, fleet_quote_requested: 1,
+    lead_created: 1, selected_slot_unavailable: 1,
+  };
+  var ESSENTIAL_PROPS = {
+    event_id: 1, anonymous_session_id: 1, timestamp: 1, source_page: 1,
+    booking_reference: 1, booking_step: 1, error_code: 1, failure_code: 1,
+    event_origin: 1, funnel_step: 1, package_id: 1, category: 1,
+    service_category: 1, vehicle_type: 1, estimated_value: 1, currency: 1,
+  };
+
+  function gpcActive() {
+    try { return !!(global.navigator && global.navigator.globalPrivacyControl === true); }
+    catch (e) { return false; }
+  }
+
+  /** Effective consent. Global Privacy Control always turns advertising off. */
+  function currentConsent() {
+    var c = null;
+    try {
+      c = global.Cardetail1Consent && global.Cardetail1Consent.getConsent
+        ? global.Cardetail1Consent.getConsent() : null;
+    } catch (e) { c = null; }
+    var gpc = gpcActive();
+    return {
+      analytics: !!(c && c.analytics === true),
+      marketing: !!(c && c.marketing === true) && !gpc,
+      decided: !!(c && c.decided === true),
+      version: (c && c.version) || null,
+      gpc: gpc,
+    };
+  }
+
+  /** Campaign attribution (UTMs, referrer, landing page) needs a consent. */
+  function attributionAllowed() {
+    var c = currentConsent();
+    return c.analytics || c.marketing;
+  }
+
   // Booking request, approval, and completed service stay distinct custom events.
   // A persisted request is not a GA4 purchase and is not a captured payment.
   var GA4_MAP = {
@@ -83,6 +129,12 @@
   }
 
   function getSessionId() {
+    // The stored per-tab visit id is analytics; without Analytics consent an
+    // in-memory id is used and any stored one is removed.
+    if (!currentConsent().analytics) {
+      try { sessionStorage.removeItem(SESSION_KEY); } catch (eRm) { /* ignore */ }
+      return essentialSessionId();
+    }
     try {
       var s = sessionStorage.getItem(SESSION_KEY);
       if (s) return s;
@@ -131,19 +183,49 @@
   var CLICK_ID_KEYS = ['gclid', 'gbraid', 'wbraid', 'msclkid', 'fbclid'];
 
   function marketingAllowed() {
-    try {
-      var consent = global.Cardetail1Consent && global.Cardetail1Consent.getConsent
-        ? global.Cardetail1Consent.getConsent()
-        : null;
-      return !!(consent && consent.marketing);
-    } catch (e) {
-      return false;
-    }
+    return currentConsent().marketing;
   }
 
   function scrubClickIds(target) {
     if (!target || typeof target !== 'object') return;
     CLICK_ID_KEYS.forEach(function (key) { target[key] = null; });
+  }
+
+  // Privacy & Consent V2: ad click IDs are kept in this browser for at most 90
+  // days after the click that brought them. Older ones are removed on read.
+  var CLICK_ID_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+  function hasAnyClickId(target) {
+    if (!target || typeof target !== 'object') return false;
+    for (var i = 0; i < CLICK_ID_KEYS.length; i++) if (cleanAttr(target[CLICK_ID_KEYS[i]])) return true;
+    return false;
+  }
+
+  function clickIdsTimestamp(attr) {
+    // click_ids_at is stamped when a click ID arrives. Records written before it
+    // existed fall back to the touch that carried the click, then first visit.
+    var lt = attr && attr.last_touch;
+    var candidates = [attr && attr.click_ids_at, hasAnyClickId(lt) ? lt.seen_at : null, attr && attr.first_seen_at];
+    for (var i = 0; i < candidates.length; i++) {
+      var ms = Date.parse(candidates[i] || '');
+      if (isFinite(ms)) return ms;
+    }
+    return NaN;
+  }
+
+  /** Removes expired click IDs in place. Returns true when something was removed. */
+  function expireClickIds(attr, nowMsValue) {
+    if (!attr || typeof attr !== 'object') return false;
+    var present = hasAnyClickId(attr) || hasAnyClickId(attr.first_touch) || hasAnyClickId(attr.last_touch);
+    if (!present) return false;
+    var at = clickIdsTimestamp(attr);
+    if (isFinite(at) && nowMsValue - at <= CLICK_ID_MAX_AGE_MS) return false;
+    scrubClickIds(attr);
+    scrubClickIds(attr.first_touch);
+    scrubClickIds(attr.last_touch);
+    attr.click_ids_at = null;
+    attr.click_ids_expired_at = new Date(nowMsValue).toISOString();
+    return true;
   }
 
   // AI assistants. Identical to AI_ASSISTANTS in netlify/lib/ai-attribution.js
@@ -202,6 +284,11 @@
   }
 
   function captureAttribution() {
+    if (!attributionAllowed()) {
+      // No Analytics or Marketing consent: keep no campaign or click data.
+      try { localStorage.removeItem(ATTR_KEY); } catch (eRm) { /* ignore */ }
+      return {};
+    }
     try {
       var existing = null;
       try { existing = JSON.parse(localStorage.getItem(ATTR_KEY) || 'null'); } catch (eRead) { existing = null; }
@@ -226,14 +313,19 @@
       merged.landing_page = cleanAttr(existing.landing_page) || path;
       merged.first_seen_at = cleanAttr(existing.first_seen_at) || now;
       merged.last_seen_at = now;
+      // Expire before merging so a fresh click is never dropped with old ones.
+      expireClickIds(existing, Date.parse(now));
       if (marketingAllowed()) {
         merged.gclid = keepAttr(existing, 'gclid', q.gclid);
         merged.gbraid = keepAttr(existing, 'gbraid', q.gbraid);
         merged.wbraid = keepAttr(existing, 'wbraid', q.wbraid);
         merged.msclkid = keepAttr(existing, 'msclkid', q.msclkid);
         merged.fbclid = keepAttr(existing, 'fbclid', q.fbclid);
+        var newClick = !!(cleanAttr(q.gclid) || cleanAttr(q.gbraid) || cleanAttr(q.wbraid) || cleanAttr(q.msclkid) || cleanAttr(q.fbclid));
+        merged.click_ids_at = newClick ? now : (cleanAttr(existing.click_ids_at) || null);
       } else {
         scrubClickIds(merged);
+        merged.click_ids_at = null;
       }
 
       if (!existing.first_touch) {
@@ -302,12 +394,19 @@
       var stored = null;
       try { stored = JSON.parse(localStorage.getItem(ATTR_KEY) || 'null'); } catch (eRead) { stored = null; }
       if (!stored || typeof stored !== 'object') return null;
-      var consent = { analytics: false, marketing: false };
+      if (!attributionAllowed()) return null;
+      if (expireClickIds(stored, Date.now())) {
+        try { localStorage.setItem(ATTR_KEY, JSON.stringify(stored)); } catch (eWrite) { /* ignore */ }
+      }
+      var consent = { analytics: false, marketing: false, version: null };
       try {
         var c = global.Cardetail1Consent && global.Cardetail1Consent.getConsent
           ? global.Cardetail1Consent.getConsent() : null;
-        if (c) consent = { analytics: c.analytics === true, marketing: c.marketing === true };
-      } catch (eConsent) { consent = { analytics: false, marketing: false }; }
+        // Marketing counts only when it was given under the current consent
+        // version (getConsent() already withholds outdated Marketing).
+        var eff = currentConsent();
+        if (c) consent = { analytics: eff.analytics, marketing: eff.marketing && eff.decided, version: c.version || null, gpc: eff.gpc };
+      } catch (eConsent) { consent = { analytics: false, marketing: false, version: null, gpc: gpcActive() }; }
       var allowClick = consent.marketing === true;
       var touch = function (t) {
         if (!t || typeof t !== 'object') return null;
@@ -658,7 +757,27 @@
     safeLog('warn', '[revenue-events] client-terminal analytics event', state.events[eventId]);
   }
 
-  function enqueueFirstParty(eventName, eventId, props) {
+  // Without Analytics consent, essential events carry a random id that lives
+  // only in memory for this page view (nothing is written to storage).
+  function essentialSessionId() {
+    if (!global.__cd1EssentialSessionId) global.__cd1EssentialSessionId = 'sess_ess_' + uuid();
+    return global.__cd1EssentialSessionId;
+  }
+
+  function dropNonEssentialPending() {
+    var state = loadDeliveryState();
+    var changed = false;
+    Object.keys(state.events).forEach(function (id) {
+      var entry = state.events[id];
+      if (entry && isActive(entry) && !ESSENTIAL_EVENTS[entry.eventName]) {
+        delete state.events[id];
+        changed = true;
+      }
+    });
+    if (changed) saveDeliveryState(state);
+  }
+
+  function enqueueFirstParty(eventName, eventId, props, sessionIdOverride) {
     var state = loadDeliveryState();
     if (state.events[eventId]) return eventId;
     if (activeDeliveryCount(state) >= MAX_ACTIVE_EVENTS) {
@@ -677,7 +796,7 @@
       payload: {
         event: eventName,
         event_id: eventId,
-        anonymous_session_id: getSessionId(),
+        anonymous_session_id: sessionIdOverride || getSessionId(),
         properties: props,
       },
     };
@@ -762,6 +881,9 @@
 
   function initGoogleAds(consent) {
     if (!isProductionAdsHost()) return;
+    // Global Privacy Control: opt-out of advertising. The Ads tag is not loaded,
+    // so not even cookieless measurement pings are sent.
+    if (gpcActive()) return;
     var adsId = global.CD1_GOOGLE_ADS_ID || 'AW-11321647982';
     if (!adsId) return;
     // No default Page view conversion. The former Page view action
@@ -861,6 +983,7 @@
     try {
       // Prefer explicit booking send_to; fall back to legacy PURCHASE env name.
       if (!isProductionAdsHost()) return false;
+      if (gpcActive()) return false;
       var sendTo = global.CD1_GOOGLE_ADS_BOOKING_SEND_TO
         || global.CD1_GOOGLE_ADS_PURCHASE_SEND_TO
         || 'AW-11321647982/AAOmCJW9roAdEO7GypYq';
@@ -971,6 +1094,7 @@
    * Returns 'attributable' or 'cookieless'; throws if gtag is unusable.
    */
   function sendAdsLeadConversion(kind, sendTo, params) {
+    if (gpcActive()) throw new Error('gpc_opt_out');
     var consent = global.Cardetail1Consent
       ? global.Cardetail1Consent.getConsent()
       : { analytics: false, marketing: false };
@@ -1153,6 +1277,10 @@
       try {
         syncGtagConsentMode(ev && ev.detail ? ev.detail : (global.Cardetail1Consent && global.Cardetail1Consent.getConsent()));
         captureAttribution();
+        if (!currentConsent().analytics) {
+          dropNonEssentialPending();
+          try { sessionStorage.removeItem(SESSION_KEY); } catch (eRm) { /* ignore */ }
+        }
       } catch (e) { /* never block */ }
     });
   }
@@ -1201,6 +1329,23 @@
         return eventId;
       }
 
+      var consentNow = currentConsent();
+      if (!consentNow.analytics) {
+        // Behavioral analytics needs consent; essential events go out with
+        // operational properties only.
+        if (!ESSENTIAL_EVENTS[eventName]) return null;
+        var essential = {};
+        var essentialIn = sanitizeProps(Object.assign({}, properties || {}, {
+          event_id: eventId,
+          anonymous_session_id: essentialSessionId(),
+          timestamp: new Date().toISOString(),
+          source_page: global.location.pathname,
+        }));
+        Object.keys(essentialIn).forEach(function (k) { if (ESSENTIAL_PROPS[k]) essential[k] = essentialIn[k]; });
+        enqueueFirstParty(eventName, eventId, essential, essential.anonymous_session_id);
+        return eventId;
+      }
+
       var attr = captureAttribution();
       var first = attr.first_touch || {};
       var last = attr.last_touch || {};
@@ -1230,7 +1375,7 @@
 
       enqueueFirstParty(eventName, eventId, props);
 
-      var consent = global.Cardetail1Consent ? global.Cardetail1Consent.getConsent() : { analytics: false, marketing: false };
+      var consent = consentNow;
       if (consent.analytics) {
         pushDataLayer(eventName, props);
         pushGa4(eventName, props);
@@ -1324,6 +1469,14 @@
       maxAttempts: MAX_ATTEMPTS,
     },
   };
+  // Enforce on every load: no stored visit id or campaign data without consent.
+  if (!currentConsent().analytics) {
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (eRm) { /* ignore */ }
+    dropNonEssentialPending();
+  }
+  if (!attributionAllowed()) {
+    try { localStorage.removeItem(ATTR_KEY); } catch (eRm2) { /* ignore */ }
+  }
   resumePendingDeliveries();
   bindPhoneLinkClicks();
 

@@ -40,6 +40,11 @@
 [functions."request-expiry-sweep"]
   schedule = "*/15 * * * *"
 
+# Attribution retention: removes ad click IDs from bookings older than 120 days.
+# Inert unless CD1_AD_ATTRIBUTION_CAPTURE or CD1_AD_ATTRIBUTION_RETENTION_PURGE is on.
+[functions."attribution-retention-purge"]
+  schedule = "17 9 * * *"
+
 [dev]
   port = 8888
   publish = "."

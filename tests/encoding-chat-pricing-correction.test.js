@@ -242,6 +242,7 @@ test('Netlify Function changes since stabilization are limited to ai-chat pricin
     'netlify/functions/confirm-analytics-recovery.js',
     // Conversion Attribution V1: read-only admin report/export (default off).
     'netlify/functions/admin-ads-attribution.js',
+    'netlify/functions/attribution-retention-purge.js',
   ]);
   for (const file of files) {
     assert.ok(allowed.has(file), `unexpected Netlify Function diff: ${file}`);
