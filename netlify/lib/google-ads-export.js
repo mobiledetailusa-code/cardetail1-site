@@ -129,8 +129,10 @@ function buildConversionRecord(input) {
     orderId: input.orderId || input.opportunityId || input.leadId || null,
     consentAdUserData: input.consentAdUserData || 'DENIED',
     consentAdPersonalization: input.consentAdPersonalization || 'DENIED',
+    // Email only. Phone numbers are covered by the SMS non-sharing promise
+    // and are never sent to Google or any advertiser.
     hashedEmail: input.email ? hashEmail(input.email) : null,
-    hashedPhone: input.phone ? hashPhone(input.phone) : null,
+    hashedPhone: null,
     status: 'pending_upload',
     createdAt: new Date().toISOString(),
   };

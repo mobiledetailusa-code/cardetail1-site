@@ -348,6 +348,7 @@ describe('Privacy Policy disclosures', () => {
       /Google Analytics 4/, /Google Ads tag with Google Consent Mode/, /Microsoft Clarity/,
       /advertising click identifier/, /gclid, gbraid or wbraid/,
       /offline conversion import/, /enhanced conversions/i,
+      /Enhanced conversions \(email only\)/,/never send your phone number, address or other customer details/, /automatic detection of customer data on our pages is turned off/,
       /up to 90 days after the ad click/, /up to 120 days after the booking request/, /12 months/,
       /We do not sell personal information/, /data-cd1-open-privacy-choices/,
       /cookieless measurement pings/, /IP address, browser type, the page address and the time/, /Global Privacy Control/,
