@@ -1,7 +1,10 @@
 'use strict';
 
 /** One terms version for cash, card-at-service, and pay-online-later requests. */
-const TERMS_POLICY_VERSION = '2026-09-dba-booking-request';
+// Stamped on each booking when the customer accepts the Terms (draft and
+// finalize only). Stored records keep the version they were accepted under.
+// Previous: '2026-09-dba-booking-request' (Sep 22, 2026).
+const TERMS_POLICY_VERSION = '2026-12-price-approval';
 
 /**
  * Purpose-specific consent to charge the approved unpaid balance after the

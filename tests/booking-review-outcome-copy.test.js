@@ -151,3 +151,45 @@ describe('review step copy on every booking surface', () => {
     assert.match(runtimeSrc, /code: 'payment_preference_required'/);
   });
 });
+
+describe('Terms version 2026-12-price-approval', () => {
+  const { TERMS_POLICY_VERSION } = require('../netlify/lib/customer-policy');
+  const terms = read('terms-conditions.html');
+  const expectPage = read('mobile-detailing-what-to-expect.html');
+
+  it('the published Terms page names the version the server stamps and the real date', () => {
+    assert.equal(TERMS_POLICY_VERSION, '2026-12-price-approval');
+    assert.match(terms, /Policy version: 2026-12-price-approval · Last updated: December 5, 2026/);
+    assert.doesNotMatch(terms, /September 22, 2026/);
+  });
+
+  it('section 6 requires customer approval and handles a declined adjustment without a new fee', () => {
+    const s6 = terms.slice(terms.indexOf('6. Pricing &amp; Final Price'), terms.indexOf('id="welcome-offer"'));
+    assert.match(s6, /Any add-on, additional work, or price increase is explained before that work begins and is performed only with the customer's approval\./);
+    assert.match(s6, /performs the originally booked service when that is reasonably and safely feasible/);
+    assert.match(s6, /offer a revised scope or a new appointment, or cancel the appointment, under the Cancellation &amp; No-Show and Weather &amp; Rescheduling terms above/);
+    assert.match(s6, /Declining an adjustment does not by itself create a new fee\./);
+    assert.doesNotMatch(s6, /informed before proceeding/);
+    // The existing fee terms are unchanged (no new cancellation fee).
+    assert.match(terms, /up to 25% of the scheduled service amount or a minimum service\/travel fee/);
+    assert.match(terms, /No cancellation, no-show, or access fee is charged automatically\./);
+  });
+
+  it('the What to Expect page says the same thing', () => {
+    assert.match(expectPage, /We explain any add-on or price increase first and do it only with your approval\./);
+    assert.match(expectPage, /If you decline, we do the package you booked when that's reasonably and safely possible/);
+    assert.doesNotMatch(expectPage, /significant price change before we proceed/);
+  });
+
+  it('historical acceptance records keep their version: it is stamped only at draft and finalize', () => {
+    const submit = read('netlify/functions/submit-booking.js');
+    const stamps = submit.match(/policyVersion: TERMS_POLICY_VERSION/g) || [];
+    assert.equal(stamps.length, 2, 'policyVersion is written only when the customer accepts (draft + finalize)');
+    for (const rel of fs.readdirSync(path.join(ROOT, 'netlify/functions')).map((f) => 'netlify/functions/' + f).concat(
+      fs.readdirSync(path.join(ROOT, 'netlify/lib')).map((f) => 'netlify/lib/' + f),
+    )) {
+      if (!rel.endsWith('.js') || rel === 'netlify/functions/submit-booking.js') continue;
+      assert.doesNotMatch(read(rel), /policyVersion\s*:\s*TERMS_POLICY_VERSION/, `${rel} must not restamp the Terms version`);
+    }
+  });
+});
