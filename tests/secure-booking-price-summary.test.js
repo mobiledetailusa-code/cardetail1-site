@@ -184,7 +184,7 @@ describe('price presentation', () => {
   it('charged today stays visible with accurate no-charge copy', () => {
     assert.match(html, /<span class="bk-charged-label">Charged today<\/span>/);
     assert.match(html, /<span class="bk-charged-amt">\$0\.00<\/span>/);
-    assert.match(html, /No payment is collected when you submit this booking request\./);
+    assert.match(html, /Nothing is charged today\. You pay after the service is completed\./);
   });
 
   it('step 5 renders a local summary immediately on entry', () => {

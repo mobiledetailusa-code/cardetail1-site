@@ -148,7 +148,7 @@
         "id": "success-title",
         "selector": "#ok-title",
         "text": "Request received",
-        "why": "Final state names a request, never a confirmed appointment."
+        "why": "Static default names a request. The runtime switches to Appointment confirmed only when the server response says the appointment was confirmed."
       }
     ],
 
@@ -202,7 +202,7 @@
         "id": "no-payment-required",
         "anchor": ".bk-charged-copy",
         "match": "contains",
-        "texts": ["No payment is collected when you submit this booking request."],
+        "texts": ["Nothing is charged today. You pay after the service is completed."],
         "why": "Nothing is charged at request time, even when Pay online later requires a saved card."
       },
       {
@@ -240,8 +240,8 @@
         "id": "request-first-badge",
         "anchor": "#bs5 .pay-badge",
         "match": "exact",
-        "texts": ["✓ Request first · No charge today"],
-        "why": "Compact summary of request-first flow with no charge today."
+        "texts": ["✓ Nothing due today · Pay after service"],
+        "why": "Compact summary: nothing due today, payment after service. The zero amount itself stays in page markup, never in this manifest."
       },
       {
         "id": "charged-today-label",
@@ -254,36 +254,36 @@
         "id": "nothing-collected-today",
         "anchor": "p.bk-charged-copy",
         "match": "contains",
-        "texts": ["No payment is collected when you submit this booking request."],
+        "texts": ["Nothing is charged today. You pay after the service is completed."],
         "why": "Explicit statement that nothing is charged at request time."
       },
       {
         "id": "request-not-appointment",
         "anchor": "#bs5 > .bdesc",
         "match": "contains",
-        "texts": ["This sends a booking request"],
-        "why": "Booking-request vs confirmed-appointment semantics, stated on the review step."
+        "texts": ["A request is not an appointment until it is confirmed."],
+        "why": "Both outcomes are explained before submit; a request is not an appointment until it is confirmed."
       },
       {
         "id": "request-only-row",
         "anchor": "p.bk-charged-copy",
         "match": "contains",
-        "texts": ["No payment is collected when you submit this booking request."],
+        "texts": ["Nothing is charged today. You pay after the service is completed."],
         "why": "The review step states once that a standard request collects no payment. Ceramic deposit and prepay replace this sentence at runtime."
       },
       {
         "id": "submit-label",
         "anchor": "span.bl",
         "match": "contains",
-        "texts": ["Submit Booking Request"],
-        "why": "Request terminology at the moment of submission."
+        "texts": ["Request Appointment"],
+        "why": "The button names the outcome (an appointment request). The zero-today amount stays in page markup, never in this manifest."
       },
       {
         "id": "success-status-under-review",
         "anchor": "#bs6 .suc-card > .or:first-child > .ov",
         "match": "exact",
         "texts": ["Under Review"],
-        "why": "Post-submit status is explicitly under review, not confirmed."
+        "why": "Static default is under review. The runtime shows Confirmed only for a persisted confirmed appointment."
       },
       {
         "id": "booking-consent",
@@ -348,15 +348,15 @@
         "id": "sms-opt-in-review-desc",
         "anchor": "#bs5 > .bdesc",
         "match": "contains",
-        "texts": ["then contact you about confirmation."],
+        "texts": ["then contact you to confirm."],
         "why": "Review copy must qualify SMS as opt-in only; it must not promise a text to every customer."
       },
       {
         "id": "sms-opt-in-pending-review",
         "anchor": "#bs5 > .bdesc",
         "match": "contains",
-        "texts": ["we'll contact you after checking schedule, location, weather, and access. If you opted in for SMS, updates may be sent by text."],
-        "why": "The pending-review sentence must not treat SMS as the confirmation channel."
+        "texts": ["Otherwise your request stays under review: we'll check location, vehicle, access, and weather, then contact you to confirm. A request is not an appointment until it is confirmed. If you opted in for SMS, updates may be sent by text."],
+        "why": "The under-review sentence must not treat SMS as the confirmation channel."
       },
       {
         "id": "sms-opt-in-confirm-desc",

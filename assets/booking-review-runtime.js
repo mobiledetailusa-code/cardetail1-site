@@ -628,6 +628,31 @@
     if (err && !deployPreviewHost()) { err.textContent = ''; err.hidden = true; }
   }
 
+  /**
+   * The success screen states the PERSISTED outcome the server returned:
+   * Smart Auto-Confirmation may already have confirmed the appointment; every
+   * other request stays under review. Display only — it never decides.
+   */
+  function isConfirmedOutcome(b) {
+    b = b || {};
+    return String(b.appointmentStatus || '').trim().toLowerCase() === 'confirmed'
+      || String(b.status || '').trim().toLowerCase() === 'confirmed';
+  }
+
+  function paintOutcome(b) {
+    var confirmed = isConfirmedOutcome(b);
+    text('ok-title', confirmed ? 'Appointment confirmed' : 'Request received');
+    text('ok-badge', confirmed ? '✓ Your appointment is confirmed' : '✓ Your request was received');
+    text('ok-status', confirmed ? 'Confirmed' : 'Under Review');
+    return confirmed;
+  }
+
+  function outcomeSentence(confirmed) {
+    return confirmed
+      ? 'It is set for the date and arrival window shown below. You pay after the service is completed.'
+      : 'We\'ll review your request and notify you when the appointment is confirmed.';
+  }
+
   function showFallbackSuccess(payload) {
     var b = payload || {};
     var id = b.id || getST().bookingId || '';
@@ -642,8 +667,8 @@
         if (others[i] !== ok) others[i].classList.remove('on');
       }
     }
-    text('ok-title', 'Request received');
-    var sub = 'Your booking request was received.';
+    var confirmedFallback = paintOutcome(b);
+    var sub = confirmedFallback ? 'Your appointment is confirmed.' : 'Your booking request was received.';
     if (id) sub += ' Reference: ' + id + '.';
     sub += ' No payment was collected today.';
     text('ok-sub', sub);
@@ -695,16 +720,14 @@
       text('ok-date', formatDateLabel(b.preferredDate || val('f-date')) + ' · ' + formatArrival(b.preferredArrivalWindow || val('f-arrival-window'), b.preferredTime || val('f-time')));
       text('ok-ref', b.id || '—');
       text('ok-pay', preferenceLabel(b.paymentMethodPreference || b.paymentMethod || ST.payMethod) || '—');
-      text('ok-title', 'Request received');
-      var titleEl = root.document && root.document.getElementById('ok-title');
-      if (titleEl) titleEl.textContent = 'Request received';
+      var confirmed = paintOutcome(b);
       var subEl = root.document && root.document.getElementById('ok-sub');
       if (subEl) {
         var ref = b.id ? (' Booking reference: ' + b.id + '.') : '';
         var notify = b.notificationState && b.notificationState.status === 'failed'
           ? ' We could not send the confirmation email automatically — your booking is still saved and our team can resend your access link.'
           : '';
-        subEl.textContent = 'Your booking request was received.' + ref + ' No payment was collected today. We\'ll review your request and notify you when the appointment is confirmed. If you opted in for SMS, updates may be sent by text.' + notify;
+        subEl.textContent = (confirmed ? 'Your appointment is confirmed.' : 'Your booking request was received.') + ref + ' No payment was collected today. ' + outcomeSentence(confirmed) + ' If you opted in for SMS, updates may be sent by text.' + notify;
       }
       var em = root.document && root.document.getElementById('ok-email');
       if (em && typeof root.mailtoForBooking === 'function') em.href = root.mailtoForBooking(b);
@@ -1233,6 +1256,7 @@
     revealOnlineCardPanel: revealOnlineCardPanel,
     showSuccess: showSuccess,
     showFallbackSuccess: showFallbackSuccess,
+    isConfirmedOutcome: isConfirmedOutcome,
     classifyError: classifyError,
     notSubmittedMessage: notSubmittedMessage,
     isRetryableFinalizeCode: isRetryableFinalizeCode,

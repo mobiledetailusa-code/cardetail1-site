@@ -165,7 +165,7 @@ const requiredMarkers = [
   'CD1PowersportsCatalog.powersportsModelsByMake()',
   'CD1PowersportsBookingSafety.resolveAndApply',
   'selectRequestPaymentPreference',
-  'Submit Booking Request',
+  'Request Appointment</span>',
   'Request received',
   'id="pc-online"',
   'id="pc-onsite"',
