@@ -125,8 +125,11 @@ describe('review step copy on every booking surface', () => {
   for (const page of BOOKING_PAGES) {
     it(`${page} explains both outcomes, $0 today and approval before extra charges`, () => {
       const s5 = step5(read(page));
-      assert.match(s5, /your appointment can be confirmed right away, and the next screen will say so\./);
-      assert.match(s5, /your request stays under review/);
+      assert.match(s5, /some car requests that fit our schedule can be confirmed right away, and the next screen will say so\./);
+      assert.match(s5, /Others, including ceramic coatings and specialty vehicles, stay under review/);
+      // Smart Auto-Confirmation never confirms ceramic, RV, commercial or non-car
+      // categories, so the review copy must not promise instant confirmation broadly.
+      assert.doesNotMatch(s5, /if your date and arrival window fit our schedule, your appointment can be confirmed/);
       assert.match(s5, /A request is not an appointment until it is confirmed\./);
       assert.doesNotMatch(s5, /This request does not confirm an appointment/);
       assert.match(s5, /<span class="bk-charged-amt">\$0\.00<\/span>/);

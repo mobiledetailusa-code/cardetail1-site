@@ -355,7 +355,7 @@
         "id": "sms-opt-in-pending-review",
         "anchor": "#bs5 > .bdesc",
         "match": "contains",
-        "texts": ["Otherwise your request stays under review: we'll check location, vehicle, access, and weather, then contact you to confirm. A request is not an appointment until it is confirmed. If you opted in for SMS, updates may be sent by text."],
+        "texts": ["Others, including ceramic coatings and specialty vehicles, stay under review: we'll check location, vehicle, access, and weather, then contact you to confirm. A request is not an appointment until it is confirmed. If you opted in for SMS, updates may be sent by text."],
         "why": "The under-review sentence must not treat SMS as the confirmation channel."
       },
       {
