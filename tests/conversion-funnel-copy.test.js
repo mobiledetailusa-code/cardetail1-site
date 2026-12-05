@@ -50,7 +50,7 @@ test('the request-only contract keeps $0 today and requires a card only for card
     const html = read(page);
     assert.match(
       html,
-      /No payment is collected when you submit this booking request\./i,
+      /Nothing is charged today\. You pay after the service is completed\./i,
       `${page} lost the no-charge-today request copy`,
     );
     assert.match(
@@ -75,18 +75,18 @@ test('the request-only contract keeps $0 today and requires a card only for card
     );
     assert.match(
       html,
-      /this request does not confirm an appointment/i,
+      /A request is not an appointment until it is confirmed\./i,
       `${page} lost the "a request is not a confirmed appointment" policy bullet`,
     );
     // The pre-existing honest statements must survive.
     assert.match(html, /Charged today/, `${page} lost the charged-today row`);
-    assert.match(html, /No payment is collected when you submit this booking request\./, `${page} lost the no-charge request sentence`);
+    assert.match(html, /Nothing is charged today\. You pay after the service is completed\./, `${page} lost the no-charge request sentence`);
   }
 });
 
 test('terms and public copy agree that a request is not an appointment', () => {
   assert.match(read('terms-conditions.html'), /does not guarantee an appointment/i);
-  assert.match(read('index.html'), /This sends a booking request/);
+  assert.match(read('index.html'), /A request is not an appointment until it is confirmed\./);
 });
 
 // ── B. Water / power is planning info, not a prerequisite ─────────────────────

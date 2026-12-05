@@ -3824,7 +3824,7 @@ body.luxury-surface .hero h1{
             <div id="c-vehicle-cards"></div>
             <div id="c-travel-line"></div>
             <div id="c-offer-line"></div>
-            <div class="oc-note">Final price confirmed on-site. Add-ons are starting prices.</div>
+            <div class="oc-note" id="bk-price-note">Estimate for this vehicle. Add-ons are starting prices. Any add-on or price change is explained to you and needs your approval before we do the work.</div>
           </div>
           <div class="bk-financial-summary" id="bk-financial-summary" aria-live="polite">
             <div class="bk-fin-title">Estimated total</div>
@@ -3837,7 +3837,7 @@ body.luxury-surface .hero h1{
               <span class="bk-charged-label">Charged today</span>
               <span class="bk-charged-amt">$0.00</span>
             </div>
-            <p class="bk-charged-copy" id="bk-charged-copy">No payment is collected when you submit this booking request.</p>
+            <p class="bk-charged-copy" id="bk-charged-copy">Nothing is charged today. You pay after the service is completed.</p>
           </div>
           <div class="oc">
             <div class="oc-t">Appointment</div>
@@ -3851,7 +3851,7 @@ body.luxury-surface .hero h1{
             <div class="or"><span class="ol">Email</span><span class="ov" id="c-email">—</span></div>
           </div>
           <div class="oc">
-            <div class="oc-t">Preferred payment method</div>
+            <div class="oc-t">Preferred payment method <span class="bk-req-mark">(choose one)</span></div>
             <div class="bk-pay-pref" role="group" aria-label="Preferred payment method">
               <div class="bk-pay-pref-row">
                 <button type="button" class="pay-choice" id="pc-online" hidden disabled aria-hidden="true" tabindex="-1" aria-pressed="false"><span>Card online — charged after service</span></button>
@@ -3898,15 +3898,15 @@ body.luxury-surface .hero h1{
             </label>
           </div>
         </div>
-        <p class="bdesc">This sends a booking request — we'll review your location, vehicle, weather, and access, then contact you about confirmation. This request does not confirm an appointment; we'll contact you after checking schedule, location, weather, and access. If you opted in for SMS, updates may be sent by text.</p>
+        <p class="bdesc" id="bk-outcome-copy">What happens next: some car requests that fit our schedule can be confirmed right away, and the next screen will say so. Others, including ceramic coatings and specialty vehicles, stay under review: we'll check location, vehicle, access, and weather, then contact you to confirm. A request is not an appointment until it is confirmed. If you opted in for SMS, updates may be sent by text.</p>
         <div class="pay-box">
           <div class="pay-t">What happens next · <a href="/terms-conditions" target="_blank" rel="noopener noreferrer" style="color:var(--blue);text-decoration:underline;text-underline-offset:3px;font-size:10px">Read Full Terms →</a></div>
-          <div class="pay-badge">✓ Request first · No charge today</div>
+          <div class="pay-badge">✓ Nothing due today · Pay after service</div>
         </div>
         <div class="btn-row">
           <button type="button" class="btn-b" onclick="bkGoTo(4)">← Back</button>
           <button type="button" class="btn-sub" id="sub-btn" onclick="submitBooking()">
-            <div class="spin"></div><span class="bl">Submit Booking Request</span>
+            <div class="spin"></div><span class="bl">Request Appointment</span>
           </button>
         </div>
       </div>
@@ -3918,10 +3918,10 @@ body.luxury-surface .hero h1{
         <div class="suc-wrap">
           <div class="suc-ico">✓</div>
           <div class="suc-title" id="ok-title">Request received</div>
-          <div style="display:inline-flex;align-items:center;gap:8px;background:var(--grdim);border:1px solid var(--grbr);color:var(--gr);border-radius:999px;padding:6px 16px;font-size:12.5px;font-weight:700;margin-bottom:14px">✓ Your request was received</div>
+          <div id="ok-badge" style="display:inline-flex;align-items:center;gap:8px;background:var(--grdim);border:1px solid var(--grbr);color:var(--gr);border-radius:999px;padding:6px 16px;font-size:12.5px;font-weight:700;margin-bottom:14px">✓ Your request was received</div>
           <p class="suc-sub" id="ok-sub">We'll review your request and notify you when the appointment is confirmed. If you opted in for SMS, updates may be sent by text.</p>
           <div class="suc-card">
-            <div class="or"><span class="ol">Status</span><span class="ov" style="color:var(--gr);font-weight:700">Under Review</span></div>
+            <div class="or"><span class="ol">Status</span><span class="ov" id="ok-status" style="color:var(--gr);font-weight:700">Under Review</span></div>
             <div class="or"><span class="ol">Booking reference</span><span class="ov bk-success-ref" id="ok-ref">—</span></div>
             <div id="ok-vehicle-cards"></div>
             <div class="or"><span class="ol bkli-total-label">Estimated total</span><span class="ov" id="ok-total" style="color:var(--blue);font-weight:700">—</span></div>

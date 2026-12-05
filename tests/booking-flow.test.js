@@ -19,11 +19,12 @@ const lookup = read('netlify/functions/lookup-booking.js');
 
 test('Step 5 offers card online charged after service and requires a card only for that option', () => {
   assert.match(index, /Step 05 — Review &amp; Submit/);
-  assert.match(index, /No payment is collected when you submit this booking request\./);
+  assert.match(index, /Nothing is charged today\. You pay after the service is completed\./);
   assert.match(index, /Save a card securely now\. Nothing is charged today\./);
   assert.doesNotMatch(index, /bk-pay-rec-badge/);
   assert.doesNotMatch(index, /recommended payment method|Pay online later \(recommended\)|Recommended: Pay online/i);
-  assert.match(index, /Request first · No charge today/);
+  assert.match(index, /✓ Nothing due today · Pay after service/);
+  assert.doesNotMatch(index, /Request first · No charge today/);
   assert.doesNotMatch(index, /Request first · Pay online · No charge today/);
   assert.doesNotMatch(index, /Preferred payment<\/span><span class="ov" id="c-pay-method"/);
   assert.match(index, /id="bk-online-card-wrap"[^>]*hidden/);

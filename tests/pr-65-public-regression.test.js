@@ -52,7 +52,7 @@ test('public header and saved-card infrastructure remain available', () => {
   assert.match(index, /href="tel:\+15513893986"/);
   assert.match(index, /waitForVerifiedCardSave/);
   assert.match(index, /Step 05 — Review/);
-  assert.match(index, /No payment is collected when you submit this booking request/i);
+  assert.match(index, /Nothing is charged today\. You pay after the service is completed/i);
   assert.match(index, /create-setup-intent/);
 });
 

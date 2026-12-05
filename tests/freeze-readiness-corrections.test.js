@@ -93,6 +93,6 @@ describe('SMS STOP suppression', () => {
 
 describe('terms policy version', () => {
   it('uses one version for card and cash booking requests', () => {
-    assert.equal(TERMS_POLICY_VERSION, '2026-09-dba-booking-request');
+    assert.equal(TERMS_POLICY_VERSION, '2026-12-price-approval');
   });
 });

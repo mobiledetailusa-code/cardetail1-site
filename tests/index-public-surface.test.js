@@ -31,7 +31,7 @@ test('index.html keeps public booking, ZIP routing, and separate saved-card capa
   assert.match(index, /resolveHubPageForHero/);
   assert.match(index, /waitForVerifiedCardSave/);
   assert.match(index, /Step 05 — Review/);
-  assert.match(index, /No payment is collected when you submit this booking request/i);
+  assert.match(index, /Nothing is charged today\. You pay after the service is completed/i);
   assert.match(index, /Save a card securely now\. Nothing is charged today/i);
 });
 

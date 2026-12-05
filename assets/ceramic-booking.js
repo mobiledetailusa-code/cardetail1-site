@@ -376,11 +376,11 @@
         clearMark(amt);
       }
       if (copy && copy.getAttribute('data-cd1-charge') === 'ceramic') {
-        copy.textContent = 'No payment is collected when you submit this booking request.';
+        copy.textContent = 'Nothing is charged today. You pay after the service is completed.';
         clearMark(copy);
       }
       if (badge && badge.getAttribute('data-cd1-charge') === 'ceramic') {
-        badge.textContent = '✓ Request first · No charge today';
+        badge.textContent = '✓ Nothing due today · Pay after service';
         clearMark(badge);
       }
       if (online && online.getAttribute('data-cd1-charge') === 'ceramic') {
