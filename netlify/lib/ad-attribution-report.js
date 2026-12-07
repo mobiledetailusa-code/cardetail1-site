@@ -112,6 +112,10 @@ function buildAttributionReport(input = {}) {
 
   const buckets = {};
   REPORT_CLASSES.forEach((c) => { buckets[c] = emptyBucket(); });
+  // Every cohort booking, attributed or not: requests, confirmations, payments
+  // and refunds are complete here even when visitors declined consent.
+  const totals = emptyBucket();
+  const paidAll = [];
   const campaignScope = emptyBucket();
   const paidByClass = {};
   REPORT_CLASSES.forEach((c) => { paidByClass[c] = []; });
@@ -143,7 +147,7 @@ function buildAttributionReport(input = {}) {
       && (cls === 'click_id' || cls === 'utm_paid_google')
       && String(tags.utmCampaign || '').toLowerCase() === campaign;
 
-    const targets = [buckets[cls]];
+    const targets = [buckets[cls], totals];
     if (inCampaign) targets.push(campaignScope);
     targets.forEach((b) => {
       b.requested += 1;
@@ -155,6 +159,7 @@ function buildAttributionReport(input = {}) {
       b.netCollectedCents += timeline.money.netRevenueCents;
     });
     if (paid) {
+      paidAll.push(booking);
       paidByClass[cls].push(booking);
       if (inCampaign) paidInCampaign.push(booking);
     }
@@ -181,7 +186,19 @@ function buildAttributionReport(input = {}) {
   });
 
   REPORT_CLASSES.forEach((c) => { buckets[c].paidCustomers = countDistinctCustomers(paidByClass[c]); });
+  totals.paidCustomers = countDistinctCustomers(paidAll);
   campaignScope.paidCustomers = countDistinctCustomers(paidInCampaign);
+  const attributed = totals.requested - notCaptured;
+  const coverage = {
+    cohortBookings: totals.requested,
+    withAttribution: attributed,
+    withoutAttribution: notCaptured,
+    attributedShare: totals.requested ? Math.round((attributed / totals.requested) * 1000) / 1000 : null,
+    // Bookings from visitors who declined Analytics and Marketing carry no
+    // attribution by design, so campaign counts are a floor: CPA/CAC are upper
+    // bounds and ROAS is a lower bound. Totals above include every booking.
+    campaignMetricsAre: 'lower_bound_counts',
+  };
 
   const costable = campaign != null && spendCents != null;
   const metrics = {
@@ -196,13 +213,18 @@ function buildAttributionReport(input = {}) {
   const notes = ['cohort_by_request_date: outcomes after the period are included for bookings requested in it'];
   if (!campaign) notes.push('campaign_not_selected: cost metrics need one campaign and its spend for the same period');
   else if (spendCents == null) notes.push('spend_not_provided: enter this campaign cost for the same period');
-  if (notCaptured) notes.push(`${notCaptured} booking(s) have no captured attribution (before capture was enabled, or none sent)`);
+  if (notCaptured) {
+    notes.push(`${notCaptured} booking(s) have no captured attribution (requested before capture was enabled, the visitor did not give Analytics or Marketing consent, or the link had no campaign tags); they are counted in totals and as unattributed`);
+    if (campaign) notes.push('consent_floor: campaign results count only consented, tagged bookings, so confirmed-booking CPA and paid-customer CAC are upper bounds and ROAS is a lower bound');
+  }
   if (financialDiscrepancyBookings) notes.push(`${financialDiscrepancyBookings} booking(s) have financial discrepancies: their paid conversions are not exported and their revenue needs review`);
   if (clickIdWithoutCampaign) notes.push(`${clickIdWithoutCampaign} click-ID booking(s) carry no utm_campaign and cannot be assigned to a campaign`);
 
   rows.sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
   return {
     period: { from: input.from || null, to: input.to || null },
+    totals,
+    coverage,
     classes: buckets,
     campaignScope,
     financialDiscrepancyBookings,

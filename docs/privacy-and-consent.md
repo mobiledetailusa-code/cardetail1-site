@@ -78,7 +78,16 @@ Only approved properties reach GA4, GTM, Clarity or the first-party endpoint. Th
 
 Click IDs (`gclid`, `gbraid`, `wbraid`, `msclkid`, `fbclid`) are written to first-party `localStorage` only after Marketing consent, and are removed when that consent is withdrawn or after 90 days. They are never sent to GA4, Clarity, or the first-party event payload.
 
-When `CD1_AD_ATTRIBUTION_CAPTURE=on` (off today), gclid/gbraid/wbraid from the attribution touch are sent once with the booking finalize request and stored, sanitized, on the booking (see Conversion Attribution V1). `utm_term` is a campaign term, not a customer identifier.
+Booking attribution has four independent gates, all off by default (production functions scope):
+
+| Gate | What it allows | Needs before turning on |
+|---|---|---|
+| `CD1_AD_ATTRIBUTION_CAPTURE=on` | **Internal attribution.** With Analytics or Marketing consent under `2026-12-privacy-v2`, the booking stores the sanitized campaign tags, landing page, referrer domain and timestamps of the visit. **No click IDs.** Already disclosed: "We may save those campaign tags with your booking request". | `CD1_AD_ATTRIBUTION_RETENTION_PURGE=on` stays on |
+| `CD1_AD_ATTRIBUTION_REPORT=on` | Admin-only internal report (`view=report`): requests, confirmations, completions, payments, refunds, net revenue, CPA/CAC and ROAS for one campaign with admin-entered spend. No contact data in the output. | Nothing beyond admin auth |
+| `CD1_AD_ATTRIBUTION_CLICK_IDS=on` | Also store gclid/gbraid/wbraid on the booking, only with Marketing consent and never with GPC. | Privacy Policy update removing "Not in use yet" for saving click identifiers with bookings |
+| `CD1_AD_ATTRIBUTION_EXPORT=on` | Admin-only Google offline-conversion file (`view=export`, also needs the report gate). Nothing is uploaded by the site. | The click-ID gate, the policy update, offline conversion actions in Google Ads, and owner approval of each upload |
+
+`utm_term` is a campaign term, not a customer identifier. Visitors who decline Analytics and Marketing produce no attribution at all: their bookings still count in the report's `totals` and as `unattributed`, and campaign CPA/CAC are therefore upper bounds and ROAS a lower bound (`coverage.campaignMetricsAre = lower_bound_counts`).
 
 ## PII handling
 
@@ -117,7 +126,7 @@ Retention is documented per store in `docs/revenue-intelligence.md`. The admin a
 
 Get a legal review before:
 - enabling promotional SMS/email automation;
-- turning on `CD1_AD_ATTRIBUTION_CAPTURE`;
+- turning on `CD1_AD_ATTRIBUTION_CLICK_IDS` or `CD1_AD_ATTRIBUTION_EXPORT` (internal capture of campaign tags with `CD1_AD_ATTRIBUTION_CAPTURE` alone is already disclosed; the owner decides whether to have it reviewed first);
 - the New Jersey Data Privacy Act targeted-advertising opt-out.
 
 ## Open owner decisions

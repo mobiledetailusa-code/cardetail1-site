@@ -143,11 +143,44 @@ describe('capture: server sanitizer and consent at capture', () => {
 
   it('stores only when CD1_AD_ATTRIBUTION_CAPTURE=on and never throws', () => {
     const body = { adAttribution: rawAttribution() };
-    assert.equal(attr.takeBookingAttribution(body, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' }, now: NOW }).gclid, GCLID);
+    const env = { CD1_AD_ATTRIBUTION_CAPTURE: 'on', CD1_AD_ATTRIBUTION_CLICK_IDS: 'on' };
+    assert.equal(attr.takeBookingAttribution(body, { env, now: NOW }).gclid, GCLID);
     const hostile = {};
     Object.defineProperty(hostile, 'adAttribution', { get() { throw new Error('boom'); }, configurable: false });
     assert.equal(attr.takeBookingAttribution(hostile, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' } }), null);
     assert.equal(attr.takeBookingAttribution(null, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' } }), null);
+  });
+
+  it('internal capture (CAPTURE=on alone) keeps campaign tags but never stores click IDs', () => {
+    const r = attr.takeBookingAttribution({ adAttribution: rawAttribution() }, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' }, now: NOW });
+    assert.ok(r, 'campaign attribution is stored');
+    assert.equal(r.clickIdStorage, 'off');
+    assert.equal(r.lastTouch.utm_campaign, 'cd1-p1-hudson');
+    assert.equal(r.lastTouch.utm_source, 'google');
+    assert.equal(r.lastTouch.utm_medium, 'cpc');
+    assert.equal(attr.anyStoredClickId(r), false, 'no gclid/gbraid/wbraid anywhere');
+    assert.equal(r.clickSeenAt, null);
+    assert.equal(r.attributionClass, 'utm');
+    assert.equal(r.consent.marketing, true, 'the consent itself is still recorded');
+    // The second gate alone does nothing.
+    assert.equal(attr.takeBookingAttribution({ adAttribution: rawAttribution() }, { env: { CD1_AD_ATTRIBUTION_CLICK_IDS: 'on' }, now: NOW }), null);
+    // GPC still blocks click IDs even with both gates on.
+    const gpc = rawAttribution();
+    gpc.consent = { ...gpc.consent, gpc: true };
+    const g = attr.takeBookingAttribution({ adAttribution: gpc }, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on', CD1_AD_ATTRIBUTION_CLICK_IDS: 'on' }, now: NOW });
+    assert.equal(attr.anyStoredClickId(g), false);
+  });
+
+  it('an internally captured Hudson booking still counts in its campaign without a click ID', () => {
+    const rec = attr.takeBookingAttribution({ adAttribution: rawAttribution() }, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' }, now: NOW });
+    const r = rep.buildAttributionReport({
+      bookings: [booking({ id: 'bk_internal', adAttribution: rec })],
+      campaign: 'cd1-p1-hudson', spendCents: 10000,
+    });
+    assert.equal(r.rows[0].attributionClass, 'utm_paid_google');
+    assert.equal(r.rows[0].inCampaign, true);
+    assert.equal(r.rows[0].hasClickId, false);
+    assert.equal(r.campaignScope.requested, 1);
   });
 
   it('submit-booking takes attribution before the client strip and persists only the sanitized value', () => {
@@ -600,10 +633,13 @@ describe('admin attribution report', () => {
 
 describe('admin-ads-attribution function', () => {
   const prev = process.env.CD1_AD_ATTRIBUTION_REPORT;
+  const prevExport = process.env.CD1_AD_ATTRIBUTION_EXPORT;
   afterEach(() => {
     admin.__test.setTestDeps(null);
     if (prev === undefined) delete process.env.CD1_AD_ATTRIBUTION_REPORT;
     else process.env.CD1_AD_ATTRIBUTION_REPORT = prev;
+    if (prevExport === undefined) delete process.env.CD1_AD_ATTRIBUTION_EXPORT;
+    else process.env.CD1_AD_ATTRIBUTION_EXPORT = prevExport;
   });
   const store = { rec: null, commits: [] };
   const deps = (ok = true) => ({
@@ -644,6 +680,7 @@ describe('admin-ads-attribution function', () => {
     assert.equal((await get({ from: '2026/11/01' })).statusCode, 400);
     assert.equal((await get({ from: '2026-02-30' })).statusCode, 400);
     assert.equal((await get({ tz: 'Mars/Base' })).statusCode, 400);
+    process.env.CD1_AD_ATTRIBUTION_EXPORT = 'on';
     assert.equal(JSON.parse((await get({ view: 'export' })).body).error, 'since_and_until_required');
     const res = await get({ from: '2026-11-01', to: '2026-11-30', campaign: 'cd1-p1-hudson', spend: '100' });
     assert.equal(res.statusCode, 200);
@@ -656,6 +693,45 @@ describe('admin-ads-attribution function', () => {
     const exp = JSON.parse((await get({ view: 'export', since: '2026-11-01', until: '2026-12-02' })).body);
     assert.equal(exp.conversions.rowCount, 2);
     assert.equal(exp.adjustments.csv, null);
+  });
+
+  it('the Google export has its own gate: the internal report alone never serves it', async () => {
+    process.env.CD1_AD_ATTRIBUTION_REPORT = 'on';
+    delete process.env.CD1_AD_ATTRIBUTION_EXPORT;
+    let listed = 0;
+    admin.__test.setTestDeps({ ...deps(), listBookings: async () => { listed += 1; return [booking(DONE)]; } });
+    const exp = await get({ view: 'export', since: '2026-11-01', until: '2026-12-02' });
+    assert.equal(exp.statusCode, 404);
+    assert.equal(JSON.parse(exp.body).error, 'ad_attribution_export_disabled');
+    assert.equal(listed, 0, 'no booking was read for a disabled export');
+    // The internal report still works with only REPORT on.
+    const rep200 = await get({ from: '2026-11-01', to: '2026-11-30' });
+    assert.equal(rep200.statusCode, 200);
+    // The export gate alone (report off) serves nothing either.
+    delete process.env.CD1_AD_ATTRIBUTION_REPORT;
+    process.env.CD1_AD_ATTRIBUTION_EXPORT = 'on';
+    assert.equal((await get({ view: 'export', since: '2026-11-01', until: '2026-12-02' })).statusCode, 404);
+  });
+
+  it('report totals count every booking and flag campaign metrics as a consent floor', async () => {
+    const consented = booking({ id: 'bk_consented', ...DONE });
+    const declined = booking({ id: 'bk_declined', ...DONE, adAttribution: undefined, email: 'other@example.com', phone: '(201) 555-0100' });
+    const r = rep.buildAttributionReport({ bookings: [consented, declined], campaign: 'cd1-p1-hudson', spendCents: 10000 });
+    assert.equal(r.totals.requested, 2, 'the declined booking is still a request');
+    assert.equal(r.totals.confirmed, 2);
+    assert.equal(r.totals.paidBookings, 2);
+    assert.equal(r.totals.netCollectedCents, r.classes.click_id.netCollectedCents + r.classes.unattributed.netCollectedCents);
+    assert.equal(r.classes.unattributed.requested, 1);
+    assert.equal(r.campaignScope.requested, 1, 'only the consented booking is in the campaign');
+    assert.deepEqual(
+      [r.coverage.cohortBookings, r.coverage.withAttribution, r.coverage.withoutAttribution, r.coverage.attributedShare],
+      [2, 1, 1, 0.5],
+    );
+    assert.equal(r.coverage.campaignMetricsAre, 'lower_bound_counts');
+    assert.ok(r.notes.some((n) => /^consent_floor:/.test(n)));
+    assert.ok(r.notes.some((n) => /did not give Analytics or Marketing consent/.test(n)));
+    const body = JSON.stringify(r);
+    assert.doesNotMatch(body, /example\.com|555-0100|gmail/i, 'no contact data in the report');
   });
 
   it('uses Google Ads account-time-zone day boundaries (DST-safe)', () => {

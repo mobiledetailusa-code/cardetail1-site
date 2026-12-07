@@ -5,6 +5,7 @@
 //   ?view=report&from=YYYY-MM-DD&to=YYYY-MM-DD[&tz=America/Los_Angeles]
 //               [&campaign=cd1-p1-hudson&spend=123.45]
 //   ?view=export&since=YYYY-MM-DD&until=YYYY-MM-DD[&tz=...]
+//               (Google offline-conversion file: also needs CD1_AD_ATTRIBUTION_EXPORT=on)
 // Days are calendar days in `tz` (default: the Google Ads account time zone,
 // America/Los_Angeles) so admin-entered spend covers exactly the same period.
 // "to"/"until" are inclusive days. Spend is accepted only together with a
@@ -43,6 +44,10 @@ const PENDING_REFUND_STATUSES = ['creating', 'pending_webhook', 'requires_action
 
 let deps = null;
 function setTestDeps(next) { deps = next || null; }
+
+function exportEnabled(env = process.env) {
+  return String(env.CD1_AD_ATTRIBUTION_EXPORT || '').trim().toLowerCase() === 'on';
+}
 
 function respond(status, body) {
   return jsonCors(status, body, HEADERS);
@@ -214,6 +219,11 @@ exports.handler = async (event) => {
   if (event.httpMethod === 'GET' && !reportEnabled()) {
     return respond(404, { ok: false, error: 'ad_attribution_report_disabled' });
   }
+  // The Google Ads offline-conversion file is a separate decision from the
+  // internal report: it needs its own gate, off by default.
+  if (event.httpMethod === 'GET' && String((event.queryStringParameters || {}).view || '') === 'export' && !exportEnabled()) {
+    return respond(404, { ok: false, error: 'ad_attribution_export_disabled' });
+  }
 
   try {
     const admin = deps && deps.verifyAdmin
@@ -298,4 +308,4 @@ exports.handler = async (event) => {
   }
 };
 
-exports.__test = { setTestDeps, parseDay, parseSpendCents, zonedDayStart };
+exports.__test = { setTestDeps, parseDay, parseSpendCents, zonedDayStart, exportEnabled };

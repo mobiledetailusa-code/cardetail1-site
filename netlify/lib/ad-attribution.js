@@ -42,6 +42,15 @@ function captureEnabled(env = process.env) {
   return String(env.CD1_AD_ATTRIBUTION_CAPTURE || '').trim().toLowerCase() === 'on';
 }
 
+// Internal attribution (campaign tags, landing page, timestamps) and Google
+// click IDs are separate decisions. CD1_AD_ATTRIBUTION_CAPTURE=on alone stores
+// campaign tags only; the Privacy Policy says click IDs are not saved with
+// bookings until it is updated. Click IDs are stored only when this second gate
+// is also on (and the visitor gave Marketing consent, without GPC).
+function clickIdStorageEnabled(env = process.env) {
+  return String(env.CD1_AD_ATTRIBUTION_CLICK_IDS || '').trim().toLowerCase() === 'on';
+}
+
 function cleanText(value, max = MAX_TEXT) {
   if (typeof value !== 'string') return null;
   // Strip control characters and collapse whitespace.
@@ -114,7 +123,7 @@ function consentFrom(raw) {
  * Build the stored attribution record from the untrusted browser object.
  * Returns null when there is nothing usable or the input is malformed.
  */
-function sanitizeBookingAttribution(raw, { now = new Date() } = {}) {
+function sanitizeBookingAttribution(raw, { now = new Date(), storeClickIds = true } = {}) {
   try {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     let size = 0;
@@ -127,11 +136,12 @@ function sanitizeBookingAttribution(raw, { now = new Date() } = {}) {
     // Campaign attribution needs Analytics or Marketing under the current
     // consent version; click IDs need Marketing.
     if (!consent.analytics && !consent.marketing) return null;
-    const allowClickIds = consent.marketing;
+    const allowClickIds = consent.marketing && storeClickIds === true;
     const record = {
       schemaVersion: SCHEMA_VERSION,
       source: 'checkout_finalize',
       capturedAt: new Date(nowMs).toISOString(),
+      clickIdStorage: storeClickIds === true ? 'on' : 'off',
       consent: { ...consent, recordedAt: new Date(nowMs).toISOString(), withdrawnAt: null },
       firstSeenAt: cleanTimestamp(raw.first_seen_at, nowMs),
       lastSeenAt: cleanTimestamp(raw.last_seen_at, nowMs),
@@ -301,7 +311,7 @@ function takeBookingAttribution(body, { env = process.env, now = new Date() } = 
     }
   } catch { return null; }
   if (!captureEnabled(env)) return null;
-  return sanitizeBookingAttribution(raw, { now });
+  return sanitizeBookingAttribution(raw, { now, storeClickIds: clickIdStorageEnabled(env) });
 }
 
 module.exports = {
@@ -310,6 +320,7 @@ module.exports = {
   UTM_KEYS,
   ATTRIBUTION_CLASSES,
   captureEnabled,
+  clickIdStorageEnabled,
   sanitizeBookingAttribution,
   takeBookingAttribution,
   classifyAttribution,
