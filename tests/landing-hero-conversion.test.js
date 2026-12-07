@@ -65,6 +65,10 @@ for (const { file, hub, county } of PAGES) {
     // the hero must not advertise it until the owner turns it on.
     assert.doesNotMatch(hero, /first[- ]booking|welcome (offer|discount)|\d+% off|\$\d+ off/i);
     assert.doesNotMatch(hero, /Same-day available/);
+    // Terms: displayed prices are starting estimates; the final price can change.
+    assert.doesNotMatch(hero, /exact price|guaranteed price|final price is/i);
+    assert.match(hero, /Online estimate for your vehicle|online estimate for your vehicle/);
+    if (hub) assert.match(hero, /final price can change with vehicle condition \(see <a href="\/terms-conditions">Terms<\/a>\)/);
   });
 
   if (hub) {
