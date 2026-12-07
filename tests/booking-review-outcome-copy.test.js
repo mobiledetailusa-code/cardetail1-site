@@ -159,7 +159,7 @@ describe('Terms version 2026-12-price-approval', () => {
 
   it('the published Terms page names the version the server stamps and the real date', () => {
     assert.equal(TERMS_POLICY_VERSION, '2026-12-price-approval');
-    assert.match(terms, /Policy version: 2026-12-price-approval · Last updated: December 5, 2026/);
+    assert.match(terms, /Policy version: 2026-12-price-approval · Last updated: December 7, 2026/);
     assert.doesNotMatch(terms, /September 22, 2026/);
   });
 
