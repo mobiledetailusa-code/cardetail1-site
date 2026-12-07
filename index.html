@@ -1772,6 +1772,14 @@ a.car-pkg-cta{display:flex;align-items:center;justify-content:center;text-align:
 .hero-owner-line{margin:10px 0 0;max-width:34em;font-size:13px;font-weight:500;line-height:1.45;color:#d7e4f2}
 .hero-packages-link{display:inline-flex;margin-top:16px;font-size:14px;font-weight:600;color:var(--blue);text-decoration:none;border-bottom:1px solid transparent;transition:border-color .2s,color .2s}
 .hero-packages-link:hover,.hero-packages-link:focus-visible{border-bottom-color:var(--blue)}
+/* Conversion hero: starting prices, verified Google rating, conditional confirmation */
+.hero-price-line{display:flex;flex-wrap:wrap;gap:2px 16px;margin:-6px 0 12px;font-size:15px;color:#eef4fb;text-shadow:0 1px 3px rgba(0,0,0,.85),0 0 10px rgba(0,0,0,.6)}
+.hero-price-line b{color:#fff;font-size:17px}
+.hero-rating{display:inline-flex;align-self:flex-start;align-items:center;gap:8px;min-height:44px;margin-top:6px;color:#d7e4f2;font-size:14px;text-decoration:none}
+.hero-rating:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.hero-rating-stars{color:#fbbf24;letter-spacing:1px}
+.hero-rating u{text-underline-offset:3px}
+.hero-confirm-note{margin:4px 0 0;max-width:34em;font-size:12.5px;line-height:1.5;color:#c3d2e2}
 #zip-section{margin:0;max-width:440px;width:100%}
 .hero-zip-wrap{margin-bottom:0}
 #services{content-visibility:auto;contain-intrinsic-size:900px;scroll-margin-top:76px}
@@ -2481,6 +2489,7 @@ body.luxury-surface .hero h1{
 <div class="hero-inner">
     <div class="hero-badge">North Jersey · Fully Mobile Detailing</div>
     <h1>Mobile Car Detailing<br>at Your Home or Office</h1>
+    <p class="hero-price-line"><span>Interior Detail from <b>$200</b></span><span>Premium Full Detail from <b>$250</b></span></p>
 
     <div id="zip-section" aria-label="Check price and availability by ZIP code">
       <div class="hero-zip-wrap hero-zip-wrap--compact">
@@ -2507,7 +2516,11 @@ body.luxury-surface .hero h1{
       <span class="hero-assure-val">No payment today</span>
       <span class="hero-assure-sep" aria-hidden="true">·</span>
       <span class="hero-assure-lbl">Request first, pay later</span>
+      <span class="hero-assure-sep" aria-hidden="true">·</span>
+      <span class="hero-assure-lbl">Exact price for your vehicle online</span>
     </p>
+    <!-- Google rating verified on Google Maps 2026-12-07: 5.0 from 13 reviews (listing cid 9369648502260133938). Re-verify before editing. -->
+    <a class="hero-rating" href="https://www.google.com/maps?cid=9369648502260133938" target="_blank" rel="noopener noreferrer"><span class="hero-rating-stars" aria-hidden="true">★★★★★</span><span><u>5.0 on Google · 13 reviews</u></span></a>
 
     <div class="hero-quote-call">
       <p class="hero-quote-call-label">Call or text for a quote</p>
@@ -2522,9 +2535,10 @@ body.luxury-surface .hero h1{
       <li><span class="hero-trust-chip">5+ Years Experience</span></li>
       <li><span class="hero-trust-chip">Owner-Operated</span></li>
       <li><span class="hero-trust-chip">Mobile Detailing</span></li>
-      <li><span class="hero-trust-chip hero-trust-chip--accent">Same-day available</span></li>
+      <li><span class="hero-trust-chip hero-trust-chip--accent">Same-day if a slot is open</span></li>
     </ul>
     <p class="hero-owner-line">The person you book is the person who shows up.</p>
+    <p class="hero-confirm-note">Car requests that fit an open arrival window can be confirmed right away; others are confirmed by call or text after we check location and access.</p>
 
     <a class="hero-packages-link" href="#services" onclick="document.getElementById('services').scrollIntoView({behavior:'smooth'});return false;">See packages</a>
   </div>
@@ -3010,7 +3024,7 @@ body.luxury-surface .hero h1{
         <p>Pick today or another open day online. Remaining same-day windows need about 2 hours' notice. We'll contact you once the route and access at your location are confirmed. If you opted in for SMS, that update may be sent by text.</p>
       </div>
       <div class="sd-badge">
-        <div class="sdb">Same-day available</div>
+        <div class="sdb">Same-day if a slot is open</div>
         <div class="sdb">No shop visit</div>
         <div class="sdb">We bring the gear</div>
         <div class="sdb">We'll contact you</div>

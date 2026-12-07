@@ -235,7 +235,7 @@ test('the hero trust line carries only claims that can be checked', () => {
   assert.ok(line, 'could not isolate the hero trust line');
   const html = line[0];
 
-  for (const claim of ['5+ Years Experience', 'Owner-Operated', 'Mobile Detailing', 'Same-day available']) {
+  for (const claim of ['5+ Years Experience', 'Owner-Operated', 'Mobile Detailing', 'Same-day if a slot is open']) {
     assert.ok(html.includes(claim), `hero trust line lost "${claim}"`);
   }
   assert.doesNotMatch(html, /5\.0 Google|9 reviews/);
