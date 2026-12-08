@@ -399,6 +399,9 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/flexible-arrival-start.js',
     // Multi-Team Capacity V1 (gated off, CD1_CAPACITY_LANES).
     'netlify/lib/capacity-lanes.js',
+    // Geographic auto-confirmation eligibility (gated off, CD1_AUTO_CONFIRM_GEOGRAPHY).
+    'netlify/lib/auto-confirm-geography.js',
+    'netlify/lib/data/zip-point-verification.js',
     'netlify/lib/booking-duration-adjustment.js',
     'netlify/functions/request-expiry-sweep.js',
     'netlify/lib/test-isolation.js',
