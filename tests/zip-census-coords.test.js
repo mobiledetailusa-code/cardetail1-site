@@ -43,3 +43,47 @@ test('manifest rows never change a fee: every listed ZIP keeps its recorded fee'
     else assert.equal(r && r.fee, Number(fee), `${zip} fee must stay ${fee}`);
   }
 });
+
+test('a rebuild from the pre-correction source cannot revert the Census corrections', async () => {
+  const { loadCensusCorrections, overlayCensusCorrections } = await import('../scripts/lib/zip-census-corrections.mjs');
+  const { packed } = require('../netlify/lib/data/service-area-zip-coords');
+  const rows = fs.readFileSync(path.join(ROOT, 'docs/data/zip-census-coord-corrections-2026-12-08.csv'), 'utf8')
+    .split(/\r?\n/).slice(1).filter(Boolean).map((l) => l.split(','));
+  // Rebuild the pre-correction table the upstream CSV would produce for these ZIPs.
+  const kept = new Map(packed.split(';').filter(Boolean).map((e) => {
+    const [zip, ll] = e.split(':');
+    return [zip, ll.split(',').map(Number)];
+  }));
+  for (const [zip, oldLat, oldLon] of rows) kept.set(zip, [Number(oldLat), Number(oldLon)]);
+  const sizeBefore = kept.size;
+  const applied = overlayCensusCorrections(kept, loadCensusCorrections());
+  assert.equal(applied, rows.length);
+  assert.equal(kept.size, sizeBefore, 'a correction must never add a ZIP');
+  const rebuilt = [...kept.keys()].sort().map((z) => `${z}:${kept.get(z)[0]},${kept.get(z)[1]}`).join(';');
+  assert.equal(rebuilt, packed);
+});
+
+test('build-zip-coords overlays the corrections and pins its upstream source', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'scripts/build-zip-coords.mjs'), 'utf8');
+  assert.match(src, /import \{ overlayCensusCorrections \} from '\.\/lib\/zip-census-corrections\.mjs';/);
+  const overlay = src.indexOf('overlayCensusCorrections(kept)');
+  assert.ok(overlay > 0 && overlay < src.indexOf('const packed ='), 'overlay must run before packing');
+  assert.match(src, /free_zipcode_data\/[0-9a-f]{40}\/all_us_zipcodes\.csv/, 'primary CSV must be pinned to a commit');
+  assert.doesNotMatch(src, /free_zipcode_data\/master\//);
+});
+
+test('reconciliation accounts for every ZIP in the table exactly once', () => {
+  const { packed } = require('../netlify/lib/data/service-area-zip-coords');
+  const tableZips = packed.split(';').filter(Boolean).map((e) => e.split(':')[0]);
+  const recon = fs.readFileSync(path.join(ROOT, 'docs/data/zip-census-reconciliation-2026-12-08.csv'), 'utf8')
+    .split(/\r?\n/).slice(1).filter(Boolean).map((l) => l.split(','));
+  const manifest = new Set(fs.readFileSync(path.join(ROOT, 'docs/data/zip-census-coord-corrections-2026-12-08.csv'), 'utf8')
+    .split(/\r?\n/).slice(1).filter(Boolean).map((l) => l.split(',')[0]));
+  assert.deepEqual(recon.map((r) => r[0]), [...tableZips].sort());
+  const allowed = new Set(['corrected', 'already_matches_census', 'excluded_commercial_decision', 'excluded_rounding_flip', 'non_zcta_unverifiable']);
+  for (const r of recon) {
+    assert.ok(allowed.has(r[1]), `${r[0]} has unknown status ${r[1]}`);
+    assert.equal(r[1] === 'corrected', manifest.has(r[0]), `${r[0]} status disagrees with the manifest`);
+    assert.equal(r[14], r[15], `${r[0]} fee must be identical before and after`);
+  }
+});

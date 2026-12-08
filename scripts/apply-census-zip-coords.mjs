@@ -20,12 +20,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { loadCensusCorrections } from './lib/zip-census-corrections.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const SERVER = path.join(ROOT, 'netlify/lib/data/service-area-zip-coords.js');
 const CLIENT = path.join(ROOT, 'assets/travel-fee-client.js');
-const MANIFEST = path.join(ROOT, 'docs/data/zip-census-coord-corrections-2026-12-08.csv');
 const check = process.argv.includes('--check');
 
 const { base, packed } = require(SERVER);
@@ -45,12 +45,7 @@ const outcome = (zip, p) => {
   return f == null ? 'out' : `${f + crossHudsonSurchargeForZip(zip)}|${band(m)}`;
 };
 
-const fixes = new Map();
-for (const line of fs.readFileSync(MANIFEST, 'utf8').split(/\r?\n/).slice(1)) {
-  if (!line.trim()) continue;
-  const [zip, , , lat, lon] = line.split(',');
-  fixes.set(zip, `${Number(lat)},${Number(lon)}`);
-}
+const fixes = new Map([...loadCensusCorrections()].map(([zip, [lat, lon]]) => [zip, `${lat},${lon}`]));
 
 const entries = packed.split(';').filter(Boolean);
 let changed = 0;
