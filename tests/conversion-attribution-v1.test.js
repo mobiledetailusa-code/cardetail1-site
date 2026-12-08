@@ -104,7 +104,7 @@ describe('capture: server sanitizer and consent at capture', () => {
     const r = stored({
       gclid: 'abc def<script>',
       utm_source: 'x'.repeat(500),
-      landing_page: '/hub?email=a@b.com#x',
+      landing_page: '/hudson-county-hub?email=a@b.com#x',
       referrer_domain: 'bad host!',
       first_seen_at: '2099-01-01T00:00:00Z',
       last_seen_at: 'not a date',
@@ -112,13 +112,53 @@ describe('capture: server sanitizer and consent at capture', () => {
       first_touch: 'nope',
     });
     assert.equal(r.gclid, null);
-    assert.equal(r.utm_source.length, 150);
-    assert.equal(r.landingPage, '/hub');
+    assert.equal(r.utm_source, 'other', 'free text never stored');
+    assert.equal(r.landingPage, '/hudson-county-hub', 'path only, no query string');
     assert.equal(r.referrerDomain, null);
     assert.equal(r.firstSeenAt, null);
     assert.equal(r.lastSeenAt, null);
     assert.equal(r.lastTouch.gclid, null);
     assert.equal(r.firstTouch, null);
+  });
+
+  it('stores only allowlisted UTM, landing and referrer values, never free text from a link', () => {
+    const consent = { analytics: true, marketing: true, version: '2026-12-privacy-v2' };
+    const hostile = {
+      utm_source: 'Google', utm_medium: 'CPC', utm_campaign: 'jane.doe@gmail.com',
+      utm_content: GCLID, utm_term: '(551) 389-0000 jane doe',
+      landing_page: '/hudson-county-hub/5513890000', referrer_domain: 'jane-doe.mail.example',
+      last_touch: {
+        utm_source: 'google', utm_medium: 'cpc', utm_campaign: '5513890000', utm_content: 'e', utm_term: 'mobile detailing',
+        landing_page: '/book/jane-doe', referrer_domain: 'www.google.co.uk', seen_at: '2026-11-20T10:00:00Z', gclid: GCLID,
+      },
+      consent,
+    };
+    for (const env of [{ CD1_AD_ATTRIBUTION_CAPTURE: 'on' }, { CD1_AD_ATTRIBUTION_CAPTURE: 'on', CD1_AD_ATTRIBUTION_CLICK_IDS: 'on' }]) {
+      const r = attr.takeBookingAttribution({ adAttribution: JSON.parse(JSON.stringify(hostile)) }, { env, now: NOW });
+      const body = JSON.stringify([r.utm_source, r.utm_medium, r.utm_campaign, r.utm_content, r.utm_term, r.landingPage, r.referrerDomain,
+        ...['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'landing_page', 'referrer_domain'].map((k) => r.lastTouch[k])]);
+      assert.doesNotMatch(body, /jane|gmail|551|389|Cj0K|mobile detailing|example/i, 'no personal data or click ID outside the click-ID fields');
+      assert.deepEqual([r.utm_source, r.utm_medium, r.utm_campaign, r.utm_content, r.utm_term], ['google', 'cpc', 'other', 'other', null]);
+      assert.equal(r.landingPage, 'other');
+      assert.equal(r.referrerDomain, 'other');
+      assert.deepEqual([r.lastTouch.utm_campaign, r.lastTouch.utm_content, r.lastTouch.utm_term, r.lastTouch.landing_page, r.lastTouch.referrer_domain],
+        ['other', 'e', null, 'other', 'other']);
+    }
+    // The real campaign suffixes and landing pages pass through unchanged.
+    const real = attr.sanitizeBookingAttribution({
+      consent, last_touch: { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'cd1-p2-bergen', utm_content: 'p', utm_term: 'car detailing',
+        landing_page: '/bergen-county-hub', referrer_domain: 'www.google.com', seen_at: '2026-11-20T10:00:00Z' },
+    }, { now: NOW, storeClickIds: false });
+    assert.deepEqual([real.lastTouch.utm_campaign, real.lastTouch.utm_content, real.lastTouch.utm_term, real.lastTouch.landing_page, real.lastTouch.referrer_domain],
+      ['cd1-p2-bergen', 'p', null, '/bergen-county-hub', 'google.com']);
+    assert.equal(rep.reportClass(real), 'utm_paid_google');
+  });
+
+  it('the landing-page allowlist covers every sitemap page', () => {
+    const locs = [...read('sitemap.xml').matchAll(/<loc>https?:\/\/[^/<]+(\/[^<]*)<\/loc>/g)].map((m) => m[1].replace(/\/$/, '') || '/');
+    assert.ok(locs.length > 30);
+    locs.forEach((p) => assert.ok(attr.LANDING_PATHS.has(p), p));
+    assert.equal(attr.sanitizeBookingAttribution({ consent: { analytics: true, version: '2026-12-privacy-v2' }, landing_page: '/index.html' }, { now: NOW }).landingPage, '/');
   });
 
   it('returns null for unusable input and never throws', () => {
@@ -143,11 +183,44 @@ describe('capture: server sanitizer and consent at capture', () => {
 
   it('stores only when CD1_AD_ATTRIBUTION_CAPTURE=on and never throws', () => {
     const body = { adAttribution: rawAttribution() };
-    assert.equal(attr.takeBookingAttribution(body, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' }, now: NOW }).gclid, GCLID);
+    const env = { CD1_AD_ATTRIBUTION_CAPTURE: 'on', CD1_AD_ATTRIBUTION_CLICK_IDS: 'on' };
+    assert.equal(attr.takeBookingAttribution(body, { env, now: NOW }).gclid, GCLID);
     const hostile = {};
     Object.defineProperty(hostile, 'adAttribution', { get() { throw new Error('boom'); }, configurable: false });
     assert.equal(attr.takeBookingAttribution(hostile, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' } }), null);
     assert.equal(attr.takeBookingAttribution(null, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' } }), null);
+  });
+
+  it('internal capture (CAPTURE=on alone) keeps campaign tags but never stores click IDs', () => {
+    const r = attr.takeBookingAttribution({ adAttribution: rawAttribution() }, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' }, now: NOW });
+    assert.ok(r, 'campaign attribution is stored');
+    assert.equal(r.clickIdStorage, 'off');
+    assert.equal(r.lastTouch.utm_campaign, 'cd1-p1-hudson');
+    assert.equal(r.lastTouch.utm_source, 'google');
+    assert.equal(r.lastTouch.utm_medium, 'cpc');
+    assert.equal(attr.anyStoredClickId(r), false, 'no gclid/gbraid/wbraid anywhere');
+    assert.equal(r.clickSeenAt, null);
+    assert.equal(r.attributionClass, 'utm');
+    assert.equal(r.consent.marketing, true, 'the consent itself is still recorded');
+    // The second gate alone does nothing.
+    assert.equal(attr.takeBookingAttribution({ adAttribution: rawAttribution() }, { env: { CD1_AD_ATTRIBUTION_CLICK_IDS: 'on' }, now: NOW }), null);
+    // GPC still blocks click IDs even with both gates on.
+    const gpc = rawAttribution();
+    gpc.consent = { ...gpc.consent, gpc: true };
+    const g = attr.takeBookingAttribution({ adAttribution: gpc }, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on', CD1_AD_ATTRIBUTION_CLICK_IDS: 'on' }, now: NOW });
+    assert.equal(attr.anyStoredClickId(g), false);
+  });
+
+  it('an internally captured Hudson booking still counts in its campaign without a click ID', () => {
+    const rec = attr.takeBookingAttribution({ adAttribution: rawAttribution() }, { env: { CD1_AD_ATTRIBUTION_CAPTURE: 'on' }, now: NOW });
+    const r = rep.buildAttributionReport({
+      bookings: [booking({ id: 'bk_internal', adAttribution: rec })],
+      campaign: 'cd1-p1-hudson', spendCents: 10000,
+    });
+    assert.equal(r.rows[0].attributionClass, 'utm_paid_google');
+    assert.equal(r.rows[0].inCampaign, true);
+    assert.equal(r.rows[0].hasClickId, false);
+    assert.equal(r.campaignScope.requested, 1);
   });
 
   it('submit-booking takes attribution before the client strip and persists only the sanitized value', () => {
@@ -570,7 +643,7 @@ describe('admin attribution report', () => {
     assert.equal(r.campaignScope.paidBookings, 2);
     assert.equal(r.campaignScope.paidCustomers, 1, 'same phone = same customer');
     assert.equal(r.metrics.confirmedBookingCpaCents, 5000);
-    assert.equal(r.metrics.paidCustomerCpaCents, 10000);
+    assert.equal(r.metrics.costPerPayingCustomerCents, 10000);
     assert.equal(r.metrics.attributedNetCollectedCents, 45000);
     assert.equal(r.metrics.roas, 4.5);
   });
@@ -600,10 +673,13 @@ describe('admin attribution report', () => {
 
 describe('admin-ads-attribution function', () => {
   const prev = process.env.CD1_AD_ATTRIBUTION_REPORT;
+  const prevExport = process.env.CD1_AD_ATTRIBUTION_EXPORT;
   afterEach(() => {
     admin.__test.setTestDeps(null);
     if (prev === undefined) delete process.env.CD1_AD_ATTRIBUTION_REPORT;
     else process.env.CD1_AD_ATTRIBUTION_REPORT = prev;
+    if (prevExport === undefined) delete process.env.CD1_AD_ATTRIBUTION_EXPORT;
+    else process.env.CD1_AD_ATTRIBUTION_EXPORT = prevExport;
   });
   const store = { rec: null, commits: [] };
   const deps = (ok = true) => ({
@@ -644,6 +720,7 @@ describe('admin-ads-attribution function', () => {
     assert.equal((await get({ from: '2026/11/01' })).statusCode, 400);
     assert.equal((await get({ from: '2026-02-30' })).statusCode, 400);
     assert.equal((await get({ tz: 'Mars/Base' })).statusCode, 400);
+    process.env.CD1_AD_ATTRIBUTION_EXPORT = 'on';
     assert.equal(JSON.parse((await get({ view: 'export' })).body).error, 'since_and_until_required');
     const res = await get({ from: '2026-11-01', to: '2026-11-30', campaign: 'cd1-p1-hudson', spend: '100' });
     assert.equal(res.statusCode, 200);
@@ -656,6 +733,93 @@ describe('admin-ads-attribution function', () => {
     const exp = JSON.parse((await get({ view: 'export', since: '2026-11-01', until: '2026-12-02' })).body);
     assert.equal(exp.conversions.rowCount, 2);
     assert.equal(exp.adjustments.csv, null);
+  });
+
+  it('the Google export has its own gate: the internal report alone never serves it', async () => {
+    process.env.CD1_AD_ATTRIBUTION_REPORT = 'on';
+    delete process.env.CD1_AD_ATTRIBUTION_EXPORT;
+    let listed = 0;
+    admin.__test.setTestDeps({ ...deps(), listBookings: async () => { listed += 1; return [booking(DONE)]; } });
+    const exp = await get({ view: 'export', since: '2026-11-01', until: '2026-12-02' });
+    assert.equal(exp.statusCode, 404);
+    assert.equal(JSON.parse(exp.body).error, 'ad_attribution_export_disabled');
+    assert.equal(listed, 0, 'no booking was read for a disabled export');
+    // The internal report still works with only REPORT on.
+    const rep200 = await get({ from: '2026-11-01', to: '2026-11-30' });
+    assert.equal(rep200.statusCode, 200);
+    // The export gate alone (report off) serves nothing either.
+    delete process.env.CD1_AD_ATTRIBUTION_REPORT;
+    process.env.CD1_AD_ATTRIBUTION_EXPORT = 'on';
+    assert.equal((await get({ view: 'export', since: '2026-11-01', until: '2026-12-02' })).statusCode, 404);
+  });
+
+  it('report totals count every booking and present campaign metrics as estimates', async () => {
+    const consented = booking({ id: 'bk_consented', ...DONE });
+    const declined = booking({ id: 'bk_declined', ...DONE, adAttribution: undefined, email: 'other@example.com', phone: '(201) 555-0100' });
+    const r = rep.buildAttributionReport({ bookings: [consented, declined], campaign: 'cd1-p1-hudson', spendCents: 10000 });
+    assert.equal(r.totals.requested, 2, 'the declined booking is still a request');
+    assert.equal(r.totals.confirmed, 2);
+    assert.equal(r.totals.paidBookings, 2);
+    assert.equal(r.totals.netCollectedCents, r.classes.click_id.netCollectedCents + r.classes.unattributed.netCollectedCents);
+    assert.equal(r.classes.unattributed.requested, 1);
+    assert.equal(r.campaignScope.requested, 1, 'only the consented booking is in the campaign');
+    assert.deepEqual(
+      [r.coverage.cohortBookings, r.coverage.withAttribution, r.coverage.withoutAttribution, r.coverage.attributedShare],
+      [2, 1, 1, 0.5],
+    );
+    assert.equal(r.coverage.campaignMetricsAre, 'estimates_last_tagged_touch_consented_only');
+    assert.ok(r.notes.some((n) => /^consent_gap:.*not guaranteed/.test(n)));
+    assert.ok(r.notes.some((n) => /^last_touch_estimate:.*estimates, not bounds/.test(n)));
+    assert.ok(r.notes.some((n) => /^refund_timing:/.test(n)));
+    assert.ok(!r.notes.some((n) => /upper bound|lower bound/.test(n)), 'no unconditional bound claims');
+    assert.ok(r.notes.some((n) => /did not give Analytics or Marketing consent/.test(n)));
+    const body = JSON.stringify(r);
+    assert.doesNotMatch(body, /example\.com|555-0100|gmail/i, 'no contact data in the report');
+  });
+
+  it('separates new-customer CAC from cost per distinct paying customer', () => {
+    const RANGE2 = { from: '2026-11-01T00:00:00.000Z', to: '2026-12-01T00:00:00.000Z' };
+    const fresh = booking({ id: 'bk_new', ...DONE, email: 'new@example.com', phone: '(201) 555-0101' });
+    const returning = booking({ id: 'bk_ret', ...DONE });
+    // The returning customer booked before the period (same phone, other e-mail).
+    const prior = [booking({ id: 'bk_prior', finalizedAt: '2026-08-02T10:00:00.000Z', email: 'old@example.com', adAttribution: null })];
+    const r = rep.buildAttributionReport({ bookings: [fresh, returning], priorBookings: prior, ...RANGE2, campaign: 'cd1-p1-hudson', spendCents: 10000 });
+    assert.equal(r.campaignScope.paidCustomers, 2);
+    assert.equal(r.campaignScope.newPaidCustomers, 1);
+    assert.equal(r.metrics.costPerPayingCustomerCents, 5000);
+    assert.equal(r.metrics.newCustomerCacCents, 10000);
+    // A second paid booking of a new customer inside the period keeps them new.
+    const again = booking({ id: 'bk_new2', ...DONE, finalizedAt: '2026-11-25T10:00:00.000Z', email: 'new@example.com', phone: '(201) 555-0101' });
+    assert.equal(rep.buildAttributionReport({ bookings: [fresh, again], priorBookings: [], ...RANGE2, campaign: 'cd1-p1-hudson', spendCents: 10000 }).campaignScope.newPaidCustomers, 1);
+    // Without history the new-customer CAC is not guessed.
+    const noHist = rep.buildAttributionReport({ bookings: [fresh], ...RANGE2, campaign: 'cd1-p1-hudson', spendCents: 10000 });
+    assert.equal(noHist.metrics.newCustomerCacCents, null);
+    assert.ok(noHist.notes.some((n) => /^new_customers_unknown:/.test(n)));
+    assert.doesNotMatch(JSON.stringify(r), /example.com|555-01/);
+  });
+
+  it('counts refunds in progress separately and never subtracts them early', () => {
+    const r = rep.buildAttributionReport({
+      bookings: [booking({ id: 'bk_pr', ...DONE })],
+      financial: { bk_pr: { pendingRefund: true } },
+      campaign: 'cd1-p1-hudson', spendCents: 10000,
+    });
+    assert.equal(r.totals.pendingRefund, 1);
+    assert.ok(r.notes.some((n) => /refund in progress that is not yet subtracted/.test(n)));
+  });
+
+  it('the report endpoint passes earlier bookings so new customers are known', async () => {
+    process.env.CD1_AD_ATTRIBUTION_REPORT = 'on';
+    const prior = booking({ id: 'bk_prior_x', finalizedAt: '2026-08-02T10:00:00.000Z', adAttribution: null });
+    admin.__test.setTestDeps({ ...deps(), listBookings: async () => [prior, booking({ id: 'bk_in', ...DONE })] });
+    const res = await get({ from: '2026-11-01', to: '2026-11-30', campaign: 'cd1-p1-hudson', spend: '100' });
+    assert.equal(res.statusCode, 200);
+    const body = JSON.parse(res.body);
+    assert.equal(body.totals.requested, 1, 'earlier bookings are not in the cohort');
+    assert.equal(body.campaignScope.paidCustomers, 1);
+    assert.equal(body.campaignScope.newPaidCustomers, 0, 'same customer booked before the period');
+    assert.equal(body.metrics.newCustomerCacCents, null);
+    assert.ok(!body.rows.some((row) => row.bookingId === 'bk_prior_x'));
   });
 
   it('uses Google Ads account-time-zone day boundaries (DST-safe)', () => {
