@@ -36,7 +36,10 @@
  *     whose manual-confirmation flag is required or undecided, no owner
  *     adjustment, no kept snapshot);
  *   - no unresolved legacy occupancy on that day (dayAutoConfirmEligibility);
- *   - every cell of the full interval free of confirmed holders.
+ *   - every cell of the full interval free of confirmed holders;
+ *   - with CD1_AUTO_CONFIRM_GEOGRAPHY=enforce: a verified location inside an
+ *     owner-approved automatic territory (auto-confirm-geography.js). Coverage
+ *     and fees never depend on this; doubtful locations stay manual.
  *
  * The historical autoConfirmAppointments setting is never read.
  */
@@ -53,6 +56,19 @@ const ENGINE_VERSION = 1;
 
 function autoConfirmMode(env = process.env) {
   return Gates.resolveRuntimeGates(env).autoConfirmation.effective;
+}
+
+function geographyMode(env = process.env) {
+  try { return Gates.resolveRuntimeGates(env).autoConfirmGeography.effective; } catch { return MODES.ENFORCE; }
+}
+
+/** { mode, reasons (blocking only in enforce), observed (always, for logs) }. Never throws. */
+function geographyCheck(booking, env) {
+  const mode = geographyMode(env);
+  if (mode === MODES.OFF) return { mode, reasons: [], observed: [] };
+  let observed;
+  try { observed = require('./auto-confirm-geography').geographyReasons(booking).reasons; } catch { observed = ['geo_unreadable']; }
+  return { mode, reasons: mode === MODES.ENFORCE ? observed : [], observed };
 }
 
 /* --------------------------------------------------- emergency switch */
@@ -258,6 +274,8 @@ async function dayReasons(booking, nowMs) {
 async function evaluate({ booking, env = process.env, nowMs = Date.now(), deps = {} } = {}) {
   const reasons = recordReasons(booking, nowMs);
   if (reasons.includes('missing')) return { eligible: false, reasons, plan: null };
+  const geo = geographyCheck(booking, env);
+  reasons.push(...geo.reasons);
   const DE = require('./duration-enforcement');
   const ctx = await (deps.loadDurationContext || DE.loadDurationContext)();
   if (!ctx || !ctx.ok) return { eligible: false, reasons: [...reasons, 'duration_configuration_unreadable'], plan: null };
@@ -281,7 +299,7 @@ async function evaluate({ booking, env = process.env, nowMs = Date.now(), deps =
     }
   }
   const unique = [...new Set(reasons)];
-  return { eligible: unique.length === 0, reasons: unique, plan };
+  return { eligible: unique.length === 0, reasons: unique, plan, geography: { mode: geo.mode, reasons: geo.observed } };
 }
 
 /* ------------------------------------------------------------- attempt */
@@ -296,10 +314,12 @@ function bookingRef(id) {
  * `running`, the plan the protector computed must be an exact eligible
  * interval, and the day must still have no unresolved legacy occupancy.
  */
-function lockedGuard({ booking, nowMs, deps }) {
+function lockedGuard({ booking, nowMs, deps, env = process.env }) {
   return async (patch) => {
     const control = await (deps.readControl || readControl)();
     if (!control.ok || !control.running) return { ok: false, error: 'auto_confirm_paused', reasons: ['auto_confirm_paused'] };
+    const geo = geographyCheck(booking, env);
+    if (geo.reasons.length) return { ok: false, error: geo.reasons[0], reasons: geo.reasons };
     const snap = patch && patch.durationSnapshot;
     if (!snap || snap.autoConfirmEligible !== true || snap.manualReview) {
       return { ok: false, error: 'duration_not_eligible_at_confirmation', reasons: ['duration_not_eligible_at_confirmation'] };
@@ -338,7 +358,7 @@ async function attemptAutoConfirmation({ bookingId, event = null, env = process.
     const control = await (deps.readControl || readControl)();
     const ev = await evaluate({ booking, env, nowMs, deps });
     const switchReasons = control.ok ? (control.running ? [] : ['auto_confirm_paused']) : ['auto_confirm_switch_unverified'];
-    const decision = { eligible: ev.eligible, reasons: ev.reasons, switch: switchReasons[0] || 'running' };
+    const decision = { eligible: ev.eligible, reasons: ev.reasons, switch: switchReasons[0] || 'running', geography: ev.geography && ev.geography.mode !== MODES.OFF ? ev.geography : undefined };
     if (mode !== MODES.ENFORCE) {
       log('shadow', decision);
       return { attempted: false, mode, shadow: true, ...decision };
@@ -363,7 +383,7 @@ async function attemptAutoConfirmation({ bookingId, event = null, env = process.
         autoConfirmedAt: nowIso,
         autoConfirmation: { engineVersion: ENGINE_VERSION, decidedAt: nowIso, approvalVersion: snap ? snap.approvalVersion ?? null : null },
       },
-      guard: lockedGuard({ booking, nowMs, deps }),
+      guard: lockedGuard({ booking, nowMs, deps, env }),
     });
     const outcome = r && r.ok ? (r.transitioned ? 'confirmed' : 'already_confirmed') : ((r && r.error) || 'confirm_failed');
     log('result', { outcome, notification: r && r.notification ? r.notification.status : null });
@@ -412,4 +432,6 @@ module.exports = {
   // exposed for tests
   recordReasons,
   durationReasons,
+  geographyCheck,
+  lockedGuard,
 };

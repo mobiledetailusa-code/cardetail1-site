@@ -64,6 +64,12 @@
  *                          Requires duration enforcement to be effective;
  *                          otherwise it resolves to off (one team everywhere).
  *
+ *   autoConfirmGeography CD1_AUTO_CONFIRM_GEOGRAPHY = off | shadow | enforce
+ *                        Geographic eligibility for automatic confirmation only
+ *                          (auto-confirm-geography.js). It can only send more
+ *                          requests to manual review, so enforce has no
+ *                          prerequisites. Coverage and fees are unaffected.
+ *
  * The historical autoConfirmAppointments flag is never read.
  */
 
@@ -77,6 +83,7 @@ const IMPLEMENTED = Object.freeze({
   requestExpiry: true,
   flexibleArrivalStart: true,
   capacityLanes: true,
+  autoConfirmGeography: true,
 });
 
 const ENV = Object.freeze({
@@ -88,6 +95,7 @@ const ENV = Object.freeze({
   requestExpiry: 'CD1_REQUEST_EXPIRY',
   flexibleArrivalStart: 'CD1_FLEXIBLE_ARRIVAL_START',
   capacityLanes: 'CD1_CAPACITY_LANES',
+  autoConfirmGeography: 'CD1_AUTO_CONFIRM_GEOGRAPHY',
 });
 
 const ON = new Set(['1', 'true', 'on', 'enabled']);
@@ -147,6 +155,7 @@ function resolveRuntimeGates(env = process.env, ctx = {}) {
     ...(durationEnforcement.effective === 'enforce' ? [] : ['requires_duration_enforcement']),
     ...(postgresConfigured(env) ? [] : ['postgres_not_configured']),
   ]);
+  const autoConfirmGeography = resolveModeGate(env, 'autoConfirmGeography', []);
   const flexibleArrivalStart = resolveFlexGate(env, durationEnforcement);
   const capacityLanes = resolveFlexGate(env, durationEnforcement, 'capacityLanes');
   return {
@@ -155,6 +164,7 @@ function resolveRuntimeGates(env = process.env, ctx = {}) {
     durationEnforcement,
     alternativeOffers,
     autoConfirmation,
+    autoConfirmGeography,
     requestExpiry,
     flexibleArrivalStart,
     capacityLanes,

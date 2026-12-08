@@ -937,3 +937,77 @@ describe('real PostgreSQL: auto-confirmation, expiry and adjustment under the cr
     assert.equal(at12.length, 1);
   });
 });
+
+/* ------------------------------------------- geographic eligibility gate */
+
+describe('geographic eligibility (CD1_AUTO_CONFIRM_GEOGRAPHY)', () => {
+  const r = rig();
+  beforeEach(r.before);
+  afterEach(r.after);
+  const GEO_SHADOW = { ...AUTO, CD1_AUTO_CONFIRM_GEOGRAPHY: 'shadow' };
+  const GEO_ENFORCE = { ...AUTO, CD1_AUTO_CONFIRM_GEOGRAPHY: 'enforce' };
+  const attempt = (id, env) => AC.attemptAutoConfirmation({ bookingId: id, env, nowMs: NOW, deps: r.deps() });
+
+  it('off (default): geography is not read; a Montauk request is confirmed exactly as before', async () => {
+    await r.running();
+    const b = pendingReq('CD1-GEO-OFF', '8:00 AM', [car('full', 'small')], { zipCode: '11954' });
+    await r.seed(b);
+    const out = await attempt(b.id, AUTO);
+    assert.equal(out.confirmed, true, JSON.stringify(out));
+  });
+
+  it('shadow: logs the geographic reasons but never blocks', async () => {
+    await r.running();
+    const b = pendingReq('CD1-GEO-SH', '8:00 AM', [car('full', 'small')], { zipCode: '11954' });
+    await r.seed(b);
+    const out = await attempt(b.id, GEO_SHADOW);
+    assert.equal(out.confirmed, true, JSON.stringify(out));
+    const ev = await AC.evaluate({ booking: { ...b, appointmentStatus: 'pending_review' }, env: GEO_SHADOW, nowMs: NOW, deps: r.deps() });
+    assert.equal(ev.geography.mode, 'shadow');
+    assert.ok(ev.geography.reasons.includes('geo_point_shared'));
+    assert.ok(!ev.reasons.some((x) => x.startsWith('geo_')));
+  });
+
+  for (const [label, extra, expect] of [
+    ['Montauk 11954 (placeholder point)', { zipCode: '11954' }, ['geo_point_unverified', 'geo_point_shared']],
+    ['Suffolk placeholder 11772', { zipCode: '11772' }, ['geo_point_unverified', 'geo_point_shared']],
+    ['unknown ZIP', { zipCode: '99999' }, ['geo_zip_unknown']],
+    ['no ZIP at all', {}, ['geo_zip_missing']],
+    ['ZIP disagrees with the address', { zipCode: '07650', address: '1 Main St, Montauk, NY 11954' }, ['geo_zip_inconsistent']],
+    ['verified local ZIP, radius not approved', { zipCode: '07650' }, ['geo_territory_not_approved']],
+  ]) {
+    it(`enforce: ${label} → stays pending for a person, request kept, no notice`, async () => {
+      await r.running();
+      const b = pendingReq(`CD1-GEO-${label.length}`, '8:00 AM', [car('full', 'small')], extra);
+      await r.seed(b);
+      const out = await attempt(b.id, GEO_ENFORCE);
+      assert.equal(out.attempted, false);
+      for (const reason of expect) assert.ok(out.reasons.includes(reason), `${reason} in ${JSON.stringify(out.reasons)}`);
+      const rec = await r.stored(b.id);
+      assert.equal(rec.appointmentStatus, 'pending_review');
+      assert.equal(r.notices.length, 0);
+    });
+  }
+
+  it('lock-time guard re-checks geography: an uncertain location cannot slip through at the CAS', async () => {
+    const guard = AC.lockedGuard({
+      booking: pendingReq('CD1-GEO-LOCK', '8:00 AM', [car()], { zipCode: '11954' }),
+      nowMs: NOW,
+      env: { CD1_AUTO_CONFIRM_GEOGRAPHY: 'enforce' },
+      deps: { readControl: async () => ({ ok: true, running: true }) },
+    });
+    const g = await guard({ durationSnapshot: { autoConfirmEligible: true } });
+    assert.equal(g.ok, false);
+    assert.ok(g.reasons.includes('geo_point_shared'), JSON.stringify(g));
+  });
+
+  it('a broken gate resolution fails closed (treated as enforce)', () => {
+    const real = Gates.resolveRuntimeGates;
+    Gates.resolveRuntimeGates = () => { throw new Error('boom'); };
+    try {
+      const g = AC.geographyCheck({ zipCode: '11954' }, {});
+      assert.equal(g.mode, 'enforce');
+      assert.ok(g.reasons.length > 0);
+    } finally { Gates.resolveRuntimeGates = real; }
+  });
+});
