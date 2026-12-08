@@ -142,9 +142,14 @@ test('before/after gallery uses WebP with descriptive alts', () => {
 
 test('homepage preloads LCP hero image', () => {
   const index = read('index.html');
+  // One preload per <picture> media branch, so a phone never fetches the desktop crop too.
   assert.match(
     index,
-    /rel="preload" as="image" type="image\/avif"[^>]*href="assets\/hero\/homepage-hero-1671\.avif"[^>]*imagesrcset="[^"]*homepage-hero-mobile-800\.avif 800w/
+    /rel="preload" as="image" type="image\/avif" media="\(max-width: 768px\)"[^>]*imagesrcset="[^"]*homepage-hero-mobile-800\.avif 800w/
+  );
+  assert.match(
+    index,
+    /rel="preload" as="image" type="image\/avif" media="\(min-width: 769px\)"[^>]*href="assets\/hero\/homepage-hero-1671\.avif"/
   );
   assert.doesNotMatch(index, /rel="preload" as="image"[^>]*homepage-hero[^>]*\.webp/);
   assert.doesNotMatch(index, /homepage-hero-source\.png/);

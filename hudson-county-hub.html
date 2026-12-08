@@ -171,9 +171,10 @@
   ]
 }
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<!-- Self-hosted fonts (assets/fonts/README.txt): no render-blocking third-party stylesheet. -->
+<link rel="preload" href="/assets/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/bebas-neue-latin.woff2" as="font" type="font/woff2" crossorigin>
+<style>@font-face{font-family:'Bebas Neue';font-style:normal;font-weight:400;font-display:swap;src:url(/assets/fonts/bebas-neue-latin-ext.woff2) format('woff2');unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}@font-face{font-family:'Bebas Neue';font-style:normal;font-weight:400;font-display:swap;src:url(/assets/fonts/bebas-neue-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}@font-face{font-family:'DM Sans';font-style:normal;font-weight:300 600;font-display:swap;src:url(/assets/fonts/dm-sans-latin-ext.woff2) format('woff2');unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}@font-face{font-family:'DM Sans';font-style:normal;font-weight:300 600;font-display:swap;src:url(/assets/fonts/dm-sans-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}</style>
 <style>
 /* ── RESET & VARS ── */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -260,7 +261,7 @@ body{background:var(--bg0);color:var(--tx);font-family:var(--fb);font-size:15px;
 .hub-radius-section{background:var(--bg1);padding:48px 24px 56px;border-top:1px solid rgba(255,255,255,.04)}
 .hub-radius-inner{max-width:640px;margin:0 auto;text-align:center}
 .hub-radius-desc{font-size:15px;color:var(--mu);line-height:1.75;margin-bottom:12px}
-.hub-radius-note{font-size:13px;color:rgba(138,155,176,.75);line-height:1.6}
+.hub-radius-note{font-size:13px;color:rgba(138,155,176,.85);line-height:1.6}
 .bk-travel-line{display:none;font-size:12px;color:var(--mu);margin:-4px 0 14px;padding:10px 14px;background:rgba(245,166,35,.06);border:1px solid rgba(245,166,35,.2);border-radius:var(--rs);line-height:1.5}
 .bk-travel-line.no-fee{background:rgba(34,197,94,.06);border-color:rgba(34,197,94,.2)}
 /* ── SERVICE CARDS LOCKED STATE (homepage) ── */
@@ -473,10 +474,10 @@ body{background:var(--bg0);color:var(--tx);font-family:var(--fb);font-size:15px;
 .rv-btn:hover:not(:disabled){background:var(--blue);color:var(--white)}
 .rv-btn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .rv-btn:disabled{opacity:.35;cursor:default}
-.rv-dots{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:60%}
-.rv-dot{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.18);cursor:pointer;transition:.25s;padding:0;border:0}
+.rv-dots{display:flex;gap:0;align-items:center;flex-wrap:wrap;justify-content:center;max-width:60%}
+.rv-dot{position:relative;width:24px;height:24px;border-radius:50%;background:transparent;cursor:pointer;transition:.25s;padding:0;border:0}.rv-dot::before{content:'';position:absolute;left:50%;top:50%;width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.18);transform:translate(-50%,-50%);transition:.25s}
 .rv-dot:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-.rv-dot.active{background:var(--blue);width:20px;border-radius:4px}
+.rv-dot.active{width:32px}.rv-dot.active::before{background:var(--blue);width:20px;border-radius:4px}
 #reviews .rv-card .rv-name{color:var(--white)}
 #reviews .rv-card .rv-text{color:var(--tx);margin:0;font-family:var(--fb)}
 #reviews .rv-quote[data-clamp="5"]{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;line-height:1.55;max-height:calc(1.55em * 5)}
@@ -1303,7 +1304,7 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 .hero-proof{display:flex;justify-content:center;gap:9px;flex-wrap:wrap;margin:-20px auto 28px}
 .hero-proof span{border:1px solid rgba(255,255,255,.1);background:rgba(2,4,10,.58);color:#dce8f6;border-radius:999px;padding:7px 12px;font-size:11px;font-weight:600}
 .review-source{display:inline-flex;align-items:center;gap:7px;margin-top:8px;color:var(--mu);font-size:11px}
-.section-full,.ba-section,#reviews,#how{content-visibility:auto;contain-intrinsic-size:900px}
+.section-full,.ba-section,#reviews,#how{content-visibility:auto;contain-intrinsic-size:auto 900px}
 @media(max-width:980px){.specialty-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:680px){
   .visual-panel-img{background-image:url("assets/services-vehicles-640.webp")}
@@ -1363,22 +1364,6 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 <link rel="stylesheet" href="assets/booking-modal-light.css">
 <link rel="stylesheet" href="assets/booking-summary.css">
 <link rel="stylesheet" href="assets/booking-review.css">
-<script src="assets/generated/cars-vehicle-catalog.generated.js"></script>
-<script src="assets/vehicle-catalog.js"></script>
-<script src="assets/vehicle-class-resolver.js"></script>
-<script src="assets/generated/brand-model-visuals.generated.js"></script>
-<script src="assets/generated/specialty-brand-model-visuals.generated.js"></script>
-<script src="assets/vehicle-brand-visuals.js"></script>
-<script src="assets/powersports-model-catalog.js"></script>
-<script src="assets/powersports-booking-safety.js"></script>
-<script src="assets/booking-vehicle-summary.js"></script>
-<script src="assets/seasonal-driveway-addon.js"></script>
-<script src="assets/booking-line-items.js" defer></script>
-<script src="assets/booking-review-runtime.js" defer></script>
-<script src="assets/customer-payments-gate.js" defer></script>
-<script src="assets/ceramic-booking.js" defer></script>
-<script src="assets/addon-rules.js" defer></script>
-<script src="assets/travel-fee-client.js"></script>
 <link rel="stylesheet" href="assets/public-surface-contrast.css">
   <link rel="stylesheet" href="assets/public-surface.css">
 <link rel="stylesheet" href="assets/icon-3d.css">
@@ -1387,7 +1372,7 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
 <!-- NAV -->
 <nav class="nav" id="main-nav">
-  <a class="nav-brand-img" href="/" aria-label="Cardetail1 Home"><img class="nav-logo-img" src="assets/cardetail1-logo.webp" width="520" height="261" alt="Cardetail1 Mobile Detailing" decoding="async"></a>
+  <a class="nav-brand-img" href="/" aria-label="Cardetail1 Home"><img class="nav-logo-img" src="assets/cardetail1-logo.webp" srcset="assets/cardetail1-logo-260.webp 260w, assets/cardetail1-logo-390.webp 390w, assets/cardetail1-logo.webp 520w" sizes="(max-width: 768px) 84px, 104px" width="520" height="261" alt="Cardetail1 Mobile Detailing" decoding="async"></a>
   <div class="nav-links" id="nav-links">
     <a class="nav-link" onclick="openBooking(null);document.getElementById('nav-links').classList.remove('open')">Services</a>
     <a class="nav-link" href="/ceramic-coating" onclick="document.getElementById('nav-links').classList.remove('open')">Ceramic Coating</a>
@@ -1416,7 +1401,7 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 <!-- HERO -->
 <section class="hero hero--hub-brand hero--nj hub-nj">
 <div>
-    <div class="hero-brand-mark"><img src="assets/cardetail1-logo.webp" width="520" height="261" alt="Cardetail1 Auto Marine RV Fleet" decoding="async" fetchpriority="high"></div>
+    <div class="hero-brand-mark"><img src="assets/cardetail1-logo.webp" srcset="assets/cardetail1-logo-260.webp 260w, assets/cardetail1-logo-390.webp 390w, assets/cardetail1-logo.webp 520w" sizes="(max-width: 768px) 140px, 184px" width="520" height="261" alt="Cardetail1 Auto Marine RV Fleet" decoding="async" fetchpriority="high"></div>
     <div class="hero-badge">Mobile Detailing · Hudson County, NJ</div>
     <h1>Mobile Car Detailing in Hudson County</h1>
     <p class="hero-price-line"><span>Interior Detail from <b>$200</b></span><span>Premium Full Detail from <b>$250</b></span></p>
@@ -1502,9 +1487,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/subaru-exterior-after.webp" alt="After mobile car detailing Subaru Crosstrek Bergen County NJ — clean paint, dressed trim, and fresh tires" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/subaru-exterior-after.webp" srcset="assets/before-after/subaru-exterior-after-480.webp 480w, assets/before-after/subaru-exterior-after-800.webp 800w, assets/before-after/subaru-exterior-after-1080.webp 1080w, assets/before-after/subaru-exterior-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After mobile car detailing Subaru Crosstrek Bergen County NJ — clean paint, dressed trim, and fresh tires" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/subaru-exterior-before.webp" alt="Before mobile car detailing Subaru Crosstrek Bergen County NJ — road film on paint and dusty wheels" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/subaru-exterior-before.webp" srcset="assets/before-after/subaru-exterior-before-480.webp 480w, assets/before-after/subaru-exterior-before-800.webp 800w, assets/before-after/subaru-exterior-before-1080.webp 1080w, assets/before-after/subaru-exterior-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before mobile car detailing Subaru Crosstrek Bergen County NJ — road film on paint and dusty wheels" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1520,9 +1505,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/gator-interior-after.webp" alt="After mobile interior detailing John Deere Gator Bergen County NJ — spotless dash, floor mats, and seats" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/gator-interior-after.webp" srcset="assets/before-after/gator-interior-after-480.webp 480w, assets/before-after/gator-interior-after-800.webp 800w, assets/before-after/gator-interior-after-1080.webp 1080w, assets/before-after/gator-interior-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After mobile interior detailing John Deere Gator Bergen County NJ — spotless dash, floor mats, and seats" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/gator-interior-before.webp" alt="Before mobile interior detailing John Deere Gator Bergen County NJ — dusty dash, floor mats, and controls" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/gator-interior-before.webp" srcset="assets/before-after/gator-interior-before-480.webp 480w, assets/before-after/gator-interior-before-800.webp 800w, assets/before-after/gator-interior-before-1080.webp 1080w, assets/before-after/gator-interior-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before mobile interior detailing John Deere Gator Bergen County NJ — dusty dash, floor mats, and controls" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1538,9 +1523,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/gmc-exterior-after.webp" alt="After mobile car detailing GMC Terrain Bergen County NJ — glossy white paint and deep black trim" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/gmc-exterior-after.webp" srcset="assets/before-after/gmc-exterior-after-480.webp 480w, assets/before-after/gmc-exterior-after-800.webp 800w, assets/before-after/gmc-exterior-after-1080.webp 1080w, assets/before-after/gmc-exterior-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After mobile car detailing GMC Terrain Bergen County NJ — glossy white paint and deep black trim" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/gmc-exterior-before.webp" alt="Before mobile car detailing GMC Terrain Bergen County NJ — road film on white paint and dusty grille" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/gmc-exterior-before.webp" srcset="assets/before-after/gmc-exterior-before-480.webp 480w, assets/before-after/gmc-exterior-before-800.webp 800w, assets/before-after/gmc-exterior-before-1080.webp 1080w, assets/before-after/gmc-exterior-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before mobile car detailing GMC Terrain Bergen County NJ — road film on white paint and dusty grille" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1556,9 +1541,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/pet-hair-interior-after.webp" alt="After pet hair interior detailing Bergen County NJ — clean fabric seats and rubber floor mats" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/pet-hair-interior-after.webp" srcset="assets/before-after/pet-hair-interior-after-480.webp 480w, assets/before-after/pet-hair-interior-after-800.webp 800w, assets/before-after/pet-hair-interior-after-1080.webp 1080w, assets/before-after/pet-hair-interior-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After pet hair interior detailing Bergen County NJ — clean fabric seats and rubber floor mats" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/pet-hair-interior-before.webp" alt="Before pet hair interior detailing Bergen County NJ — heavy dog hair on fabric seats" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/pet-hair-interior-before.webp" srcset="assets/before-after/pet-hair-interior-before-480.webp 480w, assets/before-after/pet-hair-interior-before-800.webp 800w, assets/before-after/pet-hair-interior-before-1080.webp 1080w, assets/before-after/pet-hair-interior-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before pet hair interior detailing Bergen County NJ — heavy dog hair on fabric seats" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1574,9 +1559,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/mini-front-after.webp" alt="After exterior mobile detailing Mini Cooper S Bergen County NJ — mirror-gloss black paint" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/mini-front-after.webp" srcset="assets/before-after/mini-front-after-480.webp 480w, assets/before-after/mini-front-after-800.webp 800w, assets/before-after/mini-front-after-1080.webp 1080w, assets/before-after/mini-front-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After exterior mobile detailing Mini Cooper S Bergen County NJ — mirror-gloss black paint" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/mini-front-before.webp" alt="Before exterior mobile detailing Mini Cooper S Bergen County NJ — dusty hood and dull black paint" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/mini-front-before.webp" srcset="assets/before-after/mini-front-before-480.webp 480w, assets/before-after/mini-front-before-800.webp 800w, assets/before-after/mini-front-before-1080.webp 1080w, assets/before-after/mini-front-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before exterior mobile detailing Mini Cooper S Bergen County NJ — dusty hood and dull black paint" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1592,9 +1577,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/mini-side-after.webp" alt="After exterior mobile detailing Mini Cooper Clubman Bergen County NJ — deep gloss on dark blue paint" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/mini-side-after.webp" srcset="assets/before-after/mini-side-after-480.webp 480w, assets/before-after/mini-side-after-800.webp 800w, assets/before-after/mini-side-after-1080.webp 1080w, assets/before-after/mini-side-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After exterior mobile detailing Mini Cooper Clubman Bergen County NJ — deep gloss on dark blue paint" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/mini-side-before.webp" alt="Before exterior mobile detailing Mini Cooper Clubman Bergen County NJ — road dust on lower doors and wheels" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/mini-side-before.webp" srcset="assets/before-after/mini-side-before-480.webp 480w, assets/before-after/mini-side-before-800.webp 800w, assets/before-after/mini-side-before-1080.webp 1080w, assets/before-after/mini-side-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before exterior mobile detailing Mini Cooper Clubman Bergen County NJ — road dust on lower doors and wheels" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1610,9 +1595,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/mini-rear-after.webp" alt="After exterior mobile detailing Mini Cooper Clubman Bergen County NJ — clean split doors and glossy paint" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/mini-rear-after.webp" srcset="assets/before-after/mini-rear-after-480.webp 480w, assets/before-after/mini-rear-after-800.webp 800w, assets/before-after/mini-rear-after-1080.webp 1080w, assets/before-after/mini-rear-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After exterior mobile detailing Mini Cooper Clubman Bergen County NJ — clean split doors and glossy paint" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/mini-rear-before.webp" alt="Before exterior mobile detailing Mini Cooper Clubman Bergen County NJ — thick dust on barn doors and bumper" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/mini-rear-before.webp" srcset="assets/before-after/mini-rear-before-480.webp 480w, assets/before-after/mini-rear-before-800.webp 800w, assets/before-after/mini-rear-before-1080.webp 1080w, assets/before-after/mini-rear-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before exterior mobile detailing Mini Cooper Clubman Bergen County NJ — thick dust on barn doors and bumper" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1628,9 +1613,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/vienna-rv-front-after.webp" alt="After mobile RV detailing Renegade Vienna Bergen County NJ — glossy black cap and clean windshield" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/vienna-rv-front-after.webp" srcset="assets/before-after/vienna-rv-front-after-480.webp 480w, assets/before-after/vienna-rv-front-after-800.webp 800w, assets/before-after/vienna-rv-front-after-1080.webp 1080w, assets/before-after/vienna-rv-front-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After mobile RV detailing Renegade Vienna Bergen County NJ — glossy black cap and clean windshield" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/vienna-rv-front-before.webp" alt="Before mobile RV detailing Renegade Vienna Bergen County NJ — mud streaks on black front cap" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/vienna-rv-front-before.webp" srcset="assets/before-after/vienna-rv-front-before-480.webp 480w, assets/before-after/vienna-rv-front-before-800.webp 800w, assets/before-after/vienna-rv-front-before-1080.webp 1080w, assets/before-after/vienna-rv-front-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before mobile RV detailing Renegade Vienna Bergen County NJ — mud streaks on black front cap" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1646,9 +1631,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/vienna-rv-roof-after.webp" alt="After mobile RV roof cleaning Renegade Vienna NJ — clean solar panels and white roof surface" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/vienna-rv-roof-after.webp" srcset="assets/before-after/vienna-rv-roof-after-480.webp 480w, assets/before-after/vienna-rv-roof-after-800.webp 800w, assets/before-after/vienna-rv-roof-after-1080.webp 1080w, assets/before-after/vienna-rv-roof-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After mobile RV roof cleaning Renegade Vienna NJ — clean solar panels and white roof surface" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/vienna-rv-roof-before.webp" alt="Before mobile RV roof cleaning Renegade Vienna NJ — grime and debris on solar panels and roof" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/vienna-rv-roof-before.webp" srcset="assets/before-after/vienna-rv-roof-before-480.webp 480w, assets/before-after/vienna-rv-roof-before-800.webp 800w, assets/before-after/vienna-rv-roof-before-1080.webp 1080w, assets/before-after/vienna-rv-roof-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before mobile RV roof cleaning Renegade Vienna NJ — grime and debris on solar panels and roof" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1664,9 +1649,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/defender-exterior-after.webp" alt="After mobile car detailing Land Rover Defender Bergen County NJ — glossy white paint and clean wheels" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/defender-exterior-after.webp" srcset="assets/before-after/defender-exterior-after-480.webp 480w, assets/before-after/defender-exterior-after-800.webp 800w, assets/before-after/defender-exterior-after-1080.webp 1080w, assets/before-after/defender-exterior-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After mobile car detailing Land Rover Defender Bergen County NJ — glossy white paint and clean wheels" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/defender-exterior-before.webp" alt="Before mobile car detailing Land Rover Defender Bergen County NJ — road film and dusty wheels" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/defender-exterior-before.webp" srcset="assets/before-after/defender-exterior-before-480.webp 480w, assets/before-after/defender-exterior-before-800.webp 800w, assets/before-after/defender-exterior-before-1080.webp 1080w, assets/before-after/defender-exterior-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before mobile car detailing Land Rover Defender Bergen County NJ — road film and dusty wheels" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1682,9 +1667,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/defender-interior-after.webp" alt="After interior mobile detailing Land Rover Defender Bergen County NJ — spotless dash and console" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/defender-interior-after.webp" srcset="assets/before-after/defender-interior-after-480.webp 480w, assets/before-after/defender-interior-after-800.webp 800w, assets/before-after/defender-interior-after-1080.webp 1080w, assets/before-after/defender-interior-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After interior mobile detailing Land Rover Defender Bergen County NJ — spotless dash and console" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/defender-interior-before.webp" alt="Before interior mobile detailing Land Rover Defender Bergen County NJ — muddy floor mat and dusty dash" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/defender-interior-before.webp" srcset="assets/before-after/defender-interior-before-480.webp 480w, assets/before-after/defender-interior-before-800.webp 800w, assets/before-after/defender-interior-before-1080.webp 1080w, assets/before-after/defender-interior-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before interior mobile detailing Land Rover Defender Bergen County NJ — muddy floor mat and dusty dash" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1700,9 +1685,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card">
         <div class="ba-compare" style="--ba-pos:50%">
-          <img class="ba-after" src="assets/before-after/volvo-exterior-after.webp" alt="After mobile car detailing Volvo XC90 Bergen County NJ — mirror-gloss black paint" width="1400" height="1050" loading="lazy" decoding="async">
+          <img class="ba-after" src="assets/before-after/volvo-exterior-after.webp" srcset="assets/before-after/volvo-exterior-after-480.webp 480w, assets/before-after/volvo-exterior-after-800.webp 800w, assets/before-after/volvo-exterior-after-1080.webp 1080w, assets/before-after/volvo-exterior-after.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="After mobile car detailing Volvo XC90 Bergen County NJ — mirror-gloss black paint" width="1400" height="1050" loading="lazy" decoding="async">
           <div class="ba-before-wrap">
-            <img class="ba-before" src="assets/before-after/volvo-exterior-before.webp" alt="Before mobile car detailing Volvo XC90 Bergen County NJ — pollen and dust on black hood" width="1400" height="1050" loading="lazy" decoding="async">
+            <img class="ba-before" src="assets/before-after/volvo-exterior-before.webp" srcset="assets/before-after/volvo-exterior-before-480.webp 480w, assets/before-after/volvo-exterior-before-800.webp 800w, assets/before-after/volvo-exterior-before-1080.webp 1080w, assets/before-after/volvo-exterior-before.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Before mobile car detailing Volvo XC90 Bergen County NJ — pollen and dust on black hood" width="1400" height="1050" loading="lazy" decoding="async">
           </div>
           <span class="ba-tag ba-tag--before">Before</span>
           <span class="ba-tag ba-tag--after">After</span>
@@ -1731,15 +1716,15 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
         <div class="ba-showcase ba-showcase--collage">
           <div class="ba-collage" role="img" aria-label="Lamborghini Urus and two Porsches after luxury exterior detailing">
             <div class="ba-collage-cell">
-              <img src="assets/showcase/luxury-urus.webp" alt="Lamborghini Urus after mobile exterior detailing Bergen County NJ — deep gloss on grey paint and clean wheels" width="1400" height="1050" loading="lazy" decoding="async">
+              <img src="assets/showcase/luxury-urus.webp" srcset="assets/showcase/luxury-urus-480.webp 480w, assets/showcase/luxury-urus-800.webp 800w, assets/showcase/luxury-urus-1080.webp 1080w, assets/showcase/luxury-urus.webp 1400w" sizes="(max-width: 768px) calc(100vw - 32px), 180px" alt="Lamborghini Urus after mobile exterior detailing Bergen County NJ — deep gloss on grey paint and clean wheels" width="1400" height="1050" loading="lazy" decoding="async">
               <span class="ba-collage-label">Lamborghini Urus</span>
             </div>
             <div class="ba-collage-cell">
-              <img src="assets/showcase/luxury-porsche-1.webp" alt="Porsche after mobile exterior detailing Bergen County NJ — mirror-gloss paint and dressed trim" width="1400" height="1050" loading="lazy" decoding="async">
+              <img src="assets/showcase/luxury-porsche-1.webp" srcset="assets/showcase/luxury-porsche-1-480.webp 480w, assets/showcase/luxury-porsche-1-800.webp 800w, assets/showcase/luxury-porsche-1-1080.webp 1080w, assets/showcase/luxury-porsche-1.webp 1400w" sizes="(max-width: 768px) 50vw, 180px" alt="Porsche after mobile exterior detailing Bergen County NJ — mirror-gloss paint and dressed trim" width="1400" height="1050" loading="lazy" decoding="async">
               <span class="ba-collage-label">Porsche</span>
             </div>
             <div class="ba-collage-cell">
-              <img src="assets/showcase/luxury-porsche-2.webp" alt="Porsche after mobile exterior detailing Bergen County NJ — clean body lines and glossy finish" width="1400" height="1050" loading="lazy" decoding="async">
+              <img src="assets/showcase/luxury-porsche-2.webp" srcset="assets/showcase/luxury-porsche-2-480.webp 480w, assets/showcase/luxury-porsche-2-800.webp 800w, assets/showcase/luxury-porsche-2-1080.webp 1080w, assets/showcase/luxury-porsche-2.webp 1400w" sizes="(max-width: 768px) 50vw, 180px" alt="Porsche after mobile exterior detailing Bergen County NJ — clean body lines and glossy finish" width="1400" height="1050" loading="lazy" decoding="async">
               <span class="ba-collage-label">Porsche</span>
             </div>
           </div>
@@ -1753,7 +1738,7 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card ba-card--showcase">
         <div class="ba-showcase">
-          <img src="assets/showcase/luxury-fleet-lineup.webp" alt="Two Porsches and Range Rover after multi-vehicle mobile detailing Bergen County NJ" width="1400" height="1867" loading="lazy" decoding="async">
+          <img src="assets/showcase/luxury-fleet-lineup.webp" srcset="assets/showcase/luxury-fleet-lineup-480.webp 480w, assets/showcase/luxury-fleet-lineup-800.webp 800w, assets/showcase/luxury-fleet-lineup-1080.webp 1080w, assets/showcase/luxury-fleet-lineup.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Two Porsches and Range Rover after multi-vehicle mobile detailing Bergen County NJ" width="1400" height="1867" loading="lazy" decoding="async">
         </div>
         <div class="ba-meta">
           <div class="ba-vehicle">Two Porsches &amp; Range Rover</div>
@@ -1764,7 +1749,7 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card ba-card--showcase">
         <div class="ba-showcase">
-          <img src="assets/showcase/jayco-dolly-front.webp" alt="Jayco Eagle fifth-wheel after mobile RV exterior detailing NJ — glossy white fiberglass front cap" width="1400" height="1050" loading="lazy" decoding="async">
+          <img src="assets/showcase/jayco-dolly-front.webp" srcset="assets/showcase/jayco-dolly-front-480.webp 480w, assets/showcase/jayco-dolly-front-800.webp 800w, assets/showcase/jayco-dolly-front-1080.webp 1080w, assets/showcase/jayco-dolly-front.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="Jayco Eagle fifth-wheel after mobile RV exterior detailing NJ — glossy white fiberglass front cap" width="1400" height="1050" loading="lazy" decoding="async">
         </div>
         <div class="ba-meta">
           <div class="ba-vehicle">Jayco Eagle &ldquo;Dolly&rdquo;</div>
@@ -1775,7 +1760,7 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
 
       <article class="ba-card ba-card--showcase">
         <div class="ba-showcase">
-          <img src="assets/showcase/gator-exterior-hero.webp" alt="John Deere Gator XUV835M after mobile UTV detailing Bergen County NJ — polished green panels and dressed tires" width="1400" height="1050" loading="lazy" decoding="async">
+          <img src="assets/showcase/gator-exterior-hero.webp" srcset="assets/showcase/gator-exterior-hero-480.webp 480w, assets/showcase/gator-exterior-hero-800.webp 800w, assets/showcase/gator-exterior-hero-1080.webp 1080w, assets/showcase/gator-exterior-hero.webp 1400w" sizes="(max-width: 899px) calc(100vw - 32px), 540px" alt="John Deere Gator XUV835M after mobile UTV detailing Bergen County NJ — polished green panels and dressed tires" width="1400" height="1050" loading="lazy" decoding="async">
         </div>
         <div class="ba-meta">
           <div class="ba-vehicle">John Deere Gator XUV835M</div>
@@ -1916,7 +1901,7 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
   <div class="foot-in">
     <div class="foot-top">
       <div>
-        <img class="foot-logo-img" src="assets/cardetail1-logo.webp" width="520" height="261" alt="Cardetail1 Mobile Detailing" loading="lazy" decoding="async">
+        <img class="foot-logo-img" src="assets/cardetail1-logo.webp" srcset="assets/cardetail1-logo-260.webp 260w, assets/cardetail1-logo-390.webp 390w, assets/cardetail1-logo.webp 520w" sizes="116px" width="520" height="261" alt="Cardetail1 Mobile Detailing" loading="lazy" decoding="async">
         <p class="foot-tagline">Based in Bergen County, NJ. Mobile cars, semis, boats, RVs, and powersports — we come to you.</p>
       </div>
       <div class="foot-col">
@@ -2649,6 +2634,23 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
   </div>
 </div>
 
+<!-- Booking runtime: loaded here instead of <head> so it no longer blocks the first paint; still before every inline script that uses it. -->
+<script src="assets/generated/cars-vehicle-catalog.generated.js"></script>
+<script src="assets/vehicle-catalog.js"></script>
+<script src="assets/vehicle-class-resolver.js"></script>
+<script src="assets/generated/brand-model-visuals.generated.js"></script>
+<script src="assets/generated/specialty-brand-model-visuals.generated.js"></script>
+<script src="assets/vehicle-brand-visuals.js"></script>
+<script src="assets/powersports-model-catalog.js"></script>
+<script src="assets/powersports-booking-safety.js"></script>
+<script src="assets/booking-vehicle-summary.js"></script>
+<script src="assets/seasonal-driveway-addon.js"></script>
+<script src="assets/booking-line-items.js" defer></script>
+<script src="assets/booking-review-runtime.js" defer></script>
+<script src="assets/customer-payments-gate.js" defer></script>
+<script src="assets/ceramic-booking.js" defer></script>
+<script src="assets/addon-rules.js" defer></script>
+<script src="assets/travel-fee-client.js"></script>
 <script src="/netlify/lib/admin-session-client.js"></script>
 <script src="assets/icon-3d.js"></script>
 <script src="assets/customer-reviews.js"></script>
