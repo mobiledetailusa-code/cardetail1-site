@@ -1,10 +1,13 @@
 /**
  * Analysis only: which ZIPs WOULD be confirmed automatically under a candidate
  * territory. Changes nothing and approves nothing; the production territory in
- * netlify/lib/auto-confirm-geography.js keeps maxRoadMiles = null until the
- * owner decides.
+ * netlify/lib/auto-confirm-geography.js stays `approved: false` (every request
+ * manual) until the owner approves the proposal in a reviewed change.
  *
- *   node scripts/report-auto-confirm-territory.mjs --max-miles 15 [--cross-hudson] [--json]
+ *   node scripts/report-auto-confirm-territory.mjs                 # the proposed policy, as if approved
+ *   node scripts/report-auto-confirm-territory.mjs --max-miles 25 --states NJ,NY --cross-hudson --origins coord [--json]
+ *
+ * Defaults come from the proposed (unapproved) policy in auto-confirm-geography.js.
  *
  * Counts every ZIP in the travel table (served or not) by outcome, with 2020
  * Census population where the ZIP is a ZCTA, plus a fixed list of sample places.
@@ -20,9 +23,12 @@ const Geo = require('../netlify/lib/auto-confirm-geography');
 const Travel = require('../netlify/lib/travel-fee');
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
-const maxRoadMiles = arg('--max-miles') == null ? null : Number(arg('--max-miles'));
-const crossHudson = process.argv.includes('--cross-hudson');
-const territory = { id: 'analysis', autoConfirm: { maxRoadMiles, crossHudson } };
+const P = Geo.TERRITORIES[0].autoConfirm;
+const maxRoadMiles = arg('--max-miles') == null ? P.maxRoadMiles : Number(arg('--max-miles'));
+const crossHudson = process.argv.includes('--cross-hudson') ? true : P.crossHudson;
+const states = arg('--states') ? arg('--states').split(',') : [...P.states];
+const origins = arg('--origins') === 'coord' ? P.origins.slice(0, 1) : P.origins;
+const territory = { id: 'analysis', autoConfirm: { ...P, approved: true, maxRoadMiles, crossHudson, states, origins } };
 
 const pop = new Map(fs.readFileSync(path.join(ROOT, 'docs/data/zip-census-reconciliation-2026-12-08.csv'), 'utf8')
   .split(/\r?\n/).slice(1).filter(Boolean).map((l) => l.split(',')).map((r) => [r[0], Number(r[4]) || 0]));
@@ -58,10 +64,10 @@ const samples = SAMPLES.map(([z, name]) => {
   const c = Geo.classifyZip(z, { territory });
   return { zip: z, name, miles: c.miles, fee: (Travel.resolveTravelForZip(z) || {}).fee ?? null, outcome: outcome(c.reasons), reasons: c.reasons };
 });
-const result = { territory: territory.autoConfirm, counts, samples };
+const result = { territory: { maxRoadMiles, crossHudson, states, origins: origins.map((o) => o.id) }, counts, samples };
 if (process.argv.includes('--json')) console.log(JSON.stringify(result));
 else {
-  console.log(`candidate maxRoadMiles=${maxRoadMiles} crossHudson=${crossHudson} (analysis only)`);
+  console.log(`candidate maxRoadMiles=${maxRoadMiles} states=${states} crossHudson=${crossHudson} origins=${origins.map((o) => o.id)} (analysis only)`);
   for (const [k, v] of Object.entries(counts)) console.log(`${k.padEnd(40)} ${String(v.zips).padStart(5)} ZIPs  pop ${v.pop}`);
   for (const s of samples) console.log(`${s.zip} ${s.name.padEnd(24)} ${String(s.miles).padStart(4)} mi fee ${String(s.fee).padStart(4)}  ${s.outcome.padEnd(9)} ${s.reasons.join(',')}`);
 }

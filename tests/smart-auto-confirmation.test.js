@@ -1011,3 +1011,83 @@ describe('geographic eligibility (CD1_AUTO_CONFIRM_GEOGRAPHY)', () => {
     } finally { Gates.resolveRuntimeGates = real; }
   });
 });
+
+describe('geographic eligibility with the proposed policy approved (test override only)', () => {
+  const r = rig();
+  const Geo = require('../netlify/lib/auto-confirm-geography');
+  const APPROVED = { id: 'approved-proposal', autoConfirm: { ...Geo.TERRITORIES[0].autoConfirm, approved: true, approvalRef: 'test' } };
+  beforeEach(() => { r.before(); Geo.setTerritoryOverride(APPROVED); });
+  afterEach(() => { r.after(); Geo.setTerritoryOverride(null); });
+  const GEO_ENFORCE = { ...AUTO, CD1_AUTO_CONFIRM_GEOGRAPHY: 'enforce' };
+  const GEO_SHADOW = { ...AUTO, CD1_AUTO_CONFIRM_GEOGRAPHY: 'shadow' };
+  const attempt = (id, env = GEO_ENFORCE) => AC.attemptAutoConfirmation({ bookingId: id, env, nowMs: NOW, deps: r.deps() });
+
+  it('verified local NJ ZIP on an empty day: confirmed once, one notice', async () => {
+    await r.running();
+    const b = pendingReq('CD1-NJ-1', '8:00 AM', [car('full', 'small')], { zipCode: '07650' });
+    await r.seed(b);
+    const out = await attempt(b.id);
+    assert.equal(out.confirmed, true, JSON.stringify(out));
+    assert.equal(r.notices.length, 1);
+  });
+
+  it('second job that day at a different ZIP: travel cannot be established → stays pending, no confirmation notice', async () => {
+    await r.running();
+    const a = pendingReq('CD1-NJ-A', '8:00 AM', [car('full', 'small')], { zipCode: '07601' });
+    await r.seed(a);
+    assert.equal((await attempt(a.id)).confirmed, true);
+    const b = pendingReq('CD1-NJ-B', '12:00 PM', [car('full', 'small')], { zipCode: '07650' });
+    await r.seed(b);
+    const out = await attempt(b.id);
+    assert.equal(out.attempted, false);
+    assert.ok(out.reasons.includes('geo_same_day_travel_unverified'), JSON.stringify(out.reasons));
+    const rec = await r.stored(b.id);
+    assert.equal(rec.appointmentStatus, 'pending_review');
+    assert.equal(rec.confirmedAt, undefined);
+    assert.equal(r.notices.length, 1, 'only the first job was announced as confirmed');
+  });
+
+  it('second job that day at the same verified ZIP: confirmed', async () => {
+    await r.running();
+    const a = pendingReq('CD1-NJ-S1', '8:00 AM', [car('full', 'small')], { zipCode: '07650' });
+    await r.seed(a);
+    assert.equal((await attempt(a.id)).confirmed, true);
+    const b = pendingReq('CD1-NJ-S2', '12:00 PM', [car('full', 'small')], { zipCode: '07650' });
+    await r.seed(b);
+    const out = await attempt(b.id);
+    assert.equal(out.confirmed, true, JSON.stringify(out));
+  });
+
+  it('lock-time guard re-reads the day: a job confirmed meanwhile at another ZIP blocks the CAS', async () => {
+    await r.running();
+    const a = pendingReq('CD1-NJ-L1', '8:00 AM', [car('full', 'small')], { zipCode: '07601' });
+    await r.seed(a);
+    assert.equal((await attempt(a.id)).confirmed, true);
+    const guard = AC.lockedGuard({ booking: pendingReq('CD1-NJ-L2', '12:00 PM', [car()], { zipCode: '07650' }), nowMs: NOW, env: GEO_ENFORCE, deps: {} });
+    const g = await guard({ durationSnapshot: { autoConfirmEligible: true } });
+    assert.equal(g.ok, false);
+    assert.deepEqual(g.reasons, ['geo_same_day_travel_unverified']);
+  });
+
+  it('close New York ZIP (Yonkers) stays manual under the NJ-only proposal', async () => {
+    await r.running();
+    const b = pendingReq('CD1-NY-1', '8:00 AM', [car('full', 'small')], { zipCode: '10701' });
+    await r.seed(b);
+    const out = await attempt(b.id);
+    assert.equal(out.attempted, false);
+    assert.ok(out.reasons.includes('geo_state_not_automatic'), JSON.stringify(out.reasons));
+    assert.equal(r.notices.length, 0);
+  });
+
+  it('shadow: the same-day reason is observed but never blocks', async () => {
+    await r.running();
+    const a = pendingReq('CD1-NJ-H1', '8:00 AM', [car('full', 'small')], { zipCode: '07601' });
+    await r.seed(a);
+    assert.equal((await attempt(a.id, GEO_SHADOW)).confirmed, true);
+    const b = pendingReq('CD1-NJ-H2', '12:00 PM', [car('full', 'small')], { zipCode: '07650' });
+    await r.seed(b);
+    const ev = await AC.evaluate({ booking: b, env: GEO_SHADOW, nowMs: NOW, deps: r.deps() });
+    assert.ok(ev.geography.reasons.includes('geo_same_day_travel_unverified'), JSON.stringify(ev.geography));
+    assert.equal(ev.eligible, true, JSON.stringify(ev.reasons));
+  });
+});

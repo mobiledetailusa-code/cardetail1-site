@@ -18,38 +18,64 @@
  *            attempt and again inside the day lock right before the CAS.
  *
  * Reasons (short codes, never PII):
- *   geo_zip_missing            no 5-digit ZIP on the request
- *   geo_zip_inconsistent       zipCode / zip / the ZIP at the end of the address disagree
- *   geo_zip_unknown            ZIP not in the travel table
- *   geo_outside_service_area   the travel table prices it as out of area
- *   geo_point_unverified       the table point is not a verified Census location
- *                              (no ZCTA, uncorrected, rounding exclusion)
- *   geo_point_shared           several ZIPs share the same point (placeholder)
- *   geo_territory_not_approved the territory has no owner-approved automatic radius
- *   geo_outside_auto_territory beyond the approved automatic radius
- *   geo_cross_hudson_manual    bridge/tunnel ZIP and the territory does not allow it
- *   geo_unreadable             anything above could not be evaluated (fail closed)
+ *   geo_zip_missing                 no 5-digit ZIP on the request
+ *   geo_zip_inconsistent            zipCode / zip / the ZIP at the end of the address disagree
+ *   geo_zip_unknown                 ZIP not in the travel table
+ *   geo_outside_service_area        the travel table prices it as out of area
+ *   geo_point_unverified            the table point is not a verified Census location
+ *                                   (no ZCTA, uncorrected, rounding exclusion)
+ *   geo_point_shared                several ZIPs share the same point (placeholder)
+ *   geo_territory_not_approved      the territory policy is not owner-approved
+ *   geo_state_not_automatic         the ZIP's state is not in the approved automatic states
+ *   geo_outside_auto_territory      beyond the approved radius from ANY reference origin
+ *   geo_cross_hudson_manual         bridge/tunnel ZIP and the territory does not allow it
+ *   geo_same_day_travel_unverified  another appointment already holds the team that day
+ *                                   and the drive between them cannot be established
+ *                                   without paid routing (only an identical verified ZIP
+ *                                   counts as established)
+ *   geo_unreadable                  anything above could not be evaluated (fail closed)
  *
- * Territories: one per (future) regional operator. Today there is one, around
- * the current operational base (travel-fee COORD_BASE), with NO approved radius:
- * in enforce mode nothing is confirmed automatically until the owner approves
- * `maxRoadMiles`. Adding a territory adds no capacity: team capacity stays in
- * capacity-lanes.js and its own gate.
+ * Distance basis: "estimated road miles" = straight-line (haversine) miles × 1.25
+ * (travel-fee ROAD_FACTOR) from each reference origin to the ZIP's verified Census
+ * point, rounded like the fee. A radius of R estimated road miles is R / 1.25
+ * straight-line miles. Because the fee origin (COORD_BASE, labelled 07601) sits
+ * 2.84 mi from the Census 07601 point and 4.6 mi from Palisades Park, the radius
+ * must hold from EVERY reference origin (the most conservative reading).
+ *
+ * Territories: one per (future) regional operator. Adding a territory adds no
+ * capacity: team capacity stays in capacity-lanes.js and its own gate.
  */
 
 const Travel = require('./travel-fee');
 const Verification = require('./data/zip-point-verification');
+const { base: COORD_BASE } = require('./data/service-area-zip-coords');
 
+const REFERENCE_ORIGINS = Object.freeze([
+  Object.freeze({ id: 'coord_base', lat: COORD_BASE.lat, lon: COORD_BASE.lon, note: 'travel-fee origin (labelled 07601)' }),
+  Object.freeze({ id: 'census_07601_hackensack', lat: 40.8894, lon: -74.0457, note: '2020 Census ZCTA 07601 interior point' }),
+  Object.freeze({ id: 'census_07650_palisades_park', lat: 40.8470173, lon: -73.9970615, note: '2020 Census ZCTA 07650 interior point' }),
+]);
+
+/**
+ * Proposed initial policy, recorded for owner approval. `approved: false` means
+ * it is NOT applied: every request evaluates as geo_territory_not_approved.
+ * Approval is a reviewed code change setting approved: true and approvalRef.
+ */
 const TERRITORIES = Object.freeze([
   Object.freeze({
     id: 'nj-bergen-base',
     operatorId: 'cardetail1',
     marketId: null, // capacity-lanes default market
-    origin: 'travel-fee.COORD_BASE',
     autoConfirm: Object.freeze({
-      maxRoadMiles: null, // owner decision; null = not approved → manual
-      crossHudson: null, // owner decision; anything but true → manual
+      approved: false,
       approvalRef: null,
+      proposed: '2026-12-08',
+      distanceBasis: 'estimated_road_miles',
+      maxRoadMiles: 15,
+      origins: REFERENCE_ORIGINS,
+      states: Object.freeze(['NJ']),
+      crossHudson: false,
+      sameDayTravel: 'identical_verified_zip_only',
     }),
   }),
 ]);
@@ -80,6 +106,17 @@ function zip5(v) {
   return d.length >= 5 ? d.slice(0, 5) : '';
 }
 
+/** USPS ZIP3 → state for the states the region touches; anything else is null. */
+function stateForZip(zip) {
+  const p = Number(String(zip).slice(0, 3));
+  if (!Number.isFinite(p)) return null;
+  if (p >= 70 && p <= 89) return 'NJ';
+  if ((p >= 100 && p <= 149) || p === 5) return 'NY';
+  if (p >= 60 && p <= 69) return 'CT';
+  if (p >= 150 && p <= 196) return 'PA';
+  return null;
+}
+
 /** ZIP at the end of a free-text address ("..., NJ 07650" / "07650-1234"). */
 function addressZip(address) {
   const m = String(address || '').trim().match(/(?:^|[^\d])(\d{5})(?:-\d{4})?\s*$/);
@@ -98,14 +135,27 @@ function requestZip(booking) {
   return { zip: all[0] };
 }
 
+let _territoryOverride = null;
+/** Tests only: replace the territory every evaluation uses (null restores). */
+function setTerritoryOverride(t) { _territoryOverride = t || null; }
+
 function territoryForZip(/* zip */) {
   // Single operator today. Future: resolve by capacity-lanes market ZIP prefixes.
-  return TERRITORIES[0];
+  return _territoryOverride || TERRITORIES[0];
+}
+
+const R_MI = 3958.8;
+const rad = (d) => (d * Math.PI) / 180;
+function estimatedRoadMiles(a, b) {
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2
+    + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
+  return Math.round(2 * R_MI * Math.asin(Math.sqrt(h)) * Travel.ROAD_FACTOR);
 }
 
 /**
  * Pure classification of one ZIP. `territory` may be overridden (analysis and
- * tests only); production uses the approved territory, which has no radius yet.
+ * tests only); production uses TERRITORIES, whose policy is not approved yet.
+ * `miles` is the largest estimated road distance over the reference origins.
  */
 function classifyZip(zip, { territory = null } = {}) {
   const z = zip5(zip);
@@ -113,15 +163,17 @@ function classifyZip(zip, { territory = null } = {}) {
   const reasons = [];
   const t = territory || territoryForZip(z);
   if (!Travel.zipCoordIndex().has(z)) return { reasons: ['geo_zip_unknown'], zip: z, miles: null, territoryId: t.id };
-  const travel = Travel.resolveTravelForZip(z);
-  const miles = Travel.estimateMilesForZip(z);
-  if (!travel) reasons.push('geo_outside_service_area');
+  const ac = (t && t.autoConfirm) || {};
+  const point = Travel.zipCoordIndex().get(z);
+  const origins = Array.isArray(ac.origins) && ac.origins.length ? ac.origins : [COORD_BASE];
+  const miles = Math.max(...origins.map((o) => estimatedRoadMiles(o, point)));
+  if (!Travel.resolveTravelForZip(z)) reasons.push('geo_outside_service_area');
   if (!verifiedZips().has(z)) reasons.push('geo_point_unverified');
   if (sharedPointZips().has(z)) reasons.push('geo_point_shared');
-  const ac = (t && t.autoConfirm) || {};
+  if (ac.approved !== true) reasons.push('geo_territory_not_approved');
+  if (!Array.isArray(ac.states) || !ac.states.includes(stateForZip(z))) reasons.push('geo_state_not_automatic');
   const max = Number.isFinite(ac.maxRoadMiles) && ac.maxRoadMiles > 0 ? ac.maxRoadMiles : null;
-  if (max == null) reasons.push('geo_territory_not_approved');
-  else if (!(Number.isFinite(miles) && miles <= max)) reasons.push('geo_outside_auto_territory');
+  if (max == null || !(Number.isFinite(miles) && miles <= max)) reasons.push('geo_outside_auto_territory');
   if (Travel.crossHudsonSurchargeForZip(z) && ac.crossHudson !== true) reasons.push('geo_cross_hudson_manual');
   return { reasons: [...new Set(reasons)], zip: z, miles, territoryId: t.id };
 }
@@ -138,13 +190,50 @@ function geographyReasons(booking, opts = {}) {
   }
 }
 
+const TEAM_COMMITMENTS = new Set(['confirmed', 'offer_hold', 'unknown']);
+
+/**
+ * Same-day travel feasibility. The fixed travel buffer cannot prove that the
+ * team can drive between two jobs, and no paid routing is used, so any other
+ * appointment holding the team that day sends this request to a person, unless
+ * both are at the same verified (non-shared) ZIP. Unreadable occupancy, an
+ * unreadable neighbour or a neighbour without a usable ZIP → manual.
+ * `occupancy` is the day occupancy read by auto-confirmation (readDayOccupancy). Never throws.
+ */
+function sameDayTravelReasons(booking, occupancy) {
+  try {
+    if (!occupancy || occupancy.ok !== true) return ['geo_same_day_travel_unverified'];
+    const self = String((booking && (booking.id || booking.bookingId)) || '');
+    const others = (occupancy.occupants || []).filter((o) => TEAM_COMMITMENTS.has(o.commitment) && String(o.bookingId) !== self);
+    if (!others.length) return [];
+    const mine = requestZip(booking);
+    const ok = (z) => z && verifiedZips().has(z) && !sharedPointZips().has(z);
+    if (!mine.zip || !ok(mine.zip)) return ['geo_same_day_travel_unverified'];
+    const books = occupancy.bookings instanceof Map ? occupancy.bookings : new Map();
+    for (const o of others) {
+      const key = String(o.bookingId);
+      const b = books.get(key) || books.get(key.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 48)) || null;
+      const theirs = b ? requestZip(b) : {};
+      if (theirs.zip !== mine.zip) return ['geo_same_day_travel_unverified'];
+    }
+    return [];
+  } catch {
+    return ['geo_same_day_travel_unverified'];
+  }
+}
+
 module.exports = {
   TERRITORIES,
+  REFERENCE_ORIGINS,
   classifyZip,
   geographyReasons,
+  sameDayTravelReasons,
   requestZip,
   addressZip,
+  stateForZip,
   territoryForZip,
+  setTerritoryOverride,
   verifiedZips,
   sharedPointZips,
+  estimatedRoadMiles,
 };

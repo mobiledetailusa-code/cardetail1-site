@@ -258,13 +258,25 @@ async function capacityReasons(booking, patch, config, nowMs, deps) {
   return [];
 }
 
-async function dayReasons(booking, nowMs) {
+async function readDay(booking, nowMs) {
   const CE = require('./capacity-engine');
-  const DE = require('./duration-enforcement');
   const SlotIndex = require('./slot-index');
-  const occ = await CE.readDayOccupancy(booking.preferredDate, { nowMs, store: await SlotIndex.slotIndexStore() });
+  return CE.readDayOccupancy(booking.preferredDate, { nowMs, store: await SlotIndex.slotIndexStore() });
+}
+
+function dayReasonsFrom(booking, occ) {
+  const DE = require('./duration-enforcement');
   const day = DE.dayAutoConfirmEligibility(occ, { excludeId: booking.id || booking.bookingId });
   return day.eligible ? [] : [day.reason || 'day_not_eligible'];
+}
+
+async function dayReasons(booking, nowMs) {
+  return dayReasonsFrom(booking, await readDay(booking, nowMs));
+}
+
+/** Same-day travel feasibility (geography gate). Never throws; failure → manual reason. */
+function sameDayGeoReasons(booking, occ) {
+  try { return require('./auto-confirm-geography').sameDayTravelReasons(booking, occ); } catch { return ['geo_same_day_travel_unverified']; }
 }
 
 /**
@@ -294,7 +306,18 @@ async function evaluate({ booking, env = process.env, nowMs = Date.now(), deps =
     plan = DE.planEnforcedOccupancy({ booking, date: booking.preferredDate, startTime: booking.preferredTime, config, ctx, reason: 'confirm', flex });
     reasons.push(...durationReasons(plan));
     if (plan && plan.ok) {
-      try { reasons.push(...await dayReasons(booking, nowMs)); } catch { reasons.push('occupancy_unreadable'); }
+      try {
+        const occ = await readDay(booking, nowMs);
+        reasons.push(...dayReasonsFrom(booking, occ));
+        if (geo.mode !== MODES.OFF) {
+          const sameDay = sameDayGeoReasons(booking, occ);
+          geo.observed.push(...sameDay);
+          if (geo.mode === MODES.ENFORCE) reasons.push(...sameDay);
+        }
+      } catch {
+        reasons.push('occupancy_unreadable');
+        if (geo.mode === MODES.ENFORCE) reasons.push('geo_same_day_travel_unverified');
+      }
       try { reasons.push(...await capacityReasons(booking, DE.planFields(plan), config, nowMs, deps)); } catch { reasons.push('capacity_unreadable'); }
     }
   }
@@ -325,8 +348,13 @@ function lockedGuard({ booking, nowMs, deps, env = process.env }) {
       return { ok: false, error: 'duration_not_eligible_at_confirmation', reasons: ['duration_not_eligible_at_confirmation'] };
     }
     try {
-      const day = await dayReasons(booking, nowMs);
+      const occ = await readDay(booking, nowMs);
+      const day = dayReasonsFrom(booking, occ);
       if (day.length) return { ok: false, error: day[0], reasons: day };
+      if (geo.mode === MODES.ENFORCE) {
+        const sameDay = sameDayGeoReasons(booking, occ);
+        if (sameDay.length) return { ok: false, error: sameDay[0], reasons: sameDay };
+      }
     } catch {
       return { ok: false, error: 'occupancy_unreadable', reasons: ['occupancy_unreadable'] };
     }
