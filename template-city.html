@@ -462,10 +462,10 @@ body{background:var(--bg0);color:var(--tx);font-family:var(--fb);font-size:15px;
 .rv-btn:hover:not(:disabled){background:var(--blue);color:var(--white)}
 .rv-btn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .rv-btn:disabled{opacity:.35;cursor:default}
-.rv-dots{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:60%}
-.rv-dot{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.18);cursor:pointer;transition:.25s;padding:0;border:0}
+.rv-dots{display:flex;gap:0;align-items:center;flex-wrap:wrap;justify-content:center;max-width:60%}
+.rv-dot{position:relative;width:24px;height:24px;border-radius:50%;background:transparent;cursor:pointer;transition:.25s;padding:0;border:0}.rv-dot::before{content:'';position:absolute;left:50%;top:50%;width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.18);transform:translate(-50%,-50%);transition:.25s}
 .rv-dot:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-.rv-dot.active{background:var(--blue);width:20px;border-radius:4px}
+.rv-dot.active{width:32px}.rv-dot.active::before{background:var(--blue);width:20px;border-radius:4px}
 #reviews .rv-card .rv-name{color:var(--white)}
 #reviews .rv-card .rv-text{color:var(--tx);margin:0;font-family:var(--fb)}
 #reviews .rv-quote[data-clamp="5"]{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;line-height:1.55;max-height:calc(1.55em * 5)}

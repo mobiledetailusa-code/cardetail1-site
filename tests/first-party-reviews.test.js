@@ -105,7 +105,7 @@ test('compact carousel replaces the featured grid and mixes portal reviews', () 
 });
 
 test('reviews section reserves a bounded height and clears the sticky nav', () => {
-  assert.match(index, /#reviews\{content-visibility:auto;contain-intrinsic-size:760px;scroll-margin-top:76px\}/);
+  assert.match(index, /#reviews\{content-visibility:auto;contain-intrinsic-size:auto 760px;scroll-margin-top:76px\}/);
 });
 
 test('homepage and reviews module do not add paid Places API or review schema', () => {

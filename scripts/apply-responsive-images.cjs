@@ -27,7 +27,6 @@ const SIZES_COLLAGE_CELL = '(max-width: 768px) 50vw, 180px';
 /** Logo is drawn 36–92 CSS px tall at 520×261 → 72–184 CSS px wide. */
 const SIZES_LOGO_NAV = '(max-width: 768px) 84px, 104px';
 const SIZES_LOGO_HERO = '(max-width: 768px) 140px, 184px';
-const SIZES_LOGO_FOOT = '116px';
 
 const GALLERY_WIDTHS = [480, 800, 1080];
 const LOGO = 'assets/cardetail1-logo.webp';
@@ -67,7 +66,10 @@ function galleryTag(tag, sizes) {
 
 function logoTag(tag) {
   const cls = attr(tag, 'class') || '';
-  const sizes = /nav-logo-img/.test(cls) ? SIZES_LOGO_NAV : /foot-logo-img/.test(cls) ? SIZES_LOGO_FOOT : SIZES_LOGO_HERO;
+  // The footer must stay byte-identical to the canonical public footer partial
+  // (tests/my-garage-precommit.test.js); it is lazy and below the fold anyway.
+  if (/foot-logo-img/.test(cls)) return tag;
+  const sizes = /nav-logo-img/.test(cls) ? SIZES_LOGO_NAV : SIZES_LOGO_HERO;
   return addSrcset(tag, srcsetFor(LOGO, LOGO_WIDTHS, 520), sizes);
 }
 
