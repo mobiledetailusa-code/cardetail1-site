@@ -9,8 +9,11 @@
 //   header row required; columns GCLID, GBRAID, WBRAID, Conversion action,
 //   Conversion date and time, Conversion value, Order ID, Event source.
 //   Timestamps need a zone ("Z" accepted). No currency column is listed, so the
-//   conversion action's default currency applies. E-mail/phone are not used for
-//   click imports (enhanced conversions for leads only).
+//   conversion action's default currency applies. The file never contains
+//   e-mail or phone, hashed or not. Enhanced conversions (email only, PR #449)
+//   are OFF and not produced here; buildConversionRecord/queueConversionExport
+//   below are an unused, separately gated queue (GOOGLE_ADS_EXPORT_ENABLED),
+//   and hashPhone is only used in memory to count distinct paying customers.
 // - Conversion adjustments (support.google.com/google-ads/answer/7686280):
 //   fields Order ID, Conversion Name, Adjustment Time, Adjustment Type
 //   (RETRACT | RESTATE), Adjusted Value, Adjusted Value Currency. Adjustments
@@ -395,7 +398,7 @@ function buildDataManagerExport(items, options = {}) {
     excluded,
     notes: [
       'Manual import only. Nothing was sent to Google.',
-      `Click-ID imports: up to ${config.clickWindowDays} days after the click. Enhanced conversions for leads (hashed e-mail/phone) allow only ${ENHANCED_LEADS_WINDOW_DAYS} days and are not exported by V1.`,
+      `Click-ID imports: up to ${config.clickWindowDays} days after the click. The file carries no e-mail or phone, hashed or not. Enhanced conversions (email only) are OFF and not exported; Google allows them only ${ENHANCED_LEADS_WINDOW_DAYS} days.`,
       'Use consecutive non-overlapping since/until windows; Order IDs are stable and Google rejects duplicates.',
       'Conversion value uses the conversion action default currency (Data Manager lists no currency column).',
       'Adjustments are review-only (no CSV) until the Google Ads template header and Data Manager support are verified.',

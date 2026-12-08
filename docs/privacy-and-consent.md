@@ -82,12 +82,18 @@ Booking attribution has four independent gates, all off by default (production f
 
 | Gate | What it allows | Needs before turning on |
 |---|---|---|
-| `CD1_AD_ATTRIBUTION_CAPTURE=on` | **Internal attribution.** With Analytics or Marketing consent under `2026-12-privacy-v2`, the booking stores the sanitized campaign tags, landing page, referrer domain and timestamps of the visit. **No click IDs.** Already disclosed: "We may save those campaign tags with your booking request". | `CD1_AD_ATTRIBUTION_RETENTION_PURGE=on` stays on |
+| `CD1_AD_ATTRIBUTION_CAPTURE=on` | **Internal attribution.** With Analytics or Marketing consent under `2026-12-privacy-v2`, the booking stores the campaign tags, landing page and referrer site of the visit, each reduced to a server-side allowlist (`UTM_ALLOWLIST`, `LANDING_PATHS`, `REFERRER_DOMAINS` in `ad-attribution.js`; unknown values are stored as `other`, `utm_term` is never stored), plus timestamps. **No click IDs and no free text from the link.** Already disclosed: "We may save those campaign tags with your booking request". | `CD1_AD_ATTRIBUTION_RETENTION_PURGE=on` stays on |
 | `CD1_AD_ATTRIBUTION_REPORT=on` | Admin-only internal report (`view=report`): requests, confirmations, completions, payments, refunds, net revenue, CPA/CAC and ROAS for one campaign with admin-entered spend. No contact data in the output. | Nothing beyond admin auth |
 | `CD1_AD_ATTRIBUTION_CLICK_IDS=on` | Also store gclid/gbraid/wbraid on the booking, only with Marketing consent and never with GPC. | Privacy Policy update removing "Not in use yet" for saving click identifiers with bookings |
 | `CD1_AD_ATTRIBUTION_EXPORT=on` | Admin-only Google offline-conversion file (`view=export`, also needs the report gate). Nothing is uploaded by the site. | The click-ID gate, the policy update, offline conversion actions in Google Ads, and owner approval of each upload |
 
-`utm_term` is a campaign term, not a customer identifier. Visitors who decline Analytics and Marketing produce no attribution at all: their bookings still count in the report's `totals` and as `unattributed`, and campaign CPA/CAC are therefore upper bounds and ROAS a lower bound (`coverage.campaignMetricsAre = lower_bound_counts`).
+Report metrics (cohort = booking requests in the period, calendar days in the Google Ads account time zone, `America/Los_Angeles`, verified 2026-12-07):
+
+- `costPerPayingCustomerCents`: spend per distinct paying customer of the campaign, new or returning.
+- `newCustomerCacCents`: spend per distinct paying campaign customer with no booking request before the period (same e-mail or phone, compared in memory). Customers who changed e-mail and phone look new.
+- `roas`: net collected (settled minus refunded, as recorded when the report runs) divided by spend. Refunds after the period lower it on re-run; refunds in progress are counted in `pendingRefund` and not yet subtracted.
+
+Campaign figures are estimates, not bounds (`coverage.campaignMetricsAre = estimates_last_tagged_touch_consented_only`): visitors who decline Analytics and Marketing produce no attribution (their bookings count only in `totals` and as `unattributed`), and last-tagged-touch credit can also include bookings the campaign did not cause.
 
 ## PII handling
 

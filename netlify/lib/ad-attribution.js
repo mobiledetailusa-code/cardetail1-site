@@ -10,9 +10,11 @@
 //
 // Consent: advertising click IDs (gclid, gbraid, wbraid) are kept only when the
 // browser reported Marketing consent at submit time. Marketing consent is what
-// revenue-events.js maps to ad_user_data / ad_personalization = granted. UTMs,
-// landing page and timestamps are first-party analytics fields, which the site
-// already stores in revenue events. A later consent withdrawal is recorded with
+// revenue-events.js maps to ad_user_data / ad_personalization = granted, and
+// they are stored only with CD1_AD_ATTRIBUTION_CLICK_IDS=on. UTMs, landing page
+// and referrer need Analytics or Marketing and are reduced to server-side
+// allowlists (unknown values become "other", utm_term is dropped), so no free
+// text from a link reaches the booking. A later consent withdrawal is recorded with
 // recordConsentWithdrawal() and removes the click IDs for export.
 
 'use strict';
@@ -26,7 +28,6 @@ const ATTRIBUTION_CLASSES = Object.freeze(['click_id', 'utm', 'unknown']);
 // e-mail addresses) is malformed and dropped.
 const CLICK_ID_RE = /^[A-Za-z0-9_-]{8,256}$/;
 const HOST_RE = /^[a-z0-9.-]{1,253}$/;
-const MAX_TEXT = 150;
 const MAX_PATH = 200;
 const MAX_FUTURE_SKEW_MS = 10 * 60 * 1000;
 const MAX_AGE_MS = 400 * 24 * 60 * 60 * 1000;
@@ -51,12 +52,47 @@ function clickIdStorageEnabled(env = process.env) {
   return String(env.CD1_AD_ATTRIBUTION_CLICK_IDS || '').trim().toLowerCase() === 'on';
 }
 
-function cleanText(value, max = MAX_TEXT) {
+// Server-side allowlists (internal attribution). Only known values are stored;
+// anything else becomes OTHER, so free text from a link (an e-mail, a phone, a
+// click ID pasted into a UTM, a name in a path) can never reach a booking.
+// utm_term is never stored: the report does not need the keyword.
+const OTHER = 'other';
+const UTM_ALLOWLIST = Object.freeze({
+  utm_source: Object.freeze(['google', 'bing', 'microsoft', 'facebook', 'instagram', 'meta', 'yelp', 'thumbtack', 'nextdoor', 'chatgpt.com', 'newsletter', 'email', 'sms']),
+  utm_medium: Object.freeze(['cpc', 'ppc', 'paid', 'paidsearch', 'paid_search', 'sem', 'display', 'video', 'organic', 'referral', 'social', 'paid_social', 'email', 'sms', 'local']),
+  // Campaign slugs the business uses (Google Ads final URL suffixes and GBP links).
+  utm_campaign: Object.freeze(['cd1-p1-hudson', 'cd1-p2-bergen', 'cardetail1-winter', 'gbp_website', 'gbp_booking']),
+  // Google Ads {matchtype}: exact, phrase, broad.
+  utm_content: Object.freeze(['e', 'p', 'b']),
+  utm_term: Object.freeze([]),
+});
+// Public landing pages (sitemap.xml; tests keep this in sync). Other paths are OTHER.
+const LANDING_PATHS = Object.freeze(new Set([
+  '/', '/boats-detailing', '/rv-detailing', '/powersports-detailing', '/fleet-services', '/trucks-detailing',
+  '/multi-vehicle-detailing', '/ceramic-coating', '/new-jersey-hub', '/ny-metro-hub', '/connecticut-hub',
+  '/pennsylvania-hub', '/bergen-county-hub', '/essex-county-hub', '/hudson-county-hub', '/passaic-county-hub',
+  '/union-county-hub', '/morris-county-hub', '/rockland-county-hub', '/fairfield-county-hub',
+  '/palisades-park-mobile-detailing', '/fort-lee-mobile-detailing', '/paramus-mobile-detailing',
+  '/hackensack-mobile-detailing', '/englewood-mobile-detailing', '/teaneck-mobile-detailing',
+  '/ridgewood-mobile-detailing', '/edgewater-mobile-detailing', '/franklin-lakes-mobile-detailing',
+  '/mahwah-mobile-detailing', '/tenafly-mobile-detailing', '/newark-mobile-detailing', '/trenton-mobile-detailing',
+  '/westchester-mobile-detailing', '/blog', '/detailing-vs-car-wash', '/how-often-to-detail',
+  '/mobile-detailing-what-to-expect', '/reviews', '/terms-conditions', '/privacy-policy',
+]));
+// Referrer sites, matched on the domain or a subdomain of it. Others are OTHER.
+const REFERRER_DOMAINS = Object.freeze([
+  'google.com', 'bing.com', 'duckduckgo.com', 'yahoo.com', 'facebook.com', 'instagram.com', 'yelp.com',
+  'thumbtack.com', 'nextdoor.com', 'chatgpt.com', 'cardetail1.com', 'com.google.android.gm',
+]);
+
+function allowUtm(key, value) {
   if (typeof value !== 'string') return null;
-  // Strip control characters and collapse whitespace.
-  const out = value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!out) return null;
-  return out.slice(0, max);
+  const v = value.trim().toLowerCase();
+  if (!v) return null;
+  const list = UTM_ALLOWLIST[key];
+  if (!list) return null;
+  if (key === 'utm_term') return null;
+  return list.includes(v) ? v : OTHER;
 }
 
 function cleanClickId(value) {
@@ -71,14 +107,20 @@ function cleanPath(value) {
   if (!raw.startsWith('/') || raw.startsWith('//')) return null;
   // Path only: a query string could carry PII or tokens.
   const path = raw.split(/[?#]/)[0];
-  if (!/^\/[A-Za-z0-9/_.~%-]*$/.test(path)) return null;
-  return path.slice(0, MAX_PATH);
+  if (!/^\/[A-Za-z0-9/_.~%-]*$/.test(path) || path.length > MAX_PATH) return OTHER;
+  // Only known public pages are stored; any other path could carry a name,
+  // phone or token in its segments.
+  let p = path.toLowerCase().replace(/\/index\.html$/, '/').replace(/\.html$/, '');
+  if (p.length > 1) p = p.replace(/\/+$/, '');
+  return LANDING_PATHS.has(p) ? p : OTHER;
 }
 
 function cleanHost(value) {
   if (typeof value !== 'string') return null;
   const h = value.trim().toLowerCase().replace(/\.$/, '');
-  return HOST_RE.test(h) ? h : null;
+  if (!h || !HOST_RE.test(h)) return null;
+  const known = REFERRER_DOMAINS.find((d) => h === d || h.endsWith(`.${d}`));
+  return known || OTHER;
 }
 
 function cleanTimestamp(value, nowMs) {
@@ -93,7 +135,7 @@ function cleanTimestamp(value, nowMs) {
 function cleanTouch(raw, nowMs, allowClickIds) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const touch = {};
-  UTM_KEYS.forEach((key) => { touch[key] = cleanText(raw[key]); });
+  UTM_KEYS.forEach((key) => { touch[key] = allowUtm(key, raw[key]); });
   touch.landing_page = cleanPath(raw.landing_page);
   touch.referrer_domain = cleanHost(raw.referrer_domain);
   touch.seen_at = cleanTimestamp(raw.seen_at || raw.first_seen_at, nowMs);
@@ -150,7 +192,7 @@ function sanitizeBookingAttribution(raw, { now = new Date(), storeClickIds = tru
       firstTouch: cleanTouch(raw.first_touch, nowMs, allowClickIds),
       lastTouch: cleanTouch(raw.last_touch, nowMs, allowClickIds),
     };
-    UTM_KEYS.forEach((key) => { record[key] = cleanText(raw[key]); });
+    UTM_KEYS.forEach((key) => { record[key] = allowUtm(key, raw[key]); });
     CLICK_ID_KEYS.forEach((key) => { record[key] = allowClickIds ? cleanClickId(raw[key]) : null; });
     // The click time Google measures the import window from: the attribution
     // touch's own time. Only a click ID on that same touch is ever used.
@@ -319,6 +361,11 @@ module.exports = {
   CLICK_ID_KEYS,
   UTM_KEYS,
   ATTRIBUTION_CLASSES,
+  UTM_ALLOWLIST,
+  LANDING_PATHS,
+  REFERRER_DOMAINS,
+  OTHER,
+  allowUtm,
   captureEnabled,
   clickIdStorageEnabled,
   sanitizeBookingAttribution,

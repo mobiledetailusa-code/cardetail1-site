@@ -77,10 +77,29 @@ function countDistinctCustomers(bookings) {
   return new Set(bookings.map((b) => find(`b:${b.id}`))).size;
 }
 
+function identityKeys(b) {
+  return [hashEmail(b.email || b.customerEmail), hashPhone(b.phone || b.customerPhone)].filter(Boolean);
+}
+
+/**
+ * Earliest booking request (finalizedAt) on record per e-mail/phone hash, over
+ * every non-draft booking passed in. Hashes stay in memory only.
+ */
+function earliestRequestByIdentity(bookings) {
+  const earliest = new Map();
+  bookings.forEach((b) => {
+    if (!b || b.isDraft === true) return;
+    const ms = Date.parse(b.finalizedAt || '');
+    if (!Number.isFinite(ms)) return;
+    identityKeys(b).forEach((k) => { if (!earliest.has(k) || ms < earliest.get(k)) earliest.set(k, ms); });
+  });
+  return earliest;
+}
+
 function emptyBucket() {
   return {
     requested: 0, confirmed: 0, completed: 0, paidBookings: 0, paidCustomers: 0,
-    cancelled: 0, refunded: 0, netCollectedCents: 0,
+    cancelled: 0, refunded: 0, pendingRefund: 0, netCollectedCents: 0,
   };
 }
 
@@ -156,6 +175,7 @@ function buildAttributionReport(input = {}) {
       if (paid) b.paidBookings += 1;
       if (cancelled) b.cancelled += 1;
       if (refund) b.refunded += 1;
+      if (timeline.pendingRefund) b.pendingRefund += 1;
       b.netCollectedCents += timeline.money.netRevenueCents;
     });
     if (paid) {
@@ -188,6 +208,23 @@ function buildAttributionReport(input = {}) {
   REPORT_CLASSES.forEach((c) => { buckets[c].paidCustomers = countDistinctCustomers(paidByClass[c]); });
   totals.paidCustomers = countDistinctCustomers(paidAll);
   campaignScope.paidCustomers = countDistinctCustomers(paidInCampaign);
+  // New customer: a paying campaign customer with no booking request on record
+  // before the period (same e-mail or phone). Needs the booking history before
+  // the period; without it new customers are unknown.
+  const history = Array.isArray(input.priorBookings) ? input.priorBookings : null;
+  let newPaidCustomers = null;
+  let newCustomerUnidentified = 0;
+  if (history) {
+    const cohortAll = (Array.isArray(input.bookings) ? input.bookings : []);
+    const earliest = earliestRequestByIdentity(history.concat(cohortAll));
+    const firstTimers = paidInCampaign.filter((b) => {
+      const keys = identityKeys(b);
+      if (!keys.length) { newCustomerUnidentified += 1; return false; }
+      return keys.every((k) => fromMs == null || earliest.get(k) >= fromMs);
+    });
+    newPaidCustomers = countDistinctCustomers(firstTimers);
+  }
+  campaignScope.newPaidCustomers = newPaidCustomers;
   const attributed = totals.requested - notCaptured;
   const coverage = {
     cohortBookings: totals.requested,
@@ -195,9 +232,11 @@ function buildAttributionReport(input = {}) {
     withoutAttribution: notCaptured,
     attributedShare: totals.requested ? Math.round((attributed / totals.requested) * 1000) / 1000 : null,
     // Bookings from visitors who declined Analytics and Marketing carry no
-    // attribution by design, so campaign counts are a floor: CPA/CAC are upper
-    // bounds and ROAS is a lower bound. Totals above include every booking.
-    campaignMetricsAre: 'lower_bound_counts',
+    // attribution by design, so campaign counts miss some of the campaign's
+    // bookings. Attribution is last tagged touch, which can also credit a
+    // booking the campaign did not cause. Campaign metrics are estimates, not
+    // bounds. Totals above include every booking.
+    campaignMetricsAre: 'estimates_last_tagged_touch_consented_only',
   };
 
   const costable = campaign != null && spendCents != null;
@@ -205,7 +244,11 @@ function buildAttributionReport(input = {}) {
     campaign,
     spendCents: costable ? spendCents : null,
     confirmedBookingCpaCents: costable && campaignScope.confirmed ? Math.round(spendCents / campaignScope.confirmed) : null,
-    paidCustomerCpaCents: costable && campaignScope.paidCustomers ? Math.round(spendCents / campaignScope.paidCustomers) : null,
+    // Spend per distinct paying customer (new and returning).
+    costPerPayingCustomerCents: costable && campaignScope.paidCustomers ? Math.round(spendCents / campaignScope.paidCustomers) : null,
+    // New-customer CAC: spend per distinct paying campaign customer with no
+    // booking request before the period. Null without booking history.
+    newCustomerCacCents: costable && newPaidCustomers ? Math.round(spendCents / newPaidCustomers) : null,
     attributedNetCollectedCents: campaign ? campaignScope.netCollectedCents : null,
     roas: costable && spendCents > 0 ? Math.round((campaignScope.netCollectedCents / spendCents) * 100) / 100 : null,
   };
@@ -215,8 +258,13 @@ function buildAttributionReport(input = {}) {
   else if (spendCents == null) notes.push('spend_not_provided: enter this campaign cost for the same period');
   if (notCaptured) {
     notes.push(`${notCaptured} booking(s) have no captured attribution (requested before capture was enabled, the visitor did not give Analytics or Marketing consent, or the link had no campaign tags); they are counted in totals and as unattributed`);
-    if (campaign) notes.push('consent_floor: campaign results count only consented, tagged bookings, so confirmed-booking CPA and paid-customer CAC are upper bounds and ROAS is a lower bound');
+    if (campaign) notes.push('consent_gap: campaign results count only bookings from visitors who gave Analytics or Marketing consent and arrived with this campaign tag; declined-consent bookings of this campaign are missing, so CPA and cost per customer tend to be overstated and ROAS understated, but this is not guaranteed');
   }
+  if (campaign) notes.push('last_touch_estimate: a booking is credited to the last tagged visit before it; a customer who would have booked anyway, or who reused a tagged link, is still credited, so campaign figures are estimates, not bounds');
+  if (campaign && history == null) notes.push('new_customers_unknown: booking history before the period was not provided, so new-customer CAC is not computed');
+  if (newCustomerUnidentified) notes.push(`${newCustomerUnidentified} paid campaign booking(s) have no usable e-mail or phone and are not counted as new customers`);
+  notes.push('refund_timing: net collected reflects payments and refunds recorded up to now; a later refund lowers it, so re-run the report for past periods');
+  if (totals.pendingRefund) notes.push(`${totals.pendingRefund} booking(s) have a refund in progress that is not yet subtracted`);
   if (financialDiscrepancyBookings) notes.push(`${financialDiscrepancyBookings} booking(s) have financial discrepancies: their paid conversions are not exported and their revenue needs review`);
   if (clickIdWithoutCampaign) notes.push(`${clickIdWithoutCampaign} click-ID booking(s) carry no utm_campaign and cannot be assigned to a campaign`);
 

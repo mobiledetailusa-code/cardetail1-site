@@ -260,11 +260,15 @@ exports.handler = async (event) => {
       const from = new Date(fromMs).toISOString();
       const to = new Date(toMs).toISOString();
 
-      const bookings = (await loadBookings()).filter((b) => b && b.finalizedAt
+      const all = await loadBookings();
+      const bookings = all.filter((b) => b && b.finalizedAt
         && Date.parse(b.finalizedAt) >= fromMs && Date.parse(b.finalizedAt) < toMs);
+      // Requests before the period, only to tell new from returning customers
+      // (in-memory e-mail/phone hashes; nothing from them is returned).
+      const priorBookings = all.filter((b) => b && b.finalizedAt && Date.parse(b.finalizedAt) < fromMs);
       const financial = await loadFinancial(bookings.map((b) => String(b.id)));
       const report = buildAttributionReport({
-        bookings, financial: financial.byBooking, financialUnavailable: !!financial.warning, from, to, spendCents, campaign,
+        bookings, priorBookings, financial: financial.byBooking, financialUnavailable: !!financial.warning, from, to, spendCents, campaign,
       });
       console.log('[admin-ads-attribution] report', { bookings: bookings.length, financialSource: financial.source });
       return respond(200, {
