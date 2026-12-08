@@ -9,6 +9,9 @@
  * 1. Fonts: replaces the render-blocking fonts.googleapis.com stylesheet (plus
  *    its two preconnects) with self-hosted WOFF2 files in assets/fonts/ — same
  *    families, weights, unicode-range split and font-display:swap.
+ *    Files: dm-sans-latin*.woff2 (DM Sans variable 300-600, Google Fonts v17) and
+ *    bebas-neue-latin*.woff2 (Bebas Neue 400, v16); both SIL Open Font License 1.1
+ *    (https://openfontlicense.org).
  * 2. Booking runtime: the synchronous vehicle-catalog / booking scripts that sat
  *    in <head> blocked the first paint. They are moved, in the same order, to
  *    just before the first body script (/netlify/lib/admin-session-client.js),
@@ -38,7 +41,7 @@ const fontFace = (family, weight, file, range) =>
   `@font-face{font-family:'${family}';font-style:normal;font-weight:${weight};font-display:swap;src:url(/assets/fonts/${file}) format('woff2');unicode-range:${range}}`;
 
 const SELF_HOSTED_FONTS = [
-  '<!-- Self-hosted fonts (assets/fonts/README.txt): no render-blocking third-party stylesheet. -->',
+  '<!-- Self-hosted fonts (SIL OFL 1.1, see scripts/apply-mobile-perf.cjs): no render-blocking third-party stylesheet. -->',
   '<link rel="preload" href="/assets/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>',
   '<link rel="preload" href="/assets/fonts/bebas-neue-latin.woff2" as="font" type="font/woff2" crossorigin>',
   '<style>' +
