@@ -11,6 +11,11 @@
  * fill gaps the CSV omits (notably Manhattan 10065 / 10075). Points beyond
  * MAX_STRAIGHT_MI from the base are dropped: they can never be in range, and
  * shipping them would only make the browser bundle larger.
+ *
+ * Verified Census ZCTA corrections (docs/data/zip-census-coord-corrections-2026-12-08.csv,
+ * loaded through scripts/lib/zip-census-corrections.mjs) are overlaid last, so a rebuild
+ * can never put the pre-correction coordinates back. The primary CSV is pinned to an
+ * exact upstream commit so a rebuild is reproducible.
  */
 
 import fs from 'node:fs';
@@ -21,10 +26,12 @@ import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import os from 'node:os';
+import { overlayCensusCorrections } from './lib/zip-census-corrections.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-const SOURCE_URL = 'https://raw.githubusercontent.com/midwire/free_zipcode_data/master/all_us_zipcodes.csv';
+// Pinned: last upstream change to all_us_zipcodes.csv (2017-11-01). Never point this at a branch.
+const SOURCE_URL = 'https://raw.githubusercontent.com/midwire/free_zipcode_data/659910544ca9c998988d10cda0291241561db066/all_us_zipcodes.csv';
 const CENSUS_GAZ_URL = 'https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2020_Gazetteer/2020_Gaz_zcta_national.zip';
 const BASE = { zip: '07601', lat: 40.913482, lon: -74.001623 };
 
@@ -88,6 +95,10 @@ for (const line of gazText.split('\n').slice(1)) {
   if (kept.size > before) filled += 1;
 }
 
+// Verified Census interior points win over both sources above (fee-neutral by construction;
+// tests/zip-census-coords.test.js re-checks every row).
+const censusApplied = overlayCensusCorrections(kept);
+
 const packed = [...kept.keys()].sort()
   .map((z) => `${z}:${kept.get(z)[0]},${kept.get(z)[1]}`)
   .join(';');
@@ -97,6 +108,8 @@ fs.writeFileSync(
   path.join(ROOT, 'netlify/lib/data/service-area-zip-coords.js'),
   `// Generated ZIP centroid table for the service region.\n`
   + `// Source: public US ZIP centroid dataset + Census ZCTA gazetteer gap-fill,\n`
+  + `// with verified Census ZCTA corrections (docs/data/zip-census-coord-corrections-2026-12-08.csv),
+`
   + `// filtered to points within ~${MAX_STRAIGHT_MI} straight-line miles of the operating base.\n`
   + `// Regenerate with scripts/build-zip-coords.mjs.\n`
   + `module.exports = {\n`
@@ -116,6 +129,6 @@ if (nextClient === clientSrc) {
 }
 fs.writeFileSync(clientPath, nextClient);
 
-console.log(`wrote ${kept.size} ZIP centroids (${primaryCount} primary + ${filled} census gap-fill)`);
+console.log(`wrote ${kept.size} ZIP centroids (${primaryCount} primary + ${filled} census gap-fill, ${censusApplied} verified Census corrections)`);
 console.log('updated netlify/lib/data/service-area-zip-coords.js and assets/travel-fee-client.js');
-console.log('run: node --test tests/travel-fee.test.js');
+console.log('run: node scripts/apply-census-zip-coords.mjs --check && node --test tests/travel-fee.test.js tests/zip-census-coords.test.js');
