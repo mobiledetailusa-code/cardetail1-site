@@ -235,9 +235,11 @@ test('the hero trust line carries only claims that can be checked', () => {
   assert.ok(line, 'could not isolate the hero trust line');
   const html = line[0];
 
-  for (const claim of ['5+ Years Experience', 'Owner-Operated', 'Mobile Detailing', 'Same-day if a slot is open']) {
+  for (const claim of ['Mobile Detailing', 'Same-day if a slot is open']) {
     assert.ok(html.includes(claim), `hero trust line lost "${claim}"`);
   }
+  // Dec 2026 hero cleanup: no tenure or owner-operated chips until substantiated.
+  assert.doesNotMatch(html, /Owner-Operated|5\+ Years/);
   assert.doesNotMatch(html, /5\.0 Google|9 reviews/);
 
   // Transparent highlight chips — not opaque cards.
@@ -249,7 +251,7 @@ test('the hero trust line carries only claims that can be checked', () => {
   assert.doesNotMatch(html, /detailed|vehicles/i, 'hero trust line claims a vehicle tally');
 
   assert.match(index, /id="reviews"/, 'the reviews anchor target is missing');
-  assert.match(index, /The person you book is the person who shows up\./);
+  assert.doesNotMatch(index, /The person you book is the person who shows up\./);
 });
 
 test('homepage hero no longer leads with interior/exterior water-power subcopy', () => {
