@@ -1,13 +1,13 @@
 /**
  * Analysis only: which ZIPs WOULD be confirmed automatically under a candidate
- * territory. Changes nothing and approves nothing; the production territory in
- * netlify/lib/auto-confirm-geography.js stays `approved: false` (every request
- * manual) until the owner approves the proposal in a reviewed change.
+ * territory. Changes nothing and approves nothing. The approved production policy
+ * lives in netlify/lib/auto-confirm-geography.js (its inventory: docs/data/
+ * auto-confirm-territory-nj-bergen-base-2026-12-08.csv).
  *
- *   node scripts/report-auto-confirm-territory.mjs                 # the proposed policy, as if approved
+ *   node scripts/report-auto-confirm-territory.mjs                 # the approved policy
  *   node scripts/report-auto-confirm-territory.mjs --max-miles 25 --states NJ,NY --cross-hudson --origins coord [--json]
  *
- * Defaults come from the proposed (unapproved) policy in auto-confirm-geography.js.
+ * Defaults come from the approved policy in auto-confirm-geography.js.
  *
  * Counts every ZIP in the travel table (served or not) by outcome, with 2020
  * Census population where the ZIP is a ZCTA, plus a fixed list of sample places.

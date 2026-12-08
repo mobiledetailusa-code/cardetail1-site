@@ -57,9 +57,13 @@ const REFERENCE_ORIGINS = Object.freeze([
 ]);
 
 /**
- * Proposed initial policy, recorded for owner approval. `approved: false` means
- * it is NOT applied: every request evaluates as geo_territory_not_approved.
- * Approval is a reviewed code change setting approved: true and approvalRef.
+ * Owner-approved initial policy (2026-12-08, PR #459): automatic confirmation
+ * only for verified New Jersey ZIPs within 15 estimated road miles of every
+ * reference origin, no cross-Hudson ZIPs, and no other job at a different ZIP
+ * holding the team that day. Expected territory: the 83 ZIPs listed in
+ * docs/data/auto-confirm-territory-nj-bergen-base-2026-12-08.csv (tests pin it).
+ * Everything else that is serviceable stays requestable and is confirmed by a
+ * person. Setting approved: false sends every request to manual review.
  */
 const TERRITORIES = Object.freeze([
   Object.freeze({
@@ -67,9 +71,9 @@ const TERRITORIES = Object.freeze([
     operatorId: 'cardetail1',
     marketId: null, // capacity-lanes default market
     autoConfirm: Object.freeze({
-      approved: false,
-      approvalRef: null,
-      proposed: '2026-12-08',
+      approved: true,
+      approvalRef: 'owner-approval-2026-12-08-pr-459',
+      approvedAt: '2026-12-08',
       distanceBasis: 'estimated_road_miles',
       maxRoadMiles: 15,
       origins: REFERENCE_ORIGINS,

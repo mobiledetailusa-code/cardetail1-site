@@ -974,7 +974,8 @@ describe('geographic eligibility (CD1_AUTO_CONFIRM_GEOGRAPHY)', () => {
     ['unknown ZIP', { zipCode: '99999' }, ['geo_zip_unknown']],
     ['no ZIP at all', {}, ['geo_zip_missing']],
     ['ZIP disagrees with the address', { zipCode: '07650', address: '1 Main St, Montauk, NY 11954' }, ['geo_zip_inconsistent']],
-    ['verified local ZIP, radius not approved', { zipCode: '07650' }, ['geo_territory_not_approved']],
+    ['NJ ZIP beyond 15 estimated miles (Jersey City 07302)', { zipCode: '07302' }, ['geo_outside_auto_territory']],
+    ['close New York ZIP (Yonkers 10701)', { zipCode: '10701' }, ['geo_state_not_automatic']],
   ]) {
     it(`enforce: ${label} → stays pending for a person, request kept, no notice`, async () => {
       await r.running();
@@ -1012,7 +1013,7 @@ describe('geographic eligibility (CD1_AUTO_CONFIRM_GEOGRAPHY)', () => {
   });
 });
 
-describe('geographic eligibility with the proposed policy approved (test override only)', () => {
+describe('geographic eligibility with the approved policy (explicit override, same values)', () => {
   const r = rig();
   const Geo = require('../netlify/lib/auto-confirm-geography');
   const APPROVED = { id: 'approved-proposal', autoConfirm: { ...Geo.TERRITORIES[0].autoConfirm, approved: true, approvalRef: 'test' } };

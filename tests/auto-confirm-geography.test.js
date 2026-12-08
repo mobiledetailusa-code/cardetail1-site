@@ -21,18 +21,37 @@ const APPROVED = { id: 'approved-proposal', autoConfirm: { ...PROPOSED, approved
 const recon = fs.readFileSync(path.join(ROOT, 'docs/data/zip-census-reconciliation-2026-12-08.csv'), 'utf8')
   .split(/\r?\n/).slice(1).filter(Boolean).map((l) => l.split(','));
 
-test('proposed policy is recorded but NOT approved: every location is manual', () => {
+test('approved policy: 15 estimated road miles, NJ only, no cross-Hudson, three origins', () => {
   assert.equal(Geo.TERRITORIES.length, 1);
-  assert.equal(PROPOSED.approved, false);
-  assert.equal(PROPOSED.approvalRef, null);
+  assert.equal(PROPOSED.approved, true);
+  assert.equal(PROPOSED.approvalRef, 'owner-approval-2026-12-08-pr-459');
   assert.equal(PROPOSED.maxRoadMiles, 15);
   assert.equal(PROPOSED.distanceBasis, 'estimated_road_miles');
   assert.deepEqual([...PROPOSED.states], ['NJ']);
   assert.equal(PROPOSED.crossHudson, false);
   assert.deepEqual(PROPOSED.origins.map((o) => o.id), ['coord_base', 'census_07601_hackensack', 'census_07650_palisades_park']);
-  for (const z of ['07650', '07601', '07666', '07024']) {
-    assert.deepEqual(Geo.classifyZip(z).reasons, ['geo_territory_not_approved'], z);
+  for (const z of ['07650', '07601', '07666', '07024']) assert.deepEqual(Geo.classifyZip(z).reasons, [], z);
+});
+
+test('approved territory inventory: exactly the 83 committed ZIPs, all verified NJ, all fee 0', () => {
+  const rows = fs.readFileSync(path.join(ROOT, 'docs/data/auto-confirm-territory-nj-bergen-base-2026-12-08.csv'), 'utf8')
+    .split(/\r?\n/).slice(1).filter(Boolean).map((l) => l.split(','));
+  assert.equal(rows.length, 83);
+  const automatic = [...Travel.zipCoordIndex().keys()].filter((z) => Geo.classifyZip(z).reasons.length === 0).sort();
+  assert.deepEqual(automatic, rows.map((r) => r[0]));
+  for (const [z] of rows) {
+    assert.equal(Geo.stateForZip(z), 'NJ', z);
+    assert.ok(Geo.verifiedZips().has(z) && !Geo.sharedPointZips().has(z), z);
+    assert.equal(Travel.resolveTravelForZip(z).fee, 0, z);
+    assert.ok(Geo.classifyZip(z).miles <= 15, z);
   }
+  const out = execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-auto-confirm-territory-inventory.mjs'), '--check'], { encoding: 'utf8' });
+  assert.match(out, /^ok: 83 ZIPs/);
+});
+
+test('approval switch: approved=false sends every location to manual', () => {
+  const off = { id: 'off', autoConfirm: { ...PROPOSED, approved: false } };
+  for (const z of ['07650', '07601']) assert.deepEqual(Geo.classifyZip(z, { territory: off }).reasons, ['geo_territory_not_approved'], z);
 });
 
 test('approved proposal: representative local verified NJ ZIPs are automatic', () => {
