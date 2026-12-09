@@ -20,6 +20,10 @@
  * Reasons (short codes, never PII):
  *   geo_zip_missing                 no 5-digit ZIP on the request
  *   geo_zip_inconsistent            zipCode / zip / the ZIP at the end of the address disagree
+ *   geo_address_zip_missing         the service address does not end with a 5-digit ZIP, so
+ *                                   nothing independent confirms the booking ZIP (which can
+ *                                   be a stale value the browser remembered); a person
+ *                                   checks the location
  *   geo_zip_unknown                 ZIP not in the travel table
  *   geo_outside_service_area        the travel table prices it as out of area
  *   geo_point_unverified            the table point is not a verified Census location
@@ -121,9 +125,10 @@ function stateForZip(zip) {
   return null;
 }
 
-/** ZIP at the end of a free-text address ("..., NJ 07650" / "07650-1234"). */
+/** ZIP at the end of a free-text address ("..., NJ 07650" / "07650-1234" / "..., NJ 07650, USA"). */
 function addressZip(address) {
-  const m = String(address || '').trim().match(/(?:^|[^\d])(\d{5})(?:-\d{4})?\s*$/);
+  const text = String(address || '').trim().replace(/[\s,]*\b(?:USA|US|United States)\.?$/i, '');
+  const m = text.match(/(?:^|[^\d])(\d{5})(?:-\d{4})?\s*$/);
   return m ? m[1] : '';
 }
 
@@ -188,7 +193,9 @@ function geographyReasons(booking, opts = {}) {
     const r = requestZip(booking);
     if (r.reason) return { reasons: [r.reason], territoryId: null, miles: null };
     const c = classifyZip(r.zip, opts);
-    return { reasons: c.reasons, territoryId: c.territoryId || null, miles: c.miles };
+    // Fail closed: with no ZIP in the address, only the booking ZIP speaks for the location.
+    const reasons = addressZip((booking || {}).address) ? c.reasons : [...c.reasons, 'geo_address_zip_missing'];
+    return { reasons, territoryId: c.territoryId || null, miles: c.miles };
   } catch {
     return { reasons: ['geo_unreadable'], territoryId: null, miles: null };
   }

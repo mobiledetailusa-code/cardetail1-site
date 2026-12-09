@@ -128,11 +128,29 @@
     inerted = [];
   }
 
+  /**
+   * A ZIP changed inside the booking is the customer's latest choice (the booking
+   * stores it). Show it in the page's own ZIP field too, so reopening the booking
+   * from this page does not bring back the ZIP the page showed before.
+   */
+  function syncPageZipFromBooking() {
+    var heroEl = global.document.getElementById('hero-zip');
+    if (!heroEl) return;
+    var tabZip = '';
+    try { tabZip = zip5(sessionStorage.getItem('cd1_zip')); } catch (e0) {}
+    if (!tabZip || zip5(heroEl.value) === tabZip) return;
+    heroEl.value = tabZip;
+    if (typeof global.onHeroZipInput === 'function') {
+      try { global.onHeroZipInput(tabZip); } catch (e1) {}
+    }
+  }
+
   function closeHubBooking() {
     if (!overlay) return;
     var wasOpen = overlay.classList.contains('is-open');
     overlay.style.display = 'none';
     overlay.classList.remove('is-open');
+    if (wasOpen) syncPageZipFromBooking();
     if (frame) {
       frame.onload = null; // the about:blank load below is not a booking load
       frame.src = 'about:blank';
@@ -214,11 +232,31 @@
     });
   }
 
+  function zip5(v) {
+    var z = String(v || '').replace(/\D/g, '');
+    return z.length >= 5 ? z.slice(0, 5) : '';
+  }
+
+  /**
+   * ZIP precedence: a ZIP the customer gave on this page wins over anything stored.
+   * URL ?zip= -> the page's own ZIP field (#hero-zip) -> this tab (sessionStorage)
+   * -> an earlier visit (localStorage). The chosen ZIP is written back to both
+   * stores so the booking iframe, other entry points and new tabs agree.
+   */
   function resolveZip() {
     var urlZip = '';
     try { urlZip = new URLSearchParams(global.location.search || '').get('zip') || ''; } catch (e0) {}
-    var zip = String(urlZip || localStorage.getItem('cd1_zip') || sessionStorage.getItem('cd1_zip') || '').replace(/\D/g, '');
-    return zip.length === 5 ? zip : '';
+    var heroEl = global.document.getElementById('hero-zip');
+    var tabZip = '';
+    var visitZip = '';
+    try { tabZip = sessionStorage.getItem('cd1_zip') || ''; } catch (e1) {}
+    try { visitZip = localStorage.getItem('cd1_zip') || ''; } catch (e2) {}
+    var zip = zip5(urlZip) || zip5(heroEl && heroEl.value) || zip5(tabZip) || zip5(visitZip);
+    if (zip) {
+      try { sessionStorage.setItem('cd1_zip', zip); } catch (e3) {}
+      try { localStorage.setItem('cd1_zip', zip); } catch (e4) {}
+    }
+    return zip;
   }
 
   function buildParams(cat, pkgId) {

@@ -1017,6 +1017,7 @@ describe('geographic eligibility with the approved policy (explicit override, sa
   const r = rig();
   const Geo = require('../netlify/lib/auto-confirm-geography');
   const APPROVED = { id: 'approved-proposal', autoConfirm: { ...Geo.TERRITORIES[0].autoConfirm, approved: true, approvalRef: 'test' } };
+  const atAddr = (zip) => ({ zipCode: zip, address: `1 Main St, Town, NJ ${zip}` });
   beforeEach(() => { r.before(); Geo.setTerritoryOverride(APPROVED); });
   afterEach(() => { r.after(); Geo.setTerritoryOverride(null); });
   const GEO_ENFORCE = { ...AUTO, CD1_AUTO_CONFIRM_GEOGRAPHY: 'enforce' };
@@ -1025,7 +1026,7 @@ describe('geographic eligibility with the approved policy (explicit override, sa
 
   it('verified local NJ ZIP on an empty day: confirmed once, one notice', async () => {
     await r.running();
-    const b = pendingReq('CD1-NJ-1', '8:00 AM', [car('full', 'small')], { zipCode: '07650' });
+    const b = pendingReq('CD1-NJ-1', '8:00 AM', [car('full', 'small')], atAddr('07650'));
     await r.seed(b);
     const out = await attempt(b.id);
     assert.equal(out.confirmed, true, JSON.stringify(out));
@@ -1034,10 +1035,10 @@ describe('geographic eligibility with the approved policy (explicit override, sa
 
   it('second job that day at a different ZIP: travel cannot be established → stays pending, no confirmation notice', async () => {
     await r.running();
-    const a = pendingReq('CD1-NJ-A', '8:00 AM', [car('full', 'small')], { zipCode: '07601' });
+    const a = pendingReq('CD1-NJ-A', '8:00 AM', [car('full', 'small')], atAddr('07601'));
     await r.seed(a);
     assert.equal((await attempt(a.id)).confirmed, true);
-    const b = pendingReq('CD1-NJ-B', '12:00 PM', [car('full', 'small')], { zipCode: '07650' });
+    const b = pendingReq('CD1-NJ-B', '12:00 PM', [car('full', 'small')], atAddr('07650'));
     await r.seed(b);
     const out = await attempt(b.id);
     assert.equal(out.attempted, false);
@@ -1050,10 +1051,10 @@ describe('geographic eligibility with the approved policy (explicit override, sa
 
   it('second job that day at the same verified ZIP: confirmed', async () => {
     await r.running();
-    const a = pendingReq('CD1-NJ-S1', '8:00 AM', [car('full', 'small')], { zipCode: '07650' });
+    const a = pendingReq('CD1-NJ-S1', '8:00 AM', [car('full', 'small')], atAddr('07650'));
     await r.seed(a);
     assert.equal((await attempt(a.id)).confirmed, true);
-    const b = pendingReq('CD1-NJ-S2', '12:00 PM', [car('full', 'small')], { zipCode: '07650' });
+    const b = pendingReq('CD1-NJ-S2', '12:00 PM', [car('full', 'small')], atAddr('07650'));
     await r.seed(b);
     const out = await attempt(b.id);
     assert.equal(out.confirmed, true, JSON.stringify(out));
@@ -1061,13 +1062,36 @@ describe('geographic eligibility with the approved policy (explicit override, sa
 
   it('lock-time guard re-reads the day: a job confirmed meanwhile at another ZIP blocks the CAS', async () => {
     await r.running();
-    const a = pendingReq('CD1-NJ-L1', '8:00 AM', [car('full', 'small')], { zipCode: '07601' });
+    const a = pendingReq('CD1-NJ-L1', '8:00 AM', [car('full', 'small')], atAddr('07601'));
     await r.seed(a);
     assert.equal((await attempt(a.id)).confirmed, true);
-    const guard = AC.lockedGuard({ booking: pendingReq('CD1-NJ-L2', '12:00 PM', [car()], { zipCode: '07650' }), nowMs: NOW, env: GEO_ENFORCE, deps: {} });
+    const guard = AC.lockedGuard({ booking: pendingReq('CD1-NJ-L2', '12:00 PM', [car()], atAddr('07650')), nowMs: NOW, env: GEO_ENFORCE, deps: {} });
     const g = await guard({ durationSnapshot: { autoConfirmEligible: true } });
     assert.equal(g.ok, false);
     assert.deepEqual(g.reasons, ['geo_same_day_travel_unverified']);
+  });
+
+  it('verified NJ ZIP but the address carries no ZIP: stays pending for a person, request kept, no notice', async () => {
+    await r.running();
+    const b = pendingReq('CD1-NJ-NOADDRZIP', '8:00 AM', [car('full', 'small')], { zipCode: '07650', address: '1 Main St' });
+    await r.seed(b);
+    const out = await attempt(b.id);
+    assert.equal(out.attempted, false);
+    assert.ok(out.reasons.includes('geo_address_zip_missing'), JSON.stringify(out.reasons));
+    const rec = await r.stored(b.id);
+    assert.equal(rec.appointmentStatus, 'pending_review');
+    assert.equal(r.notices.length, 0);
+  });
+
+  it('stale NJ booking ZIP with a Manhattan address: stays pending for a person', async () => {
+    await r.running();
+    const b = pendingReq('CD1-NJ-STALE', '8:00 AM', [car('full', 'small')], { zipCode: '07650', zip: '07650', address: '1 W 72nd St, New York, NY 10023' });
+    await r.seed(b);
+    const out = await attempt(b.id);
+    assert.equal(out.attempted, false);
+    assert.ok(out.reasons.includes('geo_zip_inconsistent'), JSON.stringify(out.reasons));
+    assert.equal((await r.stored(b.id)).appointmentStatus, 'pending_review');
+    assert.equal(r.notices.length, 0);
   });
 
   it('close New York ZIP (Yonkers) stays manual under the NJ-only proposal', async () => {

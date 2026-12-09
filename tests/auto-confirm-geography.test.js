@@ -101,7 +101,21 @@ test('unknown, missing, out-of-area and inconsistent ZIPs are manual', () => {
   assert.deepEqual(Geo.geographyReasons({ zipCode: '07650', zip: '07601' }).reasons, ['geo_zip_inconsistent']);
   assert.deepEqual(Geo.geographyReasons({ zipCode: '07650', address: '5 Oak Ave, Montauk, NY 11954' }).reasons, ['geo_zip_inconsistent']);
   assert.deepEqual(Geo.geographyReasons({ zipCode: '07650', address: '5 Oak Ave, Palisades Park, NJ 07650-1234' }, { territory: APPROVED }).reasons, []);
-  assert.deepEqual(Geo.geographyReasons({ zip: '07650', address: '5 Oak Ave' }, { territory: APPROVED }).reasons, []);
+  assert.deepEqual(Geo.geographyReasons({ zip: '07650', address: '5 Oak Ave, Palisades Park, NJ 07650, USA' }, { territory: APPROVED }).reasons, []);
+});
+
+test('an address without its own ZIP cannot confirm automatically (stale booking ZIP guard)', () => {
+  // The booking ZIP alone may be a value the browser remembered from an earlier visit.
+  assert.deepEqual(Geo.geographyReasons({ zip: '07650', address: '5 Oak Ave' }, { territory: APPROVED }).reasons, ['geo_address_zip_missing']);
+  assert.deepEqual(Geo.geographyReasons({ zipCode: '07650', address: '' }, { territory: APPROVED }).reasons, ['geo_address_zip_missing']);
+  assert.deepEqual(Geo.geographyReasons({ zipCode: '07650' }, { territory: APPROVED }).reasons, ['geo_address_zip_missing']);
+  // Stale NJ ZIP 07650 + a Manhattan address (10023): inconsistent, never automatic.
+  assert.deepEqual(Geo.geographyReasons({ zipCode: '07650', zip: '07650', address: '1 W 72nd St, New York, NY 10023' }, { territory: APPROVED }).reasons, ['geo_zip_inconsistent']);
+  // A house number is not an address ZIP.
+  assert.equal(Geo.addressZip('10023 Main St'), '');
+  assert.equal(Geo.addressZip('5 Oak Ave, Palisades Park, NJ 07650, USA'), '07650');
+  // Other reasons are still reported alongside.
+  assert.ok(Geo.geographyReasons({ zipCode: '10701', address: '5 Oak Ave' }, { territory: APPROVED }).reasons.includes('geo_state_not_automatic'));
 });
 
 test('evaluation never throws: a failure is a manual reason', () => {
