@@ -963,7 +963,7 @@
       "template": "municipal",
       "status": "deferred",
       "wave": null,
-      "reason": "New York City: $35 cross-Hudson surcharge and manual confirmation only; outside the wave-1 NJ counties."
+      "reason": "Outside the 28 NJ candidates evaluated in wave 2. Its $35 bridge surcharge is verified and the generator can now disclose it per ZIP, but New York City copy (garages, street rules) needs its own review first (2026-12-09)."
     },
     {
       "key": "riverdale",
@@ -976,7 +976,7 @@
       "template": "municipal",
       "status": "deferred",
       "wave": null,
-      "reason": "New York City: $35 cross-Hudson surcharge and manual confirmation only; outside the wave-1 NJ counties."
+      "reason": "Outside the 28 NJ candidates evaluated in wave 2. Its $35 bridge surcharge is verified and the generator can now disclose it per ZIP, but New York City copy needs its own review first (2026-12-09)."
     },
     {
       "key": "yonkers",
@@ -989,7 +989,7 @@
       "template": "municipal",
       "status": "deferred",
       "wave": null,
-      "reason": "New York: manual confirmation only (geography policy is NJ-only); outside the wave-1 NJ counties."
+      "reason": "Outside the 28 NJ candidates evaluated in wave 2. No travel fee applies, but New York copy needs its own review first; automatic-confirmation eligibility is not a publication requirement (2026-12-09)."
     }
   ]
 }
