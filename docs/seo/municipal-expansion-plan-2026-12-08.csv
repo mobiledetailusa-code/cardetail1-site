@@ -1,85 +1,85 @@
-name,county,state,zip,roadMi,ring,verifiedPoint,travelFee,bridgeSurcharge,autoConfirm,zctaPop2020,gscImpr,hasPage,wave,priority
-Palisades Park,Bergen,NJ,07650,0,0-25,true,0,0,true,20292,8,true,existing page: improve,
-Cliffside Park,Bergen,NJ,07010,2,0-25,true,0,0,true,25721,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Edgewater,Bergen,NJ,07020,2,0-25,true,0,0,true,14336,0,true,existing page: improve,
-Fort Lee,Bergen,NJ,07024,2,0-25,true,0,0,true,40171,5,true,existing page: improve,
-Leonia,Bergen,NJ,07605,2,0-25,true,0,0,true,9324,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Ridgefield,Bergen,NJ,07657,2,0-25,true,0,0,true,11473,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Englewood,Bergen,NJ,07631,4,0-25,true,0,0,true,29308,0,true,existing page: improve,
-Teaneck,Bergen,NJ,07666,4,0-25,true,0,0,true,41246,9,true,existing page: improve,
-Englewood Cliffs,Bergen,NJ,07632,5,0-25,true,0,0,true,5342,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Hackensack,Bergen,NJ,07601,5,0-25,true,0,0,true,46030,99,true,existing page: improve,
-North Bergen,Hudson,NJ,07047,5,0-25,true,0,0,true,63361,0,false,Wave 1 (Q1 2027) after evidence gate,P1
-West New York,Hudson,NJ,07093,5,0-25,true,0,0,true,64929,0,false,Wave 1 (Q1 2027) after evidence gate,P1
-Lodi,Bergen,NJ,07644,6,0-25,true,0,0,true,26206,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Manhattan (Upper West Side),New York,NY,10024,6,0-25,true,35,35,false,62250,0,false,Wave 2: manual review - hub section only,
-Bergenfield,Bergen,NJ,07621,7,0-25,true,0,0,true,28321,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-River Edge,Bergen,NJ,07661,7,0-25,true,0,0,true,12049,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Riverdale (Bronx),Bronx,NY,10471,7,0-25,true,35,35,false,25121,0,false,Wave 2: manual review - hub section only,
-Rutherford,Bergen,NJ,07070,7,0-25,true,0,0,true,18834,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Secaucus,Hudson,NJ,07094,7,0-25,true,0,0,true,22181,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Tenafly,Bergen,NJ,07670,7,0-25,true,0,0,true,15409,0,true,existing page: improve,
-Union City,Hudson,NJ,07087,7,0-25,true,0,0,true,68611,0,false,Wave 1 (Q1 2027) after evidence gate,P1
-Weehawken,Hudson,NJ,07086,7,0-25,true,0,0,true,17197,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Cresskill,Bergen,NJ,07626,8,0-25,true,0,0,true,9155,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Hoboken,Hudson,NJ,07030,9,0-25,true,0,0,true,60456,7,false,Wave 1 (Q1 2027) after evidence gate,P1
-Lyndhurst,Bergen,NJ,07071,9,0-25,true,0,0,true,22519,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Passaic,Passaic,NJ,07055,9,0-25,true,0,0,true,70518,0,false,Wave 1 (Q1 2027) after evidence gate,P1
-Clifton,Passaic,NJ,07011,10,0-25,true,0,0,true,41691,5,false,Wave 1 (Q1 2027) after evidence gate,P1
-Oradell,Bergen,NJ,07649,10,0-25,true,0,0,true,8244,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Paramus,Bergen,NJ,07652,10,0-25,true,0,0,true,26698,62,true,existing page: improve,
-Closter,Bergen,NJ,07624,11,0-25,true,0,0,true,8594,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Fair Lawn,Bergen,NJ,07410,11,0-25,true,0,0,true,34927,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Jersey City,Hudson,NJ,07306,11,0-25,true,0,0,false,55342,11,false,Wave 2: manual review - hub section only,
-Nutley,Essex,NJ,07110,11,0-25,true,0,0,true,30149,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Alpine,Bergen,NJ,07620,12,0-25,true,0,0,true,1762,51,false,Wave 1 (Q1 2027) after evidence gate,P1
-Kearny,Hudson,NJ,07032,12,0-25,true,0,0,false,41999,0,false,Wave 2: manual review - hub section only,
-Yonkers,Westchester,NY,10701,12,0-25,true,0,0,false,68704,0,false,Wave 2: manual review - hub section only,
-Bloomfield,Essex,NJ,07003,13,0-25,true,0,0,true,52955,0,false,Wave 1 (Q1 2027) after evidence gate,P1
-Glen Rock,Bergen,NJ,07452,13,0-25,true,0,0,true,12133,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Paterson,Passaic,NJ,07501,13,0-25,true,0,0,true,37918,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Little Falls,Passaic,NJ,07424,14,0-25,true,0,0,true,26776,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Ridgewood,Bergen,NJ,07450,14,0-25,true,0,0,true,26007,0,true,existing page: improve,
-Westwood,Bergen,NJ,07675,14,0-25,true,0,0,true,27079,0,false,Wave 1 (Q1 2027) after evidence gate,P2
-Montclair,Essex,NJ,07042,15,0-25,true,0,0,false,27384,0,false,Wave 2: manual review - hub section only,
-Newark,Essex,NJ,07102,15,0-25,true,0,0,false,15047,90,true,existing page: improve,
-Wyckoff,Bergen,NJ,07481,17,0-25,true,0,0,false,16602,0,false,Wave 2: manual review - hub section only,
-Bayonne,Hudson,NJ,07002,18,0-25,true,0,0,false,71686,0,false,Wave 2: manual review - hub section only,
-Wayne,Passaic,NJ,07470,18,0-25,true,0,0,false,55284,13,false,Wave 2: manual review - hub section only,
-West Orange,Essex,NJ,07052,18,0-25,true,0,0,false,48867,0,false,Wave 2: manual review - hub section only,
-Elizabeth,Union,NJ,07201,19,0-25,true,0,0,false,29390,0,false,Wave 2: manual review - hub section only,
-Franklin Lakes,Bergen,NJ,07417,19,0-25,true,0,0,false,11086,7,true,existing page: improve,
-Nyack,Rockland,NY,10960,21,0-25,true,0,0,false,14680,0,false,Wave 2: manual review - hub section only,
-Ramsey,Bergen,NJ,07446,21,0-25,true,0,0,false,14812,0,false,Wave 2: manual review - hub section only,
-Livingston,Essex,NJ,07039,22,0-25,true,0,0,false,31325,0,false,Wave 2: manual review - hub section only,
-White Plains,Westchester,NY,10601,22,0-25,true,0,0,false,11882,0,false,Wave 2: manual review - hub section only,
-Millburn / Short Hills,Essex,NJ,07078,23,0-25,true,0,0,false,14061,0,false,Wave 2: manual review - hub section only,
-Mahwah,Bergen,NJ,07430,24,0-25,true,0,0,false,25487,0,true,existing page: improve,
-Parsippany,Morris,NJ,07054,26,25-50,true,0,0,false,30228,0,false,Wave 3: county hub section first,
-New City,Rockland,NY,10956,27,25-50,true,0,0,false,32499,0,false,Wave 3: county hub section first,
-Summit,Union,NJ,07901,27,25-50,true,0,0,false,24199,0,false,Wave 3: county hub section first,
-Hempstead,Nassau,NY,11550,28,25-50,true,0,0,false,61901,0,false,Wave 3: county hub section first,
-Westfield,Union,NJ,07090,28,25-50,true,0,0,false,31056,0,false,Wave 3: county hub section first,
-Greenwich,Fairfield,CT,06830,29,25-50,true,0,0,false,25043,0,false,Wave 3: county hub section first,
-Madison,Morris,NJ,07940,29,25-50,true,0,0,false,18403,0,false,Wave 3: county hub section first,
-West Milford,Passaic,NJ,07480,32,25-50,true,0,0,false,15358,0,false,Wave 3: county hub section first,
-Woodbridge,Middlesex,NJ,07095,32,25-50,true,0,0,false,19839,0,false,Wave 3: county hub section first,
-Morristown,Morris,NJ,07960,34,25-50,true,0,0,false,45609,0,false,Wave 3: county hub section first,
-Stamford,Fairfield,CT,06901,35,25-50,true,0,0,false,10595,0,false,Wave 3: county hub section first,
-Randolph,Morris,NJ,07869,38,25-50,true,0,0,false,25993,0,false,Wave 3: county hub section first,
-Edison,Middlesex,NJ,08817,39,25-50,true,0,0,false,48243,0,false,Wave 3: county hub section first,
-Red Bank,Monmouth,NJ,07701,42,25-50,true,0,0,false,24568,0,false,Wave 3: county hub section first,
-New Brunswick,Middlesex,NJ,08901,43,25-50,true,0,0,false,56278,0,false,Wave 3: county hub section first,
-Bridgewater,Somerset,NJ,08807,46,25-50,true,0,0,false,39299,0,false,Wave 3: county hub section first,
-Somerville,Somerset,NJ,08876,50,25-50,true,5,0,false,22849,0,false,Wave 3: county hub section first,
-Asbury Park,Monmouth,NJ,07712,52,50-75,false,5,0,false,39397,0,false,Hold: hub mention only,
-Middletown,Orange,NY,10940,52,50-75,false,0,0,false,52803,0,false,Hold: hub mention only,
-Hackettstown,Warren,NJ,07840,55,50-75,true,5,0,false,31255,0,false,Hold: hub mention only,
-Newton,Sussex,NJ,07860,56,50-75,true,5,0,false,25704,0,false,Hold: hub mention only,
-Freehold,Monmouth,NJ,07728,57,50-75,true,10,0,false,56444,0,false,Hold: hub mention only,
-Danbury,Fairfield,CT,06810,58,50-75,true,5,0,false,55200,0,false,Hold: hub mention only,
-Princeton,Mercer,NJ,08540,60,50-75,true,15,0,false,48216,0,false,Hold: hub mention only,
-Flemington,Hunterdon,NJ,08822,63,50-75,true,15,0,false,31844,0,false,Hold: hub mention only,
-Hamilton,Mercer,NJ,08619,70,50-75,true,25,0,false,23301,0,false,Hold: hub mention only,
-Trenton,Mercer,NJ,08608,74,50-75,true,30,0,false,1269,5,true,existing page: improve,
-Toms River,Ocean,NJ,08753,78,75+,false,35,0,false,64369,0,false,Hold: hub mention only,
+name,county,state,zip,roadMi,ring,verifiedPoint,travelFee,bridgeSurcharge,pricingNote,zctaPop2020,gscImpr,hasPage,phase,priority
+Palisades Park,Bergen,NJ,07650,0,0-25,true,0,0,no mileage fee,20292,8,true,existing page: improve,
+Cliffside Park,Bergen,NJ,07010,2,0-25,true,0,0,no mileage fee,25721,0,false,Phase 1 (0-25 mi),P2
+Edgewater,Bergen,NJ,07020,2,0-25,true,0,0,no mileage fee,14336,0,true,existing page: improve,
+Fort Lee,Bergen,NJ,07024,2,0-25,true,0,0,no mileage fee,40171,5,true,existing page: improve,
+Leonia,Bergen,NJ,07605,2,0-25,true,0,0,no mileage fee,9324,0,false,Phase 1 (0-25 mi),P2
+Ridgefield,Bergen,NJ,07657,2,0-25,true,0,0,no mileage fee,11473,0,false,Phase 1 (0-25 mi),P2
+Englewood,Bergen,NJ,07631,4,0-25,true,0,0,no mileage fee,29308,0,true,existing page: improve,
+Teaneck,Bergen,NJ,07666,4,0-25,true,0,0,no mileage fee,41246,9,true,existing page: improve,
+Englewood Cliffs,Bergen,NJ,07632,5,0-25,true,0,0,no mileage fee,5342,0,false,Phase 1 (0-25 mi),P2
+Hackensack,Bergen,NJ,07601,5,0-25,true,0,0,no mileage fee,46030,99,true,existing page: improve,
+North Bergen,Hudson,NJ,07047,5,0-25,true,0,0,no mileage fee,63361,0,false,Phase 1 (0-25 mi),P1
+West New York,Hudson,NJ,07093,5,0-25,true,0,0,no mileage fee,64929,0,false,Phase 1 (0-25 mi),P1
+Lodi,Bergen,NJ,07644,6,0-25,true,0,0,no mileage fee,26206,0,false,Phase 1 (0-25 mi),P2
+Manhattan (Upper West Side),New York,NY,10024,6,0-25,true,35,35,bridge surcharge 35,62250,0,false,Phase 1 (0-25 mi),P1
+Bergenfield,Bergen,NJ,07621,7,0-25,true,0,0,no mileage fee,28321,0,false,Phase 1 (0-25 mi),P2
+River Edge,Bergen,NJ,07661,7,0-25,true,0,0,no mileage fee,12049,0,false,Phase 1 (0-25 mi),P2
+Riverdale (Bronx),Bronx,NY,10471,7,0-25,true,35,35,bridge surcharge 35,25121,0,false,Phase 1 (0-25 mi),P2
+Rutherford,Bergen,NJ,07070,7,0-25,true,0,0,no mileage fee,18834,0,false,Phase 1 (0-25 mi),P2
+Secaucus,Hudson,NJ,07094,7,0-25,true,0,0,no mileage fee,22181,0,false,Phase 1 (0-25 mi),P2
+Tenafly,Bergen,NJ,07670,7,0-25,true,0,0,no mileage fee,15409,0,true,existing page: improve,
+Union City,Hudson,NJ,07087,7,0-25,true,0,0,no mileage fee,68611,0,false,Phase 1 (0-25 mi),P1
+Weehawken,Hudson,NJ,07086,7,0-25,true,0,0,no mileage fee,17197,0,false,Phase 1 (0-25 mi),P2
+Cresskill,Bergen,NJ,07626,8,0-25,true,0,0,no mileage fee,9155,0,false,Phase 1 (0-25 mi),P2
+Hoboken,Hudson,NJ,07030,9,0-25,true,0,0,no mileage fee,60456,7,false,Phase 1 (0-25 mi),P1
+Lyndhurst,Bergen,NJ,07071,9,0-25,true,0,0,no mileage fee,22519,0,false,Phase 1 (0-25 mi),P2
+Passaic,Passaic,NJ,07055,9,0-25,true,0,0,no mileage fee,70518,0,false,Phase 1 (0-25 mi),P1
+Clifton,Passaic,NJ,07011,10,0-25,true,0,0,no mileage fee,41691,5,false,Phase 1 (0-25 mi),P1
+Oradell,Bergen,NJ,07649,10,0-25,true,0,0,no mileage fee,8244,0,false,Phase 1 (0-25 mi),P2
+Paramus,Bergen,NJ,07652,10,0-25,true,0,0,no mileage fee,26698,62,true,existing page: improve,
+Closter,Bergen,NJ,07624,11,0-25,true,0,0,no mileage fee,8594,0,false,Phase 1 (0-25 mi),P2
+Fair Lawn,Bergen,NJ,07410,11,0-25,true,0,0,no mileage fee,34927,0,false,Phase 1 (0-25 mi),P2
+Jersey City,Hudson,NJ,07306,11,0-25,true,0,0,no mileage fee,55342,11,false,Phase 1 (0-25 mi),P1
+Nutley,Essex,NJ,07110,11,0-25,true,0,0,no mileage fee,30149,0,false,Phase 1 (0-25 mi),P2
+Alpine,Bergen,NJ,07620,12,0-25,true,0,0,no mileage fee,1762,51,false,Phase 1 (0-25 mi),P1
+Kearny,Hudson,NJ,07032,12,0-25,true,0,0,no mileage fee,41999,0,false,Phase 1 (0-25 mi),P2
+Yonkers,Westchester,NY,10701,12,0-25,true,0,0,no mileage fee,68704,0,false,Phase 1 (0-25 mi),P1
+Bloomfield,Essex,NJ,07003,13,0-25,true,0,0,no mileage fee,52955,0,false,Phase 1 (0-25 mi),P1
+Glen Rock,Bergen,NJ,07452,13,0-25,true,0,0,no mileage fee,12133,0,false,Phase 1 (0-25 mi),P2
+Paterson,Passaic,NJ,07501,13,0-25,true,0,0,no mileage fee,37918,0,false,Phase 1 (0-25 mi),P2
+Little Falls,Passaic,NJ,07424,14,0-25,true,0,0,no mileage fee,26776,0,false,Phase 1 (0-25 mi),P2
+Ridgewood,Bergen,NJ,07450,14,0-25,true,0,0,no mileage fee,26007,0,true,existing page: improve,
+Westwood,Bergen,NJ,07675,14,0-25,true,0,0,no mileage fee,27079,0,false,Phase 1 (0-25 mi),P2
+Montclair,Essex,NJ,07042,15,0-25,true,0,0,no mileage fee,27384,0,false,Phase 1 (0-25 mi),P2
+Newark,Essex,NJ,07102,15,0-25,true,0,0,no mileage fee,15047,90,true,existing page: improve,
+Wyckoff,Bergen,NJ,07481,17,0-25,true,0,0,no mileage fee,16602,0,false,Phase 1 (0-25 mi),P2
+Bayonne,Hudson,NJ,07002,18,0-25,true,0,0,no mileage fee,71686,0,false,Phase 1 (0-25 mi),P1
+Wayne,Passaic,NJ,07470,18,0-25,true,0,0,no mileage fee,55284,13,false,Phase 1 (0-25 mi),P1
+West Orange,Essex,NJ,07052,18,0-25,true,0,0,no mileage fee,48867,0,false,Phase 1 (0-25 mi),P2
+Elizabeth,Union,NJ,07201,19,0-25,true,0,0,no mileage fee,29390,0,false,Phase 1 (0-25 mi),P2
+Franklin Lakes,Bergen,NJ,07417,19,0-25,true,0,0,no mileage fee,11086,7,true,existing page: improve,
+Nyack,Rockland,NY,10960,21,0-25,true,0,0,no mileage fee,14680,0,false,Phase 1 (0-25 mi),P2
+Ramsey,Bergen,NJ,07446,21,0-25,true,0,0,no mileage fee,14812,0,false,Phase 1 (0-25 mi),P2
+Livingston,Essex,NJ,07039,22,0-25,true,0,0,no mileage fee,31325,0,false,Phase 1 (0-25 mi),P2
+White Plains,Westchester,NY,10601,22,0-25,true,0,0,no mileage fee,11882,0,false,Phase 1 (0-25 mi),P2
+Millburn / Short Hills,Essex,NJ,07078,23,0-25,true,0,0,no mileage fee,14061,0,false,Phase 1 (0-25 mi),P2
+Mahwah,Bergen,NJ,07430,24,0-25,true,0,0,no mileage fee,25487,0,true,existing page: improve,
+Parsippany,Morris,NJ,07054,26,25-50,true,0,0,no mileage fee,30228,0,false,Phase 2 (25-50 mi),P2
+New City,Rockland,NY,10956,27,25-50,true,0,0,no mileage fee,32499,0,false,Phase 2 (25-50 mi),P2
+Summit,Union,NJ,07901,27,25-50,true,0,0,no mileage fee,24199,0,false,Phase 2 (25-50 mi),P2
+Hempstead,Nassau,NY,11550,28,25-50,true,0,0,no mileage fee,61901,0,false,Phase 2 (25-50 mi),P1
+Westfield,Union,NJ,07090,28,25-50,true,0,0,no mileage fee,31056,0,false,Phase 2 (25-50 mi),P2
+Greenwich,Fairfield,CT,06830,29,25-50,true,0,0,no mileage fee,25043,0,false,Phase 2 (25-50 mi),P2
+Madison,Morris,NJ,07940,29,25-50,true,0,0,no mileage fee,18403,0,false,Phase 2 (25-50 mi),P2
+West Milford,Passaic,NJ,07480,32,25-50,true,0,0,no mileage fee,15358,0,false,Phase 2 (25-50 mi),P2
+Woodbridge,Middlesex,NJ,07095,32,25-50,true,0,0,no mileage fee,19839,0,false,Phase 2 (25-50 mi),P2
+Morristown,Morris,NJ,07960,34,25-50,true,0,0,no mileage fee,45609,0,false,Phase 2 (25-50 mi),P2
+Stamford,Fairfield,CT,06901,35,25-50,true,0,0,no mileage fee,10595,0,false,Phase 2 (25-50 mi),P2
+Randolph,Morris,NJ,07869,38,25-50,true,0,0,no mileage fee,25993,0,false,Phase 2 (25-50 mi),P2
+Edison,Middlesex,NJ,08817,39,25-50,true,0,0,no mileage fee,48243,0,false,Phase 2 (25-50 mi),P2
+Red Bank,Monmouth,NJ,07701,42,25-50,true,0,0,no mileage fee,24568,0,false,Phase 2 (25-50 mi),P2
+New Brunswick,Middlesex,NJ,08901,43,25-50,true,0,0,no mileage fee,56278,0,false,Phase 2 (25-50 mi),P1
+Bridgewater,Somerset,NJ,08807,46,25-50,true,0,0,no mileage fee,39299,0,false,Phase 2 (25-50 mi),P2
+Somerville,Somerset,NJ,08876,50,25-50,true,5,0,travel fee about 5,22849,0,false,Phase 2 (25-50 mi),P2
+Asbury Park,Monmouth,NJ,07712,52,50-75,false,5,0,travel fee about 5,39397,0,false,verify ZIP point first,
+Middletown,Orange,NY,10940,52,50-75,false,0,0,no mileage fee,52803,0,false,verify ZIP point first,
+Hackettstown,Warren,NJ,07840,55,50-75,true,5,0,travel fee about 5,31255,0,false,Optional extension (50-75 mi),P2
+Newton,Sussex,NJ,07860,56,50-75,true,5,0,travel fee about 5,25704,0,false,Optional extension (50-75 mi),P2
+Freehold,Monmouth,NJ,07728,57,50-75,true,10,0,travel fee about 10,56444,0,false,Optional extension (50-75 mi),P1
+Danbury,Fairfield,CT,06810,58,50-75,true,5,0,travel fee about 5,55200,0,false,Optional extension (50-75 mi),P1
+Princeton,Mercer,NJ,08540,60,50-75,true,15,0,travel fee about 15,48216,0,false,Optional extension (50-75 mi),P2
+Flemington,Hunterdon,NJ,08822,63,50-75,true,15,0,travel fee about 15,31844,0,false,Optional extension (50-75 mi),P2
+Hamilton,Mercer,NJ,08619,70,50-75,true,25,0,travel fee about 25,23301,0,false,Optional extension (50-75 mi),P2
+Trenton,Mercer,NJ,08608,74,50-75,true,30,0,travel fee about 30,1269,5,true,existing page: improve,
+Toms River,Ocean,NJ,08753,78,75+,false,35,0,travel fee about 35,64369,0,false,verify ZIP point first,

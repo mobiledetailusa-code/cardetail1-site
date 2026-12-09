@@ -44,15 +44,21 @@ test('titles and descriptions are unique, sized for the SERP, and match OG/Twitt
   }
 });
 
-test('Bergen hub targets the town directory, not the homepage query', () => {
+test('Bergen hub stays the commercial county landing page (Ads final URL) with its town directory', () => {
   const hub = read('bergen-county-hub.html');
   const home = read('index.html');
-  assert.match(titleOf(hub), /by Town in Bergen County/);
-  // H1 stays on the county pattern other guards pin; the title carries the town intent.
+  assert.match(titleOf(hub), /^Bergen County Mobile Car Detailing/);
+  assert.match(descOf(hub), /Interior from \$200, full detail from \$250/);
   assert.match(hub, /<h1>Mobile Car Detailing in Bergen County<\/h1>/);
   assert.equal((hub.match(/<h1\b/g) || []).length, 1);
-  assert.match(home, /href="\/bergen-county-hub">Bergen County towns we serve</);
-  assert.doesNotMatch(home, />Mobile detailing in Bergen County<\/a>/);
+  // Booking entry and the municipal directory stay on the page.
+  assert.match(hub, /id="hero-zip"/);
+  assert.match(hub, /id="bergen-cities"/);
+  for (const town of ['fort-lee', 'hackensack', 'paramus', 'ridgewood', 'mahwah']) {
+    assert.match(hub, new RegExp(`href="/${town}-mobile-detailing"`), town);
+  }
+  // The homepage keeps its own Bergen link and title; nothing is de-targeted.
+  assert.match(home, /href="\/bergen-county-hub">Mobile detailing in Bergen County</);
 });
 
 test('visible FAQ and FAQPage JSON-LD say the same thing; breadcrumb ends at the hub', () => {
@@ -118,4 +124,8 @@ test('municipal expansion plan CSV is reproducible and creates no pages', () => 
   const csv = read('docs/seo/municipal-expansion-plan-2026-12-08.csv').trim().split(/\r?\n/);
   const rings = new Set(csv.slice(1).map((l) => l.split(',')[5]));
   for (const r of ['0-25', '25-50', '50-75']) assert.ok(rings.has(r), `ring ${r}`);
+  // Organic pages are not gated on booking history, reviews or auto-confirm eligibility.
+  assert.doesNotMatch(csv[0], /autoConfirm/);
+  assert.doesNotMatch(csv.join('\n'), /evidence gate|completed jobs|review/i);
+  assert.ok(csv[0].split(',').includes('pricingNote'));
 });

@@ -6,7 +6,6 @@
  *   - estimated road miles from Palisades Park (Census ZCTA 07650 point x 1.25),
  *     grouped into rings 0-25, 25-50 and 50-75 miles;
  *   - travel fee and cross-Hudson surcharge from netlify/lib/travel-fee.js;
- *   - whether the ZIP is inside the approved auto-confirm territory;
  *   - 2020 Census population of the primary ZIP (ZCTA), from the reconciliation CSV;
  *   - whether a page already exists, and Search Console impressions for queries
  *     naming the town (7 Sep-6 Dec 2026, read 8 Dec, passed in below).
@@ -82,13 +81,20 @@ function hav(a, b) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-/** Wave = when a page may be considered, not a promise to build it. */
-function wave(r) {
+/**
+ * Phase = which part of the coverage objective a town belongs to (50 miles, with an
+ * optional 75-mile extension); not a promise to build a page. Booking history,
+ * review counts and auto-confirm eligibility are deliberately NOT inputs: organic
+ * pages follow verified coverage, demand and useful local content. A page is only
+ * planned where the ZIP point is Census-verified, so distance and fee copy is true.
+ */
+function phase(r) {
   if (r.hasPage) return 'existing page: improve';
-  if (r.ring === '0-25' && r.autoConfirm) return 'Wave 1 (Q1 2027) after evidence gate';
-  if (r.ring === '0-25') return 'Wave 2: manual review - hub section only';
-  if (r.ring === '25-50') return 'Wave 3: county hub section first';
-  return 'Hold: hub mention only';
+  if (!r.verifiedPoint) return 'verify ZIP point first';
+  if (r.ring === '0-25') return 'Phase 1 (0-25 mi)';
+  if (r.ring === '25-50') return 'Phase 2 (25-50 mi)';
+  if (r.ring === '50-75') return 'Optional extension (50-75 mi)';
+  return 'out of scope (75+ mi)';
 }
 
 const rows = TOWNS.map(([name, county, state, zip]) => {
@@ -96,25 +102,25 @@ const rows = TOWNS.map(([name, county, state, zip]) => {
   if (!pt) throw new Error(`${name} ${zip}: no coordinate`);
   const mi = Math.round(hav(PP, pt) * Travel.ROAD_FACTOR);
   const t = Travel.resolveTravelForZip(zip);
-  const geo = Geo.classifyZip(zip);
   const r = {
     name, county, state, zip,
     roadMi: mi, ring: mi <= 25 ? '0-25' : mi <= 50 ? '25-50' : mi <= 75 ? '50-75' : '75+',
     verifiedPoint: Geo.verifiedZips().has(zip),
     travelFee: t.fee, bridgeSurcharge: t.bridgeSurcharge || 0,
-    autoConfirm: geo.reasons.length === 0,
     zctaPop2020: pop.get(zip) ?? '',
     gscImpr: GSC[name] || 0,
     hasPage: PAGES.has(slug(name)),
   };
-  r.wave = wave(r);
-  // P1 inside Wave 1: real search demand already, or a large town (ZCTA >= 50k).
-  r.priority = r.wave.startsWith('Wave 1') ? (r.gscImpr > 0 || Number(r.zctaPop2020) >= 50000 ? 'P1' : 'P2') : '';
+  r.phase = phase(r);
+  // P1: real search demand already, or a large town (ZCTA >= 50k). Order inside a phase.
+  r.priority = /^(Phase|Optional)/.test(r.phase) ? (r.gscImpr > 0 || Number(r.zctaPop2020) >= 50000 ? 'P1' : 'P2') : '';
+  // What the page copy must state so it stays commercially accurate.
+  r.pricingNote = r.bridgeSurcharge ? `bridge surcharge ${r.bridgeSurcharge}` : r.travelFee ? `travel fee about ${r.travelFee}` : 'no mileage fee';
   return r;
 });
 rows.sort((a, b) => a.roadMi - b.roadMi || a.name.localeCompare(b.name));
 
-const cols = ['name', 'county', 'state', 'zip', 'roadMi', 'ring', 'verifiedPoint', 'travelFee', 'bridgeSurcharge', 'autoConfirm', 'zctaPop2020', 'gscImpr', 'hasPage', 'wave', 'priority'];
+const cols = ['name', 'county', 'state', 'zip', 'roadMi', 'ring', 'verifiedPoint', 'travelFee', 'bridgeSurcharge', 'pricingNote', 'zctaPop2020', 'gscImpr', 'hasPage', 'phase', 'priority'];
 const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => /[,"]/.test(String(r[c])) ? `"${String(r[c]).replace(/"/g, '""')}"` : r[c]).join(','))].join('\n') + '\n';
 
 const outPath = path.join(root, OUT);
@@ -126,5 +132,5 @@ if (process.argv.includes('--check')) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, csv);
   const by = (k) => rows.reduce((m, r) => ((m[r[k]] = (m[r[k]] || 0) + 1), m), {});
-  console.log(`${OUT}: ${rows.length} municipalities`, by('ring'), by('wave'));
+  console.log(`${OUT}: ${rows.length} municipalities`, by('ring'), by('phase'));
 }

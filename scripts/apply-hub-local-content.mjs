@@ -17,9 +17,11 @@
  * estimator's 1.25 road factor, labelled "estimated road miles". A town is only
  * listed if its ZIP point is Census-verified and travel-fee.js prices it at $0.
  *
- * Bergen: the homepage already owns "mobile detailing Bergen County"
- * (GSC position 21 vs 40 for the hub). The hub becomes the town directory, so the
- * two pages stop competing for the same query.
+ * Bergen stays the commercial county landing page (it is the Ads final URL) and
+ * keeps its town directory; it gains a town FAQ. GSC shows the homepage and the
+ * hub both appearing for "mobile detailing bergen county" without the hub ever
+ * displacing the homepage (Sep-Dec 2026), so this is not treated as harmful
+ * cannibalization; the hub is improved instead of de-targeted.
  *
  *   node scripts/apply-hub-local-content.mjs          # apply
  *   node scripts/apply-hub-local-content.mjs --check  # exit 1 on drift
@@ -164,8 +166,11 @@ const HUBS = {
 
   'bergen-county-hub.html': {
     county: 'Bergen County',
-    title: 'Mobile Detailing by Town in Bergen County, NJ | Cardetail1',
-    description: 'Find your Bergen County town: Fort Lee, Hackensack, Paramus, Ridgewood, Alpine, Mahwah and more. Mobile detailing at your driveway, interior from $200.',
+    // Commercial county landing page (final URL of the CD1-P2-Bergen-Search ad, whose
+    // headlines are "Mobile Car Detailing Bergen" / "Car Detailing in Bergen County"),
+    // with the town directory as a section. Title and description stay as on master.
+    title: 'Bergen County Mobile Car Detailing by Town | Cardetail1',
+    description: 'Mobile car detailing across Bergen County, NJ, from Fort Lee to Mahwah. Interior from $200, full detail from $250. We bring water and power.',
     // Bergen already has the town directory (#bergen-cities); the guide adds the FAQ only.
     faqOnly: true,
     // tests/city-self-review-schema.test.js pins this local template without breadcrumbs.
@@ -177,8 +182,8 @@ const HUBS = {
         'Yes. Every Bergen County town is in our area, including Alpine, Cresskill, Closter, Old Tappan, Wyckoff, Ramsey and Saddle River. The pages above cover the towns we are asked about most; packages and prices are the same everywhere in the county.'],
       ['How far is my Bergen County town from you?',
         `We are based in Palisades Park. Fort Lee is ${range([town('', '07024')])} estimated road miles away, Hackensack ${range([town('', '07601')])}, Ridgewood ${range([town('', '07450')])} and Mahwah ${range([town('', '07430')])}. A standard job anywhere in the county has no mileage fee.`],
-      ['Where is the main page for booking in Bergen County?',
-        `The ${link('/', 'Cardetail1 homepage')} has every package and the booking form. This page lists the towns. Hours: ${HOURS}.`],
+      ['How do I book mobile detailing in Bergen County?',
+        `Enter the ZIP where the car will be parked at the top of this page, choose Interior Detail from $200 or Premium Full Detail from $250, and send the request. Nothing is charged when you send it. Hours: ${HOURS}.`],
     ],
   },
 };
@@ -297,17 +302,6 @@ for (const [file, meta] of Object.entries(META_ONLY)) {
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   const html = setMeta(raw.replace(/\r\n/g, '\n'), file, meta);
   write(file, raw, html.replace(/\n/g, eol));
-}
-
-// Homepage: the Bergen link names the hub's own intent (the town list), not the
-// homepage's "mobile detailing in Bergen County" query.
-{
-  const file = 'index.html';
-  const raw = fs.readFileSync(path.join(root, file), 'utf8');
-  const from = '<a class="service-area-city-link" href="/bergen-county-hub">Mobile detailing in Bergen County</a>';
-  const to = '<a class="service-area-city-link" href="/bergen-county-hub">Bergen County towns we serve</a>';
-  if (!raw.includes(from) && !raw.includes(to)) throw new Error('index.html: Bergen hub link not found');
-  write(file, raw, raw.replace(from, to));
 }
 
 // Newark (Essex) links up to its county hub.

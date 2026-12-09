@@ -1,53 +1,89 @@
 # County hubs: organic SEO pass (2026-12-08)
 
-Base: master `c0aa59cd`. Scope: Hudson, Bergen, Morris, then Essex and Passaic. No new city pages, no pricing, booking, capacity, attribution or auto-confirmation changes.
+Base: master `c0aa59cd`. Scope: Hudson, Bergen, Morris, then Essex and Passaic. No new city pages, and no changes to pricing, booking, capacity, attribution or auto-confirmation.
 
 ## 1. What Search Console shows (7 Sep–6 Dec 2026, read 8 Dec)
 
-Whole site: 48 clicks, 8.24K impressions, CTR 0.6%, position 17. The 838 listed queries account for 5,367 impressions; the rest are anonymized.
+Whole site: 48 clicks, 8.24K impressions, CTR 0.6%, average position 17. The 838 listed queries account for 5,367 impressions; the rest are anonymized.
 
 | Page (incl. `.html` twin) | Impr. | Clicks | Pos. | Top queries (impr. / pos.) |
 |---|---|---|---|---|
 | Morris hub | 357 | 0 | 9.8 | generic "mobile detailing" 28/10.9, "car detailing" 23/8.0, "mobile car detailer" 19/8.8 |
 | Essex hub | 326 | 0 | 12.8–15.0 | "car detailing essex county" 65/12.3, "mobile detailing essex county" 36/12.2 |
-| Bergen hub | 316 | 0 | 22.2–29.7 | "mobile detailing bergen county" 110/**40.5** |
+| Bergen hub | 316 | 0 | 22.2–29.7 | "mobile detailing bergen county" 110/40.5 |
 | Passaic hub | 277 | 0 | 10.7–15.0 | "car/auto detailing passaic county" 23+23 / 12–14 |
 | Hudson hub | 209 | 2 | 12.1–12.4 | "car detailing hudson county" 22/14.5, "car detailing hoboken" 7/15.1 (1 click) |
 
-Demand by place name (impressions): Hackensack 99, Newark 90, Paramus 62, Alpine 51, Wayne 13, Jersey City 11, Teaneck 9, Hoboken 7. Most demand is "near me" (207 queries, 1,075 impr., pos. 12.8): the town is implicit, not typed.
+Impressions by place name: Hackensack 99, Newark 90, Paramus 62, Alpine 51, Wayne 13, Jersey City 11, Teaneck 9, Hoboken 7. Most demand is "near me" (207 queries, 1,075 impressions, position 12.8): the town is implicit, not typed.
 
-### Cannibalization, verified
+### Homepage / Bergen hub overlap: checked at query level, not harmful
 
-- **Bergen: confirmed.** For queries containing "bergen", the homepage ranks at 21.3 (259 impr.) and the hub at 40.4 (124 + 24 on `.html`); Ridgewood (67.5), the NJ hub (52.4) and five town pages also show up. The homepage title is "Mobile Car Detailing in Bergen County, NJ" and the homepage linked the hub with the same anchor ("Mobile detailing in Bergen County").
-- **Hudson / Essex / Passaic: not page-vs-page.** Only the hub itself ranks; impressions are split between `/x-county-hub` and `/x-county-hub.html`. Those `.html` URLs already 301 to the clean URL (netlify.toml), so the split is historical and closes as Google recrawls.
-- **Duplication.** Hudson, Essex and Passaic shared 96.5% of their visible 5-word shingles with the homepage and the other hubs; Essex and Passaic were 93.5% identical to each other.
+For the exact query "mobile detailing bergen county", the homepage gets 153 impressions at position 19.2 and the hub 110 at about 40.
+
+Daily data shows how the two pages relate:
+- The hub appeared on 66 of the homepage's 82 days.
+- The hub never appeared without the homepage (0 days).
+- The homepage's monthly position held steady at 18.7, 18.9, 19.1 and 21.0 from September to December.
+
+Google is showing both URLs, not swapping one for the other, so this is co-ranking, not cannibalization. The homepage does average 20.5 on days both pages show versus 17.1 alone, but the "alone" days are mostly September, before the hub was indexed, and the daily volumes are 1–4 impressions. That is not evidence of harm.
+
+The hub ranks low because its copy was a near-copy of the homepage, so the fix is to make it more useful, not to de-target it. The hub keeps its commercial title.
+
+Hudson, Essex and Passaic show no page-vs-page overlap. Their impressions are only split between `/x-county-hub` and `/x-county-hub.html`, and those `.html` URLs already 301 to the clean URL (netlify.toml).
+
+### Bergen and the active Google Ads campaign
+
+CD1-P2-Bergen-Search (24612567835) is read-only here.
+- Final URL: `https://cardetail1.com/bergen-county-hub`.
+- Headlines include "Mobile Car Detailing Bergen", "Car Detailing in Bergen County" and "Interior Detail From $200".
+- Description: towns such as Teaneck, Englewood and Ridgewood.
+- 39 impressions and 1 click to date.
+
+The hub's title, description, H1, prices, ZIP entry and town links stay aligned with that ad. The title and description are unchanged from master.
+
+### Morris: 357 impressions, 0 clicks
+
+- **Timing:** the page is new. It had 19 impressions on 1–15 Nov, 222 on 16–30 Nov and 116 on 1–6 Dec. All are US, at a steady position of 9.3–9.9 (desktop 202, mobile 89).
+- **Queries:** generic "mobile detailing", "car detailing" and "mobile car detailer near me", including typos. These are local-intent searches where the map pack and ads sit above organic result #10. Only 12 impressions name Morris County.
+- **SERP snippet** (checked with `site:` on 8 Dec):
+  - It shows the title "Mobile Car Detailing in Morris County".
+  - The description shows correct prices, so the snippet is not broken.
+- **Is 0 clicks surprising?** At about 1% CTR for organic position 10 on local queries, 357 impressions would give about 3 clicks. Zero is within normal variation for a five-week-old page.
+- **Changes in this PR:**
+  - The title adds "NJ" and the starting price ("From $200"), which is the most visible differentiator at position 10.
+  - The description leads with the five towns and both prices.
+  - The page's own copy, FAQ and breadcrumbs were already unique (Jaccard 0.05 against the homepage), so the body is unchanged.
+  - Its hours were corrected to Mon–Sat in #458.
 
 ## 2. Changes in this PR
 
 | Page | Change |
 |---|---|
-| Bergen hub | Title becomes the town directory ("Mobile Detailing by Town in Bergen County, NJ"). The homepage keeps "Bergen County", and its link to the hub now reads "Bergen County towns we serve". A town FAQ is added (no-page towns like Alpine; distances; where to book). |
-| Hudson hub | Local guide: parking reality (street, building garage, shared lot), what to tell us, towns in 4 areas with estimated road miles, 3-question FAQ, FAQPage + BreadcrumbList. New description with prices. |
-| Essex hub | Title aimed at "car detailing essex county". Local guide (driveway towns vs multi-family streets, work-lot visits), link to the Newark page, FAQ + breadcrumbs. PR #457 performance scripts applied. |
+| Bergen hub | Stays the commercial county landing page: title and description unchanged; municipal directory (11 town pages + 4 regions) kept. Adds a 3-question FAQ (towns without a page, such as Alpine; estimated distances; how to book from this page) as visible text and FAQPage JSON-LD. |
+| Hudson hub | Local guide: how people park there (street, building garage, shared lot), what to tell us, towns in 4 areas with estimated road miles, 3-question FAQ, FAQPage + BreadcrumbList. New description with prices. Title unchanged (it is the Hudson Ads final URL). |
+| Essex hub | Title aimed at "car detailing essex county". Local guide (driveway towns vs. multi-family streets, visits at work), link to the Newark page, FAQ + breadcrumbs. PR #457 performance scripts applied. |
 | Passaic hub | Title "Car Detailing in Passaic County, NJ \| Clifton, Wayne, Paterson". Fixes the old description that listed Franklin Lakes (a Bergen town). Local guide south to north, FAQ + breadcrumbs. PR #457 performance scripts applied. |
-| Morris hub | Title/description for CTR at position ~10: "Mobile Car Detailing in Morris County, NJ \| From $200". The page already had unique copy, FAQ and breadcrumbs. |
+| Morris hub | Title and description only (see above). |
 | Newark page | Links up to the Essex hub. |
 
-All copy is generated by `scripts/apply-hub-local-content.mjs` (`--check` in tests). Every distance is computed from the Palisades Park Census point × the estimator's 1.25 road factor, and the script refuses any town whose ZIP is unverified or not $0 in `travel-fee.js`. No job counts, ratings, or "we served this town" claims are made.
+All copy is generated by `scripts/apply-hub-local-content.mjs`; tests run its `--check`.
+- Every distance is computed from the Palisades Park Census point × the estimator's 1.25 road factor.
+- The script refuses any town whose ZIP is unverified or is not $0 in `travel-fee.js`.
+- No job counts, ratings or "we served this town" claims.
 
-## 3. Before / after (from `node scripts/seo-hub-audit.mjs [--ref c0aa59cd]`)
+## 3. Before / after (`node scripts/seo-hub-audit.mjs [--ref c0aa59cd]`)
 
-| Hub | Visible words | Similarity to closest hub (Jaccard) | Text shared with home/hubs | FAQ / breadcrumbs | Title |
-|---|---|---|---|---|---|
-| Bergen | 1,707 → 1,837 | 0.811 → 0.626 | 84.4% → 79.8% | 0 → 3 / — ¹ | "by Town" intent |
-| Hudson | 1,497 → 1,937 | 0.856 → 0.651 | 96.5% → 80.8% | 0 → 3 / yes | unchanged |
-| Essex | 1,414 → 1,798 | 0.935 → 0.679 | 96.6% → 80.4% | 0 → 3 / yes | new |
-| Passaic | 1,414 → 1,780 | 0.935 → 0.679 | 96.6% → 83.8% | 0 → 3 / yes | new |
-| Morris | 641 → 641 | 0.032 → 0.038 | 19.2% → 23.7% | 3 / yes | new (CTR) |
+| Hub | Visible words | Similarity to closest hub (Jaccard) | Text shared with home/hubs | FAQ / breadcrumbs |
+|---|---|---|---|---|
+| Bergen | 1,707 → 1,858 | 0.811 → 0.641 | 84.4% → 80.8% | 0 → 3 / — ¹ |
+| Hudson | 1,497 → 1,937 | 0.856 → 0.651 | 96.5% → 80.8% | 0 → 3 / yes |
+| Essex | 1,414 → 1,798 | 0.935 → 0.679 | 96.6% → 80.4% | 0 → 3 / yes |
+| Passaic | 1,414 → 1,780 | 0.935 → 0.679 | 96.6% → 83.8% | 0 → 3 / yes |
+| Morris | 641 → 641 | 0.032 → 0.038 | 19.2% → 24.3% | 3 / yes |
 
 ¹ `tests/city-self-review-schema.test.js` pins the Bergen local template without breadcrumbs.
 
-The remaining shared text is mostly the before/after gallery captions (≈790 words) that every clone carries from the homepage.
+Most of the remaining shared text is the before/after gallery captions (about 790 words) that every clone carries from the homepage.
 
 Performance (PR #457 scripts on Essex and Passaic):
 
@@ -58,33 +94,38 @@ Performance (PR #457 scripts on Essex and Passaic):
 
 ## 4. Targets (Search Console, page filter, 90-day window)
 
-Baseline window: 7 Sep–6 Dec 2026. Checkpoints after deploy: +4 weeks (indexing), 15 Feb, 31 Mar 2027. Winter is the low season, so position and CTR are the primary measures; impressions are secondary.
+Baseline: 7 Sep–6 Dec 2026. Checkpoints after deploy: +4 weeks (indexing), 15 Feb and 31 Mar 2027. Winter is the low season, so position and CTR are the primary measures and impressions are secondary.
 
 | Metric | Baseline | Target by 31 Mar 2027 |
 |---|---|---|
 | Clicks, 5 county hubs combined | 2 | ≥ 15 |
-| Morris hub CTR (pos. ~10) | 0% on 357 impr. | ≥ 2% |
+| Morris hub CTR | 0% on 357 impr. at 9.8 | ≥ 1.5% |
 | "car detailing essex county" position | 12.3 | ≤ 8 |
 | Passaic county queries position | 11–14 | ≤ 8 |
-| Hudson county queries position | 12.7–15.3 | ≤ 10; Hoboken/Jersey City queries on the hub |
-| Bergen queries, homepage position | 21.3 | ≤ 12 |
-| Bergen queries landing on the hub | 148 impr. at 40 | hub keeps town queries (e.g. Alpine); county query consolidates on the homepage |
-| `.html` duplicates in GSC | 5 hubs | 0 new impressions |
-| Guardrail: homepage clicks | 20 | not below baseline |
-
-Rollback trigger: if the homepage's position on "bergen" queries worsens by more than 5 for 4 consecutive weeks, restore the old Bergen hub title (one line in the script).
+| Hudson county queries position | 12.7–15.3 | ≤ 10; Hoboken/Jersey City queries landing on the hub |
+| Bergen hub, "mobile detailing bergen county" | 40.5 | ≤ 20 |
+| Homepage, same query (guardrail) | 19.2 | not worse than 21 |
+| `.html` duplicates in GSC | 5 hubs | no new impressions |
 
 ## 5. Municipal-page expansion plan (no pages created)
 
-`docs/seo/municipal-expansion-plan-2026-12-08.csv`, generated by `scripts/plan-municipal-expansion.mjs` (84 municipalities). Distances are estimated road miles from Palisades Park.
+The plan is `docs/seo/municipal-expansion-plan-2026-12-08.csv`, generated by `scripts/plan-municipal-expansion.mjs`. It covers 84 municipalities; distances are estimated road miles from Palisades Park.
 
-**Gate for any new town page** (from the 8 Dec competitive audit): at least 3 completed jobs in the town plus 1 public review that mentions it, and copy that can say something true and specific about that town. Detail.com only publishes a city page after 5 local reviews; thin pages without proof are what this PR removes from the hubs.
+**Objective:** organic coverage of the 50-mile service area, with an optional 75-mile extension.
 
-| Ring | Rule | Candidates |
+**What decides a page:**
+- A Census-verified ZIP point, so distance and fee copy is true.
+- Search demand (GSC) or population.
+- Enough verifiable local substance for a page that is useful, not a name swap: distance, fee, parking and access, which nearby pages to use.
+
+Booking history, review counts and auto-confirm eligibility are **not** prerequisites. The `pricingNote` column says what the page must disclose (no mileage fee / travel fee / $35 bridge surcharge).
+
+| Phase | Municipalities | P1 (demand or ZCTA ≥ 50k), in order of distance |
 |---|---|---|
-| 0–25 mi, inside the auto-confirm territory (83 ZIPs) | **Wave 1, Q1 2027**, after the gate. P1 = search demand already or ZCTA ≥ 50k | P1: North Bergen, West New York, Union City, Hoboken, Passaic, Clifton, Alpine, Bloomfield. P2: Cliffside Park, Ridgefield, Leonia, Lodi, Bergenfield, Secaucus, Weehawken, Fair Lawn, Nutley, Paterson, Little Falls, … |
-| 0–25 mi, manual review (Jersey City, Kearny, Montclair, Wayne, West Orange, Livingston, Bayonne, Elizabeth, Ramsey, Wyckoff; NYC/Yonkers/Nyack) | **Wave 2**: covered by the county hub section; page only if demand appears and jobs confirm the operation | — |
-| 25–50 mi (Morris, Union, Middlesex, Somerset, Rockland, Westchester, Fairfield CT) | **Wave 3**: improve the county hub first (Morris/Union already exist) | Parsippany, Morristown, Summit, Westfield, Edison, New Brunswick, Stamford, … |
-| 50–75 mi (Monmouth, Mercer, Hunterdon, Sussex, Warren, Danbury CT) | **Hold**: travel fee applies ($5–$30), mention in state/county hubs only | Freehold, Princeton, Flemington, Hackettstown, Newton, … |
+| Phase 1, 0–25 mi | 44 | North Bergen, West New York, Union City, Hoboken, Passaic, Clifton, Jersey City, Alpine, Bloomfield, Bayonne, Wayne; NY: Manhattan UWS ($35 bridge), Yonkers |
+| Phase 2, 25–50 mi | 17 | New Brunswick, Hempstead; then Parsippany, Morristown, Summit, Westfield, Edison, Stamford, … (county hubs Morris/Union already exist) |
+| Optional extension, 50–75 mi | 7 | Freehold, Danbury (travel fee $5–$30 must be stated) |
+| Verify ZIP point first | 3 | Asbury Park, Middletown NY, Toms River |
+| Existing pages to improve | 13 | Hackensack (99 impr. at 32.6), Newark (90 at 34.4), Paramus (62 at 18.8), Teaneck, Palisades Park, Fort Lee, … |
 
-Existing town pages to improve rather than duplicate: Hackensack (99 impr. at 32.6), Paramus (62 at 18.8), Newark (90 at 34.4), Teaneck, Palisades Park, Fort Lee.
+Hempstead (Long Island) prices at $0 with no bridge surcharge because ZIP3 115 is not in the cross-Hudson list. A page there should not be written until the owner confirms that pricing.
