@@ -239,8 +239,9 @@
 
   /**
    * ZIP precedence: a ZIP the customer gave on this page wins over anything stored.
-   * URL ?zip= -> the page's own ZIP field (#hero-zip) -> this tab (sessionStorage)
-   * -> an earlier visit (localStorage). The chosen ZIP is written back to both
+   * the page's own ZIP field (#hero-zip; the page fills it from ?zip= on load, so a
+   * ZIP typed after arriving from a link wins over the link) -> URL ?zip= -> this
+   * tab (sessionStorage) -> an earlier visit (localStorage). The chosen ZIP is written back to both
    * stores so the booking iframe, other entry points and new tabs agree.
    */
   function resolveZip() {
@@ -251,7 +252,7 @@
     var visitZip = '';
     try { tabZip = sessionStorage.getItem('cd1_zip') || ''; } catch (e1) {}
     try { visitZip = localStorage.getItem('cd1_zip') || ''; } catch (e2) {}
-    var zip = zip5(urlZip) || zip5(heroEl && heroEl.value) || zip5(tabZip) || zip5(visitZip);
+    var zip = zip5(heroEl && heroEl.value) || zip5(urlZip) || zip5(tabZip) || zip5(visitZip);
     if (zip) {
       try { sessionStorage.setItem('cd1_zip', zip); } catch (e3) {}
       try { localStorage.setItem('cd1_zip', zip); } catch (e4) {}

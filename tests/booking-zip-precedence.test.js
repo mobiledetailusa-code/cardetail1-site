@@ -86,9 +86,31 @@ test('returning visitor who types nothing → the remembered ZIP is offered', ()
   assert.equal(openHub(w), '07601');
 });
 
-test('URL ?zip= (ads / links) wins over the page field and storage', () => {
-  const w = hubTab('/bergen-county-hub', { stored: { cd1_zip: '07650' }, hero: '07601', search: '?zip=07450' });
+test('URL ?zip= (ads / links) wins over storage when the customer has not typed anything', () => {
+  // The page fills its ZIP field from ?zip= on load; here the field is still empty.
+  const w = hubTab('/bergen-county-hub', { stored: { cd1_zip: '07650' }, session: { cd1_zip: '07601' }, search: '?zip=07450' });
   assert.equal(openHub(w), '07450');
+});
+
+test('a ZIP typed after arriving from a ?zip= link overrides the link and storage', () => {
+  // Page loaded with ?zip=07450 (field prefilled 07450), customer then types 07011.
+  const w = hubTab('/bergen-county-hub', { stored: { cd1_zip: '07650' }, hero: '07450', search: '?zip=07450' });
+  typeHero(w, '07011');
+  assert.equal(openHub(w), '07011');
+  assert.equal(w.localStorage.getItem('cd1_zip'), '07011');
+  // City page (hero not stored on submit): same result.
+  const c = hubTab('/newark-mobile-detailing', { stored: { cd1_zip: '07650' }, hero: '07450', search: '?zip=07450' });
+  c.document.getElementById('hero-zip').value = '07102';
+  assert.equal(openHub(c), '07102');
+});
+
+test('a ZIP changed inside the booking also overrides an earlier ?zip= link on reopen', () => {
+  const w = hubTab('/hudson-county-hub', { hero: '07030', search: '?zip=07030' });
+  assert.equal(openHub(w), '07030');
+  w.sessionStorage.setItem('cd1_zip', '10023');
+  w.localStorage.setItem('cd1_zip', '10023');
+  w.CD1HubBookingBridge.closeHubBooking();
+  assert.equal(openHub(w), '10023');
 });
 
 test('multiple tabs: each tab keeps the ZIP it was given; a new tab gets the latest explicit ZIP', () => {
@@ -119,7 +141,7 @@ test('specialty entry points use the same precedence (explicit zip option, then 
   w.sessionStorage.setItem('cd1_zip', '07011');
   w.eval(specialtyBridge);
   const src = /function resolveZip\(\) \{[\s\S]*?\n  \}/.exec(specialtyBridge)[0];
-  assert.match(src, /zip5\(urlZip\) \|\| zip5\(heroEl && heroEl\.value\) \|\| zip5\(tabZip\) \|\| zip5\(visitZip\)/);
+  assert.match(src, /zip5\(heroEl && heroEl\.value\) \|\| zip5\(urlZip\) \|\| zip5\(tabZip\) \|\| zip5\(visitZip\)/);
   // An explicit zip option is stored for both scopes before the booking opens.
   assert.match(specialtyBridge, /if \(opts\.zip\) \{[\s\S]*?localStorage\.setItem\('cd1_zip', z\);[\s\S]*?sessionStorage\.setItem\('cd1_zip', z\);/);
 });

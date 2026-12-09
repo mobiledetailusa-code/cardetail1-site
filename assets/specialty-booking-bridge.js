@@ -139,7 +139,7 @@
     return z.length >= 5 ? z.slice(0, 5) : '';
   }
 
-  /** Same precedence as hub-booking-bridge.js: URL -> page ZIP field -> this tab -> earlier visit. */
+  /** Same precedence as hub-booking-bridge.js: page ZIP field -> URL -> this tab -> earlier visit. */
   function resolveZip() {
     var urlZip = '';
     try {
@@ -150,7 +150,7 @@
     var visitZip = '';
     try { tabZip = sessionStorage.getItem('cd1_zip') || ''; } catch (e1) {}
     try { visitZip = localStorage.getItem('cd1_zip') || ''; } catch (e2) {}
-    var zip = zip5(urlZip) || zip5(heroEl && heroEl.value) || zip5(tabZip) || zip5(visitZip);
+    var zip = zip5(heroEl && heroEl.value) || zip5(urlZip) || zip5(tabZip) || zip5(visitZip);
     if (zip) {
       try { sessionStorage.setItem('cd1_zip', zip); } catch (e3) {}
       try { localStorage.setItem('cd1_zip', zip); } catch (e4) {}
