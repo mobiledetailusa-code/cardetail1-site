@@ -9604,6 +9604,8 @@ function onBkZipInput(val){
       ST._pendingCat='';
       selectCategory(pending);
     }
+    // The ZIP the booking prices is the one every entry point and tab remembers.
+    try{ sessionStorage.setItem('cd1_zip', zip5); localStorage.setItem('cd1_zip', zip5); }catch(e){}
     if(window.CD1BookingProgress && !ST._restoring) CD1BookingProgress.persist();
   } else {
     badge.style.display    = 'none';

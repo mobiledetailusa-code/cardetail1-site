@@ -134,13 +134,28 @@
     try { el.focus(); } catch (e2) {}
   }
 
+  function zip5(v) {
+    var z = String(v || '').replace(/\D/g, '');
+    return z.length >= 5 ? z.slice(0, 5) : '';
+  }
+
+  /** Same precedence as hub-booking-bridge.js: page ZIP field -> URL -> this tab -> earlier visit. */
   function resolveZip() {
     var urlZip = '';
     try {
       urlZip = new URLSearchParams(window.location.search || '').get('zip') || '';
     } catch (e0) {}
-    var zip = String(urlZip || localStorage.getItem('cd1_zip') || sessionStorage.getItem('cd1_zip') || '').replace(/\D/g, '');
-    return zip.length === 5 ? zip : '';
+    var heroEl = document.getElementById('hero-zip');
+    var tabZip = '';
+    var visitZip = '';
+    try { tabZip = sessionStorage.getItem('cd1_zip') || ''; } catch (e1) {}
+    try { visitZip = localStorage.getItem('cd1_zip') || ''; } catch (e2) {}
+    var zip = zip5(heroEl && heroEl.value) || zip5(urlZip) || zip5(tabZip) || zip5(visitZip);
+    if (zip) {
+      try { sessionStorage.setItem('cd1_zip', zip); } catch (e3) {}
+      try { localStorage.setItem('cd1_zip', zip); } catch (e4) {}
+    }
+    return zip;
   }
 
   function buildBookingParams(categoryId, packageId, embed, multiVehicle, lengthFt, opts) {

@@ -285,7 +285,7 @@
     if (typeof orig !== 'function' || orig._bkAddrPatched) return;
     const wrapped = function (n, opts) {
       const result = orig.apply(this, arguments);
-      if (Number(n) === 4) syncZipChip();
+      if (Number(n) === 4) { syncZipChip(); updateHint(); }
       return result;
     };
     wrapped._bkAddrPatched = true;
@@ -308,7 +308,7 @@
     const change = $('bk-addr-zip-change');
     if (change) change.addEventListener('click', goChangeZip);
     const zip = $('bk-zip');
-    if (zip) zip.addEventListener('input', syncZipChip);
+    if (zip) zip.addEventListener('input', () => { syncZipChip(); updateHint(); });
     patchBkGoTo();
     syncZipChip();
   }
