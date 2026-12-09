@@ -21,6 +21,7 @@ const { PACKAGE_DESCRIPTIONS } = (() => {
 const CustomerCatalog = require('../netlify/lib/customer-catalog');
 const { resolvePackageDetailsForCustomerView } = require('../netlify/lib/package-details-resolve');
 const { projectVehicleForCustomer } = require('../netlify/lib/ops-schema');
+const { withGeneratedPages } = require('./helpers/municipal-pages');
 
 const ROOT = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
@@ -34,7 +35,7 @@ const BOOKING_PAGES = [
   'ny-metro-hub.html', 'passaic-county-hub.html', 'pennsylvania-hub.html', 'template-city.html',
   'trenton-mobile-detailing.html', 'westchester-mobile-detailing.html',
 ];
-const CARD_PAGES = [
+const CARD_PAGES = withGeneratedPages([
   'index.html', 'connecticut-hub.html', 'new-jersey-hub.html', 'ny-metro-hub.html', 'pennsylvania-hub.html',
   'fairfield-county-hub.html', 'morris-county-hub.html', 'rockland-county-hub.html', 'union-county-hub.html',
   'edgewater-mobile-detailing.html', 'englewood-mobile-detailing.html', 'fort-lee-mobile-detailing.html',
@@ -42,7 +43,7 @@ const CARD_PAGES = [
   'north-bergen-mobile-detailing.html', 'west-new-york-mobile-detailing.html', 'union-city-mobile-detailing.html', 'hoboken-mobile-detailing.html', 'jersey-city-mobile-detailing.html', 'bayonne-mobile-detailing.html', 'passaic-mobile-detailing.html', 'clifton-mobile-detailing.html', 'wayne-mobile-detailing.html', 'bloomfield-mobile-detailing.html', 'alpine-mobile-detailing.html',
   'hackensack-mobile-detailing.html', 'palisades-park-mobile-detailing.html', 'paramus-mobile-detailing.html',
   'ridgewood-mobile-detailing.html', 'teaneck-mobile-detailing.html',
-];
+]);
 
 function packageBlock(html, tagMarker) {
   const at = html.indexOf(tagMarker);

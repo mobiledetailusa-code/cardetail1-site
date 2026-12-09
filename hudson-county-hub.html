@@ -1521,11 +1521,11 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
     <p style="margin:0 0 12px">When you send the request, choose the spot type (street parking, garage or parking deck, apartment or condo lot) and add a note about building rules, clearance height or a loading zone. We bring water and power when the location allows safe staging; if a garage does not allow washing, an Interior Detail is usually the better fit there.</p>
     <p style="margin:0 0 4px">Distances are estimated road miles from Palisades Park (straight-line distance times 1.25, the same factor our price estimate uses). Every town below is inside our 50-mile route, so a standard job has no mileage fee.</p>
     <h3 style="color:#fff;font-size:17px;margin:14px 0 6px">North Hudson <span style="font-weight:400;color:var(--mu);font-size:14px">· about 5–7 road miles</span></h3>
-    <p style="margin:0"><a href="/north-bergen-mobile-detailing">North Bergen</a>, <a href="/west-new-york-mobile-detailing">West New York</a>, Guttenberg, <a href="/union-city-mobile-detailing">Union City</a>, Weehawken.</p>
+    <p style="margin:0"><a href="/north-bergen-mobile-detailing">North Bergen</a>, <a href="/west-new-york-mobile-detailing">West New York</a>, Guttenberg, <a href="/union-city-mobile-detailing">Union City</a>, <a href="/weehawken-mobile-detailing">Weehawken</a>.</p>
     <h3 style="color:#fff;font-size:17px;margin:14px 0 6px">Hoboken and Jersey City <span style="font-weight:400;color:var(--mu);font-size:14px">· about 9–12 road miles</span></h3>
     <p style="margin:0"><a href="/hoboken-mobile-detailing">Hoboken</a>, <a href="/jersey-city-mobile-detailing">Jersey City</a>, Downtown Jersey City.</p>
     <h3 style="color:#fff;font-size:17px;margin:14px 0 6px">Meadowlands and West Hudson <span style="font-weight:400;color:var(--mu);font-size:14px">· about 7–14 road miles</span></h3>
-    <p style="margin:0">Secaucus, Kearny, Harrison.</p>
+    <p style="margin:0"><a href="/secaucus-mobile-detailing">Secaucus</a>, <a href="/kearny-mobile-detailing">Kearny</a>, Harrison.</p>
     <h3 style="color:#fff;font-size:17px;margin:14px 0 6px">South Hudson <span style="font-weight:400;color:var(--mu);font-size:14px">· about 18 road miles</span></h3>
     <p style="margin:0"><a href="/bayonne-mobile-detailing">Bayonne</a>.</p>
     <p style="margin:16px 0 0">Packages and starting prices are the same as on the homepage: Interior Detail from $200 and Premium Full Detail from $250 for sedans. <a href="#zip-section">Enter the ZIP where the car will be parked</a> to see your total before you send the request. Monday–Saturday · By Appointment Only.</p>
@@ -5485,6 +5485,13 @@ const ZIP_CITIES = {
   '18954':'Richboro, PA','18960':'Sellersville, PA','18966':'Southampton, PA',
   '18969':'Telford, PA','18974':'Warminster, PA','18976':'Warrington, PA',
   '18977':'Washington Crossing, PA','18980':'Wycombe, PA',
+  // NJ - Hudson / Essex / Mercer (postal city names, pinned ZIP source used by scripts/build-zip-coords.mjs)
+  '07302':'Jersey City, NJ','07303':'Jersey City, NJ','07304':'Jersey City, NJ','07305':'Jersey City, NJ',
+  '07306':'Jersey City, NJ','07307':'Jersey City, NJ','07308':'Jersey City, NJ','07310':'Jersey City, NJ',
+  '07311':'Jersey City, NJ','07002':'Bayonne, NJ','07003':'Bloomfield, NJ','07110':'Nutley, NJ',
+  '07039':'Livingston, NJ','07101':'Newark, NJ','07102':'Newark, NJ','07103':'Newark, NJ',
+  '07104':'Newark, NJ','07105':'Newark, NJ','07106':'Newark, NJ','07107':'Newark, NJ',
+  '07108':'Newark, NJ','07112':'Newark, NJ','07114':'Newark, NJ','08608':'Trenton, NJ',
 };
 
 function getCityByZip(zip){

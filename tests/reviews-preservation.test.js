@@ -4,6 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { generatedPageFiles } = require('./helpers/municipal-pages');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { execFileSync } = require('node:child_process');
@@ -214,7 +215,9 @@ test('city pages show the same two Google quotes, sourced from the dataset', () 
   assert.match(src, /CITY_REVIEW_IDS = \['g-john-daquila', 'g-gerard-baltazar'\]/);
   assert.doesNotMatch(src, /White BMW 760|Truly impressive work/, 'no second copy of the review text');
   const g = reviews.googleReviews();
-  for (const f of PUBLIC_PAGES.filter((p) => /^(palisades-park|fort-lee|paramus|hackensack|englewood|teaneck|ridgewood|edgewater|franklin-lakes|mahwah|tenafly|north-bergen|west-new-york|union-city|hoboken|jersey-city|bayonne|passaic|clifton|wayne|bloomfield|alpine)-mobile-detailing\.html$/.test(p))) {
+  const cityPages = generatedPageFiles();
+  assert.ok(cityPages.length >= 22, 'registry lists the generated city pages');
+  for (const f of PUBLIC_PAGES.filter((p) => cityPages.includes(p))) {
     const html = read(f);
     assert.equal((html.match(/<article class="city-review">/g) || []).length, 2, f);
     for (const id of ['g-john-daquila', 'g-gerard-baltazar']) {

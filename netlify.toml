@@ -377,6 +377,111 @@
   status = 301
   force = true
 [[redirects]]
+  from = "/cliffside-park-mobile-detailing.html"
+  to = "/cliffside-park-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/ridgefield-mobile-detailing.html"
+  to = "/ridgefield-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/lodi-mobile-detailing.html"
+  to = "/lodi-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/bergenfield-mobile-detailing.html"
+  to = "/bergenfield-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/river-edge-mobile-detailing.html"
+  to = "/river-edge-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/rutherford-mobile-detailing.html"
+  to = "/rutherford-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/lyndhurst-mobile-detailing.html"
+  to = "/lyndhurst-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/fair-lawn-mobile-detailing.html"
+  to = "/fair-lawn-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/glen-rock-mobile-detailing.html"
+  to = "/glen-rock-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/westwood-mobile-detailing.html"
+  to = "/westwood-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/wyckoff-mobile-detailing.html"
+  to = "/wyckoff-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/ramsey-mobile-detailing.html"
+  to = "/ramsey-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/secaucus-mobile-detailing.html"
+  to = "/secaucus-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/weehawken-mobile-detailing.html"
+  to = "/weehawken-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/kearny-mobile-detailing.html"
+  to = "/kearny-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/paterson-mobile-detailing.html"
+  to = "/paterson-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/little-falls-mobile-detailing.html"
+  to = "/little-falls-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/nutley-mobile-detailing.html"
+  to = "/nutley-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/montclair-mobile-detailing.html"
+  to = "/montclair-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/west-orange-mobile-detailing.html"
+  to = "/west-orange-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/livingston-mobile-detailing.html"
+  to = "/livingston-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
   from = "/newark-mobile-detailing.html"
   to = "/newark-mobile-detailing"
   status = 301

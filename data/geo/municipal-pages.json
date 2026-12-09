@@ -95,7 +95,7 @@
       "faqs": [
         {
           "q": "Do you come to Paramus driveways off Route 4 and Route 17?",
-          "a": "Yes. Paramus ZIPs 07652 and 07653 are on the Bergen County core route. We detail at the house or office lot when there is safe space to park the van and work around the vehicle."
+          "a": "Yes. Paramus ZIP 07652 is on the Bergen County core route. We detail at the house or office lot when there is safe space to park the van and work around the vehicle."
         },
         {
           "q": "What package fits a family SUV after mall and highway use?",
@@ -103,7 +103,7 @@
         },
         {
           "q": "Is Paramus a travel-fee ZIP?",
-          "a": "No separate travel fee on standard core NJ pricing for 07652/07653. Enter the ZIP at booking to see the exact package total for your vehicle size."
+          "a": "No separate travel fee on standard core NJ pricing for 07652. Enter the ZIP at booking to see the exact package total for your vehicle size."
         },
         {
           "q": "Can you do more than one vehicle in a Paramus driveway?",
@@ -111,11 +111,11 @@
         }
       ],
       "paragraphs": [
-        "Paramus (07652 / 07653) is a Bergen County driveway stop on our Bergen County route — larger suburban lots than the Gold Coast, which usually means easier staging for a full interior or exterior job. We still bring our own water and power. Pricing matches the homepage catalog: Interior Detail from {{interior.small}} (sedan), Premium Full Detail from {{full.small}} / {{full.suv2}} / {{full.suv3}} by size, {{name.refresh}} from {{refresh.small}}.",
+        "Paramus (07652) is a Bergen County driveway stop on our Bergen County route — larger suburban lots than the Gold Coast, which usually means easier staging for a full interior or exterior job. We still bring our own water and power. Pricing matches the homepage catalog: Interior Detail from {{interior.small}} (sedan), Premium Full Detail from {{full.small}} / {{full.suv2}} / {{full.suv3}} by size, {{name.refresh}} from {{refresh.small}}.",
         "Route 4, Route 17, and mall-area traffic put film on paint and brake dust on wheels. Family SUVs and 3-row vehicles are common here; those sizes have their own “from” prices on Premium Full Detail, not a one-size sedan rate. If the interior is the problem after kids, sports gear, or pets, start with Interior Detail and add pet hair or odor only if you need them.",
         "Office-park and dealership-adjacent lots are fine when management allows a vendor to occupy a stall for a few hours. Say so in the notes. We do not do a drive-through wash; {{name.refresh}} is clay, decontamination, and protection sized to the vehicle. Two or more cars in one driveway should use the multi-vehicle checkout so both vehicles share one visit.",
-        "Package contents do not change because you are in Paramus. Interior Detail is vacuum, shampoo, steam, and interior glass. Premium Full Detail adds the exterior wash, clay, and sealant. {{name.refresh}} is the machine-polish and protection package without cabin work. Add-ons (pet hair {{addon.pethair}}, odor {{addon.odor}}, polymer sealant {{addon.polymer}}, carnauba wax {{addon.wax1yr}}) are optional lines at booking. Weather can delay exterior steps; we confirm the day after you request, Monday–Saturday · By Appointment Only.",
-        "Enter ZIP 07652 or 07653 so the quote matches the house, not a neighboring town. Call (551) 389-3986. Nearby dedicated pages: Ridgewood, Hackensack, Teaneck, Palisades Park. Bergen County hub covers Glen Rock, Fair Lawn, and Saddle Brook without their own landing pages yet."
+        "Package contents do not change because you are in Paramus. Interior Detail is vacuum, shampoo, steam, and interior glass. Premium Full Detail adds the exterior hand wash, clay bar decontamination and hand-applied premium paste wax. {{name.refresh}} is the machine-polish and protection package without cabin work. Add-ons (pet hair {{addon.pethair}}, odor {{addon.odor}}, polymer sealant {{addon.polymer}}, carnauba wax {{addon.wax1yr}}) are optional lines at booking. Weather can delay exterior steps; we confirm the day after you request, Monday–Saturday · By Appointment Only.",
+        "Enter ZIP 07652, or the ZIP where the car will be parked, so the quote matches the house, not a neighboring town. Call (551) 389-3986. Nearby dedicated pages: Ridgewood, Hackensack, Teaneck, Palisades Park. Bergen County hub covers Glen Rock, Fair Lawn, and Saddle Brook without their own landing pages yet."
       ]
     },
     "hackensack": {
@@ -232,7 +232,7 @@
         "Teaneck (07666) sits between Englewood and Hackensack, still on our Bergen County core route. We detail in suburban driveways with our own water and power. Prices are the live catalog: Interior Detail from {{interior.small}} sedan / {{interior.suv2}} two-row SUV, Premium Full Detail from {{full.small}} / {{full.suv2}} / {{full.suv3}}, {{name.refresh}} from {{refresh.small}}.",
         "Family vehicles are the usual request: car seats, crumbs, and pet hair in the second row. Interior Detail is built for that cabin work. The pet-hair add-on exists because a household vacuum does not lift coat from honeycomb fabric — the before/after slider on the homepage is that job. Do not skip the add-on and expect packed-in coat to disappear inside the base interior price. Baby-seat cleaning is {{addon.babyseat}} per seat if you add it.",
         "Street-parked cars are possible when we can occupy the space legally for the duration (often 1.5–4 hours by package). If the township or a HOA limits that, use a driveway. We confirm access when we confirm the day. Someone 18+ needs to authorize the visit if you will not be home. Hours Monday–Saturday · By Appointment Only.",
-        "Package scope matches the rest of Bergen County. Interior Detail: vacuum, shampoo, steam, interior glass, UV on plastics. Premium Full Detail adds exterior wash, clay, and sealant. {{name.refresh}} is the paint-enhancement package. Odor treatment ({{addon.odor}}) and Super Interior Upgrade ({{addon.superint}}) are opt-in when the cabin is beyond a standard shampoo. ZIP 07666 loads core NJ pricing with no separate travel fee on the standard quote.",
+        "Package scope matches the rest of Bergen County. Interior Detail: vacuum, shampoo, steam, interior glass, UV on plastics. Premium Full Detail adds an exterior hand wash, clay bar decontamination and hand-applied premium paste wax. {{name.refresh}} is the paint-enhancement package. Odor treatment ({{addon.odor}}) and Super Interior Upgrade ({{addon.superint}}) are opt-in when the cabin is beyond a standard shampoo. ZIP 07666 loads core NJ pricing with no separate travel fee on the standard quote.",
         "Book on this page or the homepage with ZIP 07666. Call (551) 389-3986. Nearby: Hackensack, Englewood, Palisades Park, Paramus, Fort Lee. Bergenfield and New Milford are on the county hub accordion until they have dedicated URLs — use the real ZIP so routing stays honest. We bring water and power to every Teaneck driveway job."
       ]
     },
@@ -272,7 +272,7 @@
         "Ridgewood (07450) is northern Bergen County on our Bergen County route. We come to the driveway with water and power. Package prices are not a special Ridgewood list — they are the same numbers on cardetail1.com: Interior Detail from {{interior.small}} Premium Full Detail from {{full.small}} for sedans, {{name.refresh}} from {{refresh.small}} sized up for SUVs and trucks at booking.",
         "Commuter vehicles and family SUVs pick up highway film and interior wear. Premium Full Detail is the inside-and-out appointment. If you only need the cabin, book Interior Detail. If the paint is dull from sitting under trees, {{name.refresh}} is the clay / polish / sealant path, not a hand wash sold as a detail. Two cars at the same house should go through multi-vehicle checkout so we route one visit.",
         "Lots here are often large enough for a van and a full-size SUV. That helps time-on-site; it does not change the catalog. Tell us about HOA gates or shared driveways in the notes. Hours remain Monday–Saturday · By Appointment Only. 07450 is in the Bergen hub ZIP map (074 prefix), not a long-distance quote.",
-        "Interior Detail includes seats, carpets, trunk, steam, and interior glass. Premium Full Detail adds wash, clay, and sealant. {{name.refresh}} from {{refresh.small}} includes single-pass paint enhancement and Rain-X. Add-ons (pet hair, odor, polymer, 1-year wax) are the same dollars as everywhere else in Bergen County. We do not invent a Ridgewood travel surcharge on standard core pricing — enter the ZIP so the form can show the live total.",
+        "Interior Detail includes seats, carpets, trunk, steam, and interior glass. Premium Full Detail adds a hand wash, clay bar decontamination and hand-applied premium paste wax. {{name.refresh}} from {{refresh.small}} includes single-pass paint enhancement and Rain-X. Add-ons (pet hair, odor, polymer, 1-year wax) are the same dollars as everywhere else in Bergen County. We do not invent a Ridgewood travel surcharge on standard core pricing — enter the ZIP so the form can show the live total.",
         "Submit ZIP 07450 or call (551) 389-3986. Nearby dedicated pages: Paramus, Hackensack, Teaneck, Palisades Park. Glen Rock and Fair Lawn stay on the New Jersey hub accordion for now; those links still work as in-county anchors until they get their own files. Request first, pay after service — same as every other Bergen page."
       ]
     },
@@ -836,6 +836,804 @@
         "Properties here are large, with long private driveways, garages and gates. That makes the work itself easy to stage, and the useful details are access ones: the gate code or who will let us in, which garage or court the car will be in, and whether more than one vehicle is on the list. Two or more cars at the same address should use the multi-vehicle checkout so they share one visit.",
         "Interior Detail is a deep vacuum (seats, floors, trunk), fabric shampoo, steam on vents and panels, leather conditioning, dash and door trim with UV protectant, and interior glass. Premium Full Detail adds a hand wash, clay bar decontamination, wheels, exterior glass and hand-applied premium paste wax, so it needs a spot where exterior work is allowed. Signature Restoration (from {{premium.small}} for a sedan) is the inside-and-out path with single-pass paint correction; ceramic coating is quoted on its own page because prep and cure time differ. Pet hair ({{addon.pethair}}), odor treatment ({{addon.odor}}) and headlight restoration ({{addon.headlight}}) are optional and only added if you select them.",
         "Book with ZIP 07620 or call (551) 389-3986. No charge when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Tenafly, Englewood, Fort Lee and Palisades Park, plus the Bergen County hub."
+      ]
+    },
+    "cliffside-park": {
+      "city": "Cliffside Park",
+      "zip": "07010",
+      "title": "Mobile Car Detailing in Cliffside Park, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Cliffside Park, NJ",
+      "description": "Mobile car detailing in Cliffside Park, NJ 07010 — condo garages, building lots and driveways. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee; pay after the service.",
+      "nearby": [
+        "fort-lee",
+        "palisades-park",
+        "edgewater",
+        "ridgefield"
+      ],
+      "faqs": [
+        {
+          "q": "Can you detail a car in a Cliffside Park condo garage?",
+          "a": "Interior Detail works in most garages because it only needs room to open the doors. Premium Full Detail and {{name.refresh}} include a hand wash, so they need a spot where the building allows exterior work, such as an outdoor guest space or a driveway. Tell us the building and the spot in the request."
+        },
+        {
+          "q": "Is there a travel fee for 07010?",
+          "a": "No. Cliffside Park is about {{miles}} estimated road miles from our Palisades Park base, inside the standard route. You pay the catalog price for your vehicle size plus any add-ons you choose."
+        },
+        {
+          "q": "How long does a full detail take?",
+          "a": "Premium Full Detail runs about {{dur.full}} on a normal sedan or SUV; Interior Detail about {{dur.interior}}. Heavy pet hair or stains add time, and we say so before we start."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07010, choose a package and send the request. Nothing is charged at request; we text or call to confirm the day. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Cliffside Park sits on top of the Palisades between Fort Lee, Fairview and Edgewater, about {{miles}} estimated road miles from our Palisades Park base, so there is no travel fee for ZIP 07010. We are fully mobile and bring our own water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan (two-row SUVs from {{full.suv2}}), and {{name.refresh}} from {{refresh.small}}.",
+        "Much of the town lives in mid-rise and high-rise condo buildings along Palisade Avenue and Anderson Avenue, where cars sit in a structured garage. Those garages are fine for interior work. For anything with a hand wash, ask your building first and give us the spot it approves, plus the gate or concierge instructions, so the crew is not turned away at the door.",
+        "Garage parking keeps paint out of the sun but traps dust, and cars that rarely see rain build up film on the glass and wheels. Interior Detail covers a deep vacuum of seats, floors and trunk, fabric shampoo, steam on vents and panels, leather conditioning, dash and door trim with UV protectant and interior glass. Pet hair ({{addon.pethair}}) and odor treatment ({{addon.odor}}) are optional extras, added only if you pick them.",
+        "Before the visit, clear personal items from the seats, door pockets and trunk so every surface can be reached, and take garage remotes or parking tags you need that day. If the building requires a certificate of insurance or a vendor list, send the request early so there is time to arrange it.",
+        "Book with ZIP 07010 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Fort Lee, Palisades Park, Edgewater and Ridgefield, plus the Bergen County hub."
+      ]
+    },
+    "ridgefield": {
+      "city": "Ridgefield",
+      "zip": "07657",
+      "title": "Mobile Car Detailing in Ridgefield, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Ridgefield, NJ",
+      "description": "Mobile car detailing in Ridgefield, NJ 07657 at your home or building lot. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee from our next-door Palisades Park base.",
+      "nearby": [
+        "palisades-park",
+        "cliffside-park",
+        "fort-lee",
+        "north-bergen"
+      ],
+      "faqs": [
+        {
+          "q": "How close are you to Ridgefield?",
+          "a": "Our base is in neighboring Palisades Park, about {{miles}} estimated road miles away, so ZIP 07657 has no travel fee and short notice is easier to fit when a slot is open."
+        },
+        {
+          "q": "Do you need my water or electricity?",
+          "a": "No. We bring water and power. We only need a parking spot where the car can stay put for the length of the job and, for exterior packages, where washing is allowed."
+        },
+        {
+          "q": "Which package suits a car that sits near Route 46 traffic every day?",
+          "a": "Premium Full Detail (from {{full.small}}) cleans inside and out and finishes with clay bar decontamination and hand-applied premium paste wax. For paint that has gone dull, {{name.refresh}} adds polish and sealant, exterior only, from {{refresh.small}}."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07657, pick Interior Detail, Premium Full Detail or {{name.refresh}}, and send the request. You pay after the service. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Ridgefield borders Palisades Park, where we are based, so ZIP 07657 is about {{miles}} estimated road miles away with no travel fee. We arrive with our own water, power and products. Starting prices come from the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan ({{full.suv3}} for a three-row SUV), and {{name.refresh}} from {{refresh.small}}.",
+        "Ridgefield mixes single-family streets with two-family houses and apartment buildings near Route 1-9, Route 46 and Broad Avenue. A driveway is the simplest place for a full detail. On a shared driveway or a building lot, make sure the car can stay in place for the whole visit and let us know where to park the van.",
+        "Cars that sit close to Route 46 and the approach roads to the George Washington Bridge collect brake dust on the wheels and traffic film on the paint and glass. Premium Full Detail handles both in one visit: deep interior cleaning plus hand wash, wheels and tires, clay bar decontamination, Rain-X on the windshield and hand-applied premium paste wax. Headlight restoration ({{addon.headlight}}) is optional.",
+        "Being next door also makes Ridgefield a good fit for a quick turnaround before a trip or after a long drive. If the car is a lease close to turn-in, Premium Full Detail cleans the cabin and the paint in one visit; light scratches and curb rash are not repaired, but we can tell you what we see so you know what to expect at the return inspection.",
+        "Book with ZIP 07657 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Palisades Park, Cliffside Park, Fort Lee and North Bergen, plus the Bergen County hub."
+      ]
+    },
+    "lodi": {
+      "city": "Lodi",
+      "zip": "07644",
+      "title": "Mobile Car Detailing in Lodi, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Lodi, NJ",
+      "description": "Mobile car detailing in Lodi, NJ 07644 at your driveway or apartment lot. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee; pay after the service.",
+      "nearby": [
+        "hackensack",
+        "clifton",
+        "passaic",
+        "rutherford"
+      ],
+      "faqs": [
+        {
+          "q": "Can you work in a Lodi garden-apartment lot?",
+          "a": "Yes, when management allows an outside vendor and the car can stay in its space for the visit. Interior-only work is the easiest fit for tight lots; for a hand wash, check that exterior work is allowed and note it in the request."
+        },
+        {
+          "q": "Is there a travel fee for 07644?",
+          "a": "No. Lodi is about {{miles}} estimated road miles from our base and inside the standard route."
+        },
+        {
+          "q": "What does Interior Detail include?",
+          "a": "A deep vacuum (seats, floors, trunk), fabric seat and carpet shampoo, steam on vents and panels, leather conditioning, dash and door trim with UV protectant, and interior glass. It starts at {{interior.small}} for a sedan and runs about {{dur.interior}}."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07644, choose a package and send the request. No charge at request; we confirm by text or call. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Lodi is a Bergen County borough on the Saddle River between Hackensack, Garfield and Hasbrouck Heights, about {{miles}} estimated road miles from our Palisades Park base, so ZIP 07644 has no travel fee. We are fully mobile and bring our own water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "Lodi has many garden-apartment complexes alongside single-family streets. In a complex, the practical questions are whether outside vendors are allowed and whether the car can stay in its space for a couple of hours; put the building, the space number and any rules in the request. A driveway needs no special notes.",
+        "Route 46 and Route 17 both pass through Lodi, so daily drivers pick up brake dust and road film quickly. Premium Full Detail (from {{full.small}}, about {{dur.full}}) covers the interior plus a hand wash, wheels, clay bar decontamination and hand-applied premium paste wax. If only the cabin needs attention, Interior Detail is shorter and needs no washing space. Pet hair ({{addon.pethair}}) is an optional extra.",
+        "If you are moving in or out of an apartment, an Interior Detail is a practical way to hand back or start with a clean car, especially after hauling boxes. Mention any moving-day stains or smells in the request; odor treatment ({{addon.odor}}) and mold remediation ({{addon.mold}}) are quoted only when the condition is there and only with your approval.",
+        "Book with ZIP 07644 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Hackensack, Clifton, Passaic and Rutherford, plus the Bergen County hub."
+      ]
+    },
+    "bergenfield": {
+      "city": "Bergenfield",
+      "zip": "07621",
+      "title": "Mobile Car Detailing in Bergenfield, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Bergenfield, NJ",
+      "description": "Mobile car detailing in Bergenfield, NJ 07621 in your driveway. Interior from {{interior.small}}, full detail from {{full.small}}, three-row SUVs from {{full.suv3}}. No travel fee.",
+      "nearby": [
+        "teaneck",
+        "tenafly",
+        "englewood",
+        "river-edge"
+      ],
+      "faqs": [
+        {
+          "q": "Do you price minivans and three-row SUVs differently?",
+          "a": "Yes. Vehicle size sets the price: Premium Full Detail is {{full.small}} for a sedan, {{full.suv2}} for a two-row SUV and {{full.suv3}} for a three-row SUV. The booking form shows the exact total once you pick your vehicle."
+        },
+        {
+          "q": "Can you remove car-seat crumbs and spills?",
+          "a": "Interior Detail includes a deep vacuum, fabric shampoo and steam on vents and panels. Child-seat cleaning ({{addon.babyseat}}) and odor treatment ({{addon.odor}}) are optional extras."
+        },
+        {
+          "q": "Is there a travel fee for 07621?",
+          "a": "No. Bergenfield is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07621, choose a package and send the request. You pay after the service. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Bergenfield is a residential borough between Teaneck, Dumont and New Milford, about {{miles}} estimated road miles from our Palisades Park base, so ZIP 07621 has no travel fee. We bring water, power and products, so there is no hose hookup to arrange. Starting prices come from the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "Most Bergenfield streets are single-family homes with a driveway, which is the easiest setup for a full detail: we park beside the car and work around it. If the car is usually on the street, move it into the driveway the night before if you can, or tell us where it will be.",
+        "Family vehicles are the common request in a town like this: crumbs in the seat tracks, spills in the cupholders and mud on the carpets. Interior Detail runs about {{dur.interior}} and covers the whole cabin; Premium Full Detail (about {{dur.full}}) adds the outside with a hand wash, clay bar decontamination, Rain-X and hand-applied premium paste wax. Three-row SUVs start at {{full.suv3}} for the full package.",
+        "Before we arrive, take out car seats if you can, or leave them in place and we will work around them; tell us in the request which you prefer. Toys, sports gear and anything valuable should come out of the cabin and trunk so the vacuum and shampoo can reach the floor, the seat tracks and the cargo area.",
+        "Book with ZIP 07621 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Teaneck, Tenafly, Englewood and River Edge, plus the Bergen County hub."
+      ]
+    },
+    "river-edge": {
+      "city": "River Edge",
+      "zip": "07661",
+      "title": "Mobile Car Detailing in River Edge, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in River Edge, NJ",
+      "description": "Mobile car detailing in River Edge, NJ 07661 at your home. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee; we bring water and power.",
+      "nearby": [
+        "paramus",
+        "hackensack",
+        "bergenfield",
+        "teaneck"
+      ],
+      "faqs": [
+        {
+          "q": "Can you come during the workday while I am out?",
+          "a": "Yes, as long as the car is unlocked or the keys are left as agreed and the car can stay in the driveway. Note it in the request and we will confirm the details before the day."
+        },
+        {
+          "q": "Is there a travel fee for 07661?",
+          "a": "No. River Edge is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "What is the difference between Premium Full Detail and {{name.refresh}}?",
+          "a": "Premium Full Detail cleans inside and out and finishes with hand-applied premium paste wax (from {{full.small}}). {{name.refresh}} is exterior only and goes further on the paint with a single-pass polish and sealant (from {{refresh.small}})."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07661, pick a package and send the request. Nothing is charged at request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "River Edge sits along the Hackensack River between Paramus, Hackensack and Oradell, about {{miles}} estimated road miles from our Palisades Park base, so ZIP 07661 has no travel fee. We are fully mobile with our own water and power. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan (two-row SUVs from {{full.suv2}}), and {{name.refresh}} from {{refresh.small}}.",
+        "The borough is mostly single-family homes with driveways off Kinderkamack Road and the streets around Route 4, which makes it straightforward for us: a level driveway, room to open the doors and a place to park the van beside it. If you will not be home, leave access instructions in the request.",
+        "Cars that use Route 4 and the Garden State Parkway every day collect road film and brake dust, and in winter salt spray on the lower doors. Premium Full Detail (about {{dur.full}}) handles the cabin plus a hand wash, wheels, clay bar decontamination and paste wax. If the paint has lost its gloss, {{name.refresh}} adds a single-pass polish; headlight restoration ({{addon.headlight}}) is available on either.",
+        "If you are selling or trading in a car, a detail before the photos and the appraisal helps it show well: clean glass, clear carpets and shiny wheels are what buyers notice first. Premium Full Detail covers all of that in one visit. Paint defects such as deep scratches stay visible after a detail, so we will point them out rather than promise to remove them.",
+        "Book with ZIP 07661 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Paramus, Hackensack, Bergenfield and Teaneck, plus the Bergen County hub."
+      ]
+    },
+    "rutherford": {
+      "city": "Rutherford",
+      "zip": "07070",
+      "title": "Mobile Car Detailing in Rutherford, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Rutherford, NJ",
+      "description": "Mobile car detailing in Rutherford, NJ 07070 at your home or office lot. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee; pay after the service.",
+      "nearby": [
+        "lyndhurst",
+        "lodi",
+        "secaucus",
+        "clifton"
+      ],
+      "faqs": [
+        {
+          "q": "Can you detail my car at the Rutherford train station lot?",
+          "a": "Commuter lots are not a good fit: the car has to stay put for the whole visit and the lot must allow outside vendors. A home driveway or a workplace lot that permits vendors works much better."
+        },
+        {
+          "q": "Is there a travel fee for 07070?",
+          "a": "No. Rutherford is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "Which package handles winter salt on Route 3 and Route 17?",
+          "a": "Premium Full Detail (from {{full.small}}) includes a hand wash, wheels and tires, clay bar decontamination and hand-applied premium paste wax, plus the full interior. Floor mats can get a separate deep clean ({{addon.floormats}}) if they are soaked with salt."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07070, choose a package and send the request. We confirm by text or call. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Rutherford is a Bergen County borough between the Passaic River and the Meadowlands, about {{miles}} estimated road miles from our Palisades Park base, so ZIP 07070 has no travel fee. We bring our own water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "Most of Rutherford is older single-family and two-family houses, often with a narrow driveway beside the house. That works: we need room to open the doors and a place for the van at the curb or behind the car. If the driveway is shared, check with your neighbor that it can stay clear for the visit.",
+        "Route 3, Route 17 and the Turnpike are all a few minutes away, so commuter cars pick up road film, brake dust and winter salt. Premium Full Detail (about {{dur.full}}) does the inside plus a hand wash, wheels, clay bar decontamination, Rain-X and paste wax. Interior Detail alone takes about {{dur.interior}} and needs no washing space.",
+        "Older streets with mature trees mean sap and bird droppings on cars parked outside. These etch clear coat if they sit for weeks, so it is worth removing them early. A hand wash and clay bar decontamination lift most of it during Premium Full Detail; anything that has already etched into the paint needs polishing, which is part of {{name.refresh}}, not the full detail.",
+        "Book with ZIP 07070 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Lyndhurst, Lodi, Secaucus and Clifton, plus the Bergen County hub."
+      ]
+    },
+    "lyndhurst": {
+      "city": "Lyndhurst",
+      "zip": "07071",
+      "title": "Mobile Car Detailing in Lyndhurst, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Lyndhurst, NJ",
+      "description": "Mobile car detailing in Lyndhurst, NJ 07071 at home or at work in the Meadowlands. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee.",
+      "nearby": [
+        "rutherford",
+        "secaucus",
+        "kearny",
+        "north-bergen"
+      ],
+      "faqs": [
+        {
+          "q": "Can you detail several company cars at one Lyndhurst office?",
+          "a": "Yes. For two or more vehicles at one address, see Multi-Vehicle Detailing or Commercial & Fleet; the property has to allow an outside vendor and give us spaces where the cars can stay for the visit."
+        },
+        {
+          "q": "Is there a travel fee for 07071?",
+          "a": "No. Lyndhurst is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "Can you work in an office parking lot during business hours?",
+          "a": "Yes, with the property’s permission. Choose “Commercial lot” in the request and add the company, the lot and any security check-in."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07071, choose a package and send the request. You pay after the service. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Lyndhurst runs from the Passaic River across to the Meadowlands, about {{miles}} estimated road miles from our Palisades Park base, so ZIP 07071 has no travel fee. We are fully mobile and bring our own water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "The residential side of town, near Ridge Road and Riverside Avenue, is mostly single-family and two-family houses, many with a driveway. The Meadowlands side along Route 17 and Polito Avenue has office and industrial buildings; a detail at work is possible when the property allows outside vendors.",
+        "Meadowlands driving means Route 3, Route 17 and the Turnpike, with the road film and brake dust that come with them. Premium Full Detail (about {{dur.full}}) covers the cabin plus a hand wash, wheels, clay bar decontamination and hand-applied premium paste wax. For work vehicles, the {{name.interior}} alone (from {{interior.small}}, trucks from {{interior.truck}}) is often enough between full details.",
+        "For a business, scheduling several vehicles on the same day at one location keeps them off the road for the shortest time. Send the list of vehicles, their sizes and the address in one request so we can plan the order. Interior-only service is often the most practical choice for vans and pickups that go straight back out on the job. Each vehicle is still priced by its own size and package.",
+        "Book with ZIP 07071 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Rutherford, Secaucus, Kearny and North Bergen, plus the Bergen County hub."
+      ]
+    },
+    "fair-lawn": {
+      "city": "Fair Lawn",
+      "zip": "07410",
+      "title": "Mobile Car Detailing in Fair Lawn, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Fair Lawn, NJ",
+      "description": "Mobile car detailing in Fair Lawn, NJ 07410, including Radburn. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee; we bring water and power.",
+      "nearby": [
+        "glen-rock",
+        "paramus",
+        "ridgewood",
+        "clifton"
+      ],
+      "faqs": [
+        {
+          "q": "I live in Radburn. Where should the car be?",
+          "a": "Radburn houses are reached by narrow service lanes with garages, while the front faces the park paths. Leave the car on the lane side in your driveway or garage apron, where the van can park nearby, and mention Radburn in the request."
+        },
+        {
+          "q": "Is there a travel fee for 07410?",
+          "a": "No. Fair Lawn is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "How long does Premium Full Detail take?",
+          "a": "About {{dur.full}} for a typical sedan or SUV. Interior Detail alone is about {{dur.interior}}."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07410, choose a package and send the request. Nothing is charged at request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Fair Lawn is one of the larger Bergen County boroughs, between Paramus, Glen Rock and the Passaic River, about {{miles}} estimated road miles from our Palisades Park base, so ZIP 07410 has no travel fee. We bring water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan (two-row SUVs from {{full.suv2}}), and {{name.refresh}} from {{refresh.small}}.",
+        "Most homes have a driveway, which is all we need. Radburn, the planned neighborhood laid out around 1929, is different: houses back onto shared service lanes and garages rather than the street. Those lanes are narrow, so park the car where the van can stop close by and does not block neighbors.",
+        "Route 208, Route 4 (Broadway) and Maple Avenue carry a lot of daily traffic, so cars pick up road film and brake dust. Premium Full Detail (about {{dur.full}}) covers the interior plus a hand wash, wheels, clay bar decontamination, Rain-X and hand-applied premium paste wax. Optional extras such as pet hair ({{addon.pethair}}) or headlight restoration ({{addon.headlight}}) are added only if you choose them.",
+        "Spring, after a winter of salt and before pollen season ends, is a good time for a full detail. If you want the car protected through the summer, Premium Full Detail finishes with hand-applied premium paste wax. For a longer-lasting layer, ask about the ceramic coating packages on the Ceramic Coating page, priced by vehicle size and paint condition.",
+        "Book with ZIP 07410 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Glen Rock, Paramus, Ridgewood and Clifton, plus the Bergen County hub."
+      ]
+    },
+    "glen-rock": {
+      "city": "Glen Rock",
+      "zip": "07452",
+      "title": "Mobile Car Detailing in Glen Rock, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Glen Rock, NJ",
+      "description": "Mobile car detailing in Glen Rock, NJ 07452 in your driveway. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee; you pay after the service.",
+      "nearby": [
+        "ridgewood",
+        "fair-lawn",
+        "paramus",
+        "wyckoff"
+      ],
+      "faqs": [
+        {
+          "q": "Can you detail the car while I commute by train?",
+          "a": "Yes, if the car stays at home in the driveway and the keys or access are arranged in advance. A station commuter lot is not suitable, because the car has to stay put and vendors are generally not allowed there."
+        },
+        {
+          "q": "Is there a travel fee for 07452?",
+          "a": "No. Glen Rock is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "Do you offer paint protection that lasts longer than wax?",
+          "a": "Yes. Premium Full Detail finishes with hand-applied premium paste wax. For longer protection, see the ceramic coating packages on the Ceramic Coating page; the price depends on vehicle size and paint condition."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07452, pick a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Glen Rock is a small residential borough between Ridgewood and Fair Lawn, about {{miles}} estimated road miles from our Palisades Park base, so ZIP 07452 has no travel fee. We are fully mobile and bring our own water and power. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "The town has two train stations, one on the Main Line and one on the Bergen County Line, and many residents commute by rail, which leaves the car in the driveway during the day. That is an easy job for us: the car stays at home, and you only need to arrange access in the request.",
+        "Cars that mostly sit at home still collect pollen, tree sap and bird droppings, and the cabin gathers dust. Premium Full Detail (about {{dur.full}}) handles both sides: deep interior cleaning plus a hand wash, wheels, clay bar decontamination and hand-applied premium paste wax. {{name.refresh}} (from {{refresh.small}}) is the exterior-only option for paint that has lost its gloss.",
+        "Before the visit, take out anything you need from the car and leave the doors unlocked or the key where we agreed. If there is a gate, dog or alarm, add it to the request. The car should be at home for the whole job, so plan to drive another vehicle or take the train that day.",
+        "Book with ZIP 07452 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Ridgewood, Fair Lawn, Paramus and Wyckoff, plus the Bergen County hub."
+      ]
+    },
+    "westwood": {
+      "city": "Westwood",
+      "zip": "07675",
+      "title": "Mobile Car Detailing in Westwood, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Westwood, NJ",
+      "description": "Mobile car detailing in Westwood, NJ 07675 in the Pascack Valley. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee; pay after the service.",
+      "nearby": [
+        "river-edge",
+        "paramus",
+        "ridgewood",
+        "bergenfield"
+      ],
+      "faqs": [
+        {
+          "q": "Do you cover the rest of the Pascack Valley?",
+          "a": "Yes, within our travel route. Enter the ZIP where the car will be parked and the booking form shows the price and any travel fee before you send the request."
+        },
+        {
+          "q": "Is there a travel fee for 07675?",
+          "a": "No. Westwood is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "Can you clean up an SUV after a season of sports and road trips?",
+          "a": "Yes. Interior Detail starts at {{interior.suv2}} for a two-row SUV and includes a deep vacuum, fabric shampoo and steam. Heavy pet hair ({{addon.pethair}}) and stain work are optional extras quoted before we start."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07675, choose a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Westwood is the commercial center of the Pascack Valley, along Kinderkamack Road and the Pascack Valley rail line, about {{miles}} estimated road miles from our Palisades Park base. ZIP 07675 has no travel fee. We bring our own water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan (three-row SUVs from {{full.suv3}}), and {{name.refresh}} from {{refresh.small}}.",
+        "Away from the downtown, Westwood is mainly single-family homes with driveways. That is the simplest setup for a full detail. Downtown apartments near the station work too when the building allows an outside vendor and the car can stay in one place for the visit.",
+        "The Pascack Valley has plenty of trees, so pollen in spring and leaves and sap in the fall settle on paint and in the cowl. Premium Full Detail (about {{dur.full}}) clears the interior and includes a hand wash, wheels, clay bar decontamination and hand-applied premium paste wax. Interior Detail alone is about {{dur.interior}}.",
+        "If the car is a lease or a second vehicle that mostly sits, a detail every few months keeps the interior from building up dust and smells, and protects the paint from pollen and leaves. Premium Full Detail is the usual choice for that rhythm; Interior Detail fits in between when only the cabin needs attention. Booking a few days ahead gives you more choice of days.",
+        "Book with ZIP 07675 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: River Edge, Paramus, Ridgewood and Bergenfield, plus the Bergen County hub."
+      ]
+    },
+    "wyckoff": {
+      "city": "Wyckoff",
+      "zip": "07481",
+      "title": "Mobile Car Detailing in Wyckoff, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Wyckoff, NJ",
+      "description": "Mobile car detailing in Wyckoff, NJ 07481 at your home. Interior from {{interior.small}}, full detail from {{full.small}}, ceramic coating available. No travel fee; we bring water and power.",
+      "nearby": [
+        "franklin-lakes",
+        "ridgewood",
+        "glen-rock",
+        "mahwah"
+      ],
+      "faqs": [
+        {
+          "q": "Can you detail two family cars in the same visit?",
+          "a": "Yes. Add each vehicle in the request; each is priced by its own size and package. For three or more at one address, see Multi-Vehicle Detailing."
+        },
+        {
+          "q": "Is there a travel fee for 07481?",
+          "a": "No. Wyckoff is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "Do you offer ceramic coating in Wyckoff?",
+          "a": "Yes. Ceramic coating packages are listed on the Ceramic Coating page and are priced by vehicle size and paint condition. A Premium Full Detail with hand-applied premium paste wax (from {{full.small}}) is the lighter option."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07481, choose a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Wyckoff is a residential township in northwest Bergen County, next to Franklin Lakes, Ridgewood and Midland Park, about {{miles}} estimated road miles from our Palisades Park base. ZIP 07481 is inside the standard route with no travel fee. We bring water, power and products. Starting prices come from the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "Homes in Wyckoff usually have a driveway or an attached garage, which gives us room to work around the car. If the car is in the garage, pull it out or leave the door open for the visit, since exterior washing needs to happen outside.",
+        "Larger SUVs and three-row family vehicles are common here, and the price follows the vehicle size: Premium Full Detail is {{full.suv2}} for a two-row SUV and {{full.suv3}} for a three-row. It takes about {{dur.full}} and includes the whole interior plus a hand wash, wheels, clay bar decontamination and hand-applied premium paste wax.",
+        "Larger lots and long driveways are easy for us, but tell us if the car will be at the top or bottom of a slope, behind a gate, or in a detached garage. If you are booking more than one vehicle, list each with its size; each is priced on its own and the visit is planned around all of them. If the car is usually kept in the garage, pull it onto the driveway before we arrive so exterior work can start right away.",
+        "Book with ZIP 07481 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Franklin Lakes, Ridgewood, Glen Rock and Mahwah, plus the Bergen County hub."
+      ]
+    },
+    "ramsey": {
+      "city": "Ramsey",
+      "zip": "07446",
+      "title": "Mobile Car Detailing in Ramsey, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Ramsey, NJ",
+      "description": "Mobile car detailing in Ramsey, NJ 07446 at home or at work near Route 17. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee.",
+      "nearby": [
+        "mahwah",
+        "franklin-lakes",
+        "wyckoff",
+        "ridgewood"
+      ],
+      "faqs": [
+        {
+          "q": "Can you work at an office on Route 17 in Ramsey?",
+          "a": "Yes, when the property allows an outside vendor. Choose “Commercial lot” in the request and add the company, the lot and any check-in steps."
+        },
+        {
+          "q": "Is there a travel fee for 07446?",
+          "a": "No. Ramsey is about {{miles}} estimated road miles from our base and still inside the standard route."
+        },
+        {
+          "q": "Can I get a detail on a Saturday?",
+          "a": "Appointments run Monday–Saturday · By Appointment Only. Weekend slots are limited, so request early; we confirm the day by text or call."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07446, choose a package and send the request. Nothing is charged when you send it; you pay after the service."
+        }
+      ],
+      "paragraphs": [
+        "Ramsey is a northern Bergen County borough on Route 17, next to Mahwah and Allendale, about {{miles}} estimated road miles from our Palisades Park base. ZIP 07446 is still inside the standard route, so there is no travel fee. We are fully mobile with our own water and power. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "Residential Ramsey is mostly single-family homes with driveways, the easiest place for us to work. Route 17 has office and retail properties as well; a detail at work is possible when the property allows outside vendors and the car can stay in one space for the visit.",
+        "Route 17 commuting means road film, brake dust and, in winter, heavy salt on the lower panels and wheels. Premium Full Detail (about {{dur.full}}) covers the cabin plus a hand wash, wheels and tires, clay bar decontamination and hand-applied premium paste wax. Engine bay cleaning ({{addon.engine}}) and headlight restoration ({{addon.headlight}}) are optional extras.",
+        "Ramsey is near the northern edge of the county, so booking a few days ahead helps us plan the route, particularly on Saturdays. If the car will be at a workplace rather than at home, include the address, the building, the space and the hours the lot is open, so the crew can finish before the property closes. Rain or very low temperatures can move exterior steps; interior work usually goes ahead.",
+        "Book with ZIP 07446 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Mahwah, Franklin Lakes, Wyckoff and Ridgewood, plus the Bergen County hub."
+      ]
+    },
+    "secaucus": {
+      "city": "Secaucus",
+      "zip": "07094",
+      "title": "Mobile Car Detailing in Secaucus, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Secaucus, NJ",
+      "description": "Mobile car detailing in Secaucus, NJ 07094 at townhomes, condos and office lots. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee; pay after the service.",
+      "nearby": [
+        "north-bergen",
+        "union-city",
+        "lyndhurst",
+        "jersey-city"
+      ],
+      "faqs": [
+        {
+          "q": "Can you work in a Secaucus townhome or condo community?",
+          "a": "Yes, if the association allows an outside vendor and the car can stay in your driveway or assigned space for the visit. Many communities restrict washing in shared lots, so check before you book a package with a hand wash."
+        },
+        {
+          "q": "Is there a travel fee for 07094?",
+          "a": "No. Secaucus is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "Can you detail a car at my office near the Meadowlands?",
+          "a": "Yes, with the property’s permission. Choose “Commercial lot” in the request and add the company, lot and check-in steps."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07094, choose a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Secaucus sits in the Meadowlands between North Bergen and the Hackensack River, about {{miles}} estimated road miles from our Palisades Park base, so ZIP 07094 has no travel fee. We bring our own water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan (two-row SUVs from {{full.suv2}}), and {{name.refresh}} from {{refresh.small}}.",
+        "A lot of Secaucus housing is in townhome and condo communities with association rules, alongside older single-family streets in the center of town. In a community, the deciding question is whether outside vendors and car washing are allowed; tell us the community and your space, and choose Interior Detail if washing is not permitted.",
+        "Route 3, the Turnpike and the roads around Secaucus Junction see heavy traffic, so cars collect brake dust and road film quickly. Premium Full Detail (about {{dur.full}}) does the interior plus a hand wash, wheels, clay bar decontamination, Rain-X and hand-applied premium paste wax. Interior Detail alone runs about {{dur.interior}}.",
+        "If your community allows interior work only, Interior Detail is still a full cabin job: deep vacuum, shampoo, steam on vents and panels, leather conditioning, dash and door trim with UV protectant and interior glass, in about {{dur.interior}}. The exterior can then be done somewhere else, such as a workplace lot that allows it, on another day. Ask your association before booking, since its rules decide what we can do there.",
+        "Book with ZIP 07094 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: North Bergen, Union City, Lyndhurst and Jersey City, plus the Hudson County hub."
+      ]
+    },
+    "weehawken": {
+      "city": "Weehawken",
+      "zip": "07086",
+      "title": "Mobile Car Detailing in Weehawken, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Weehawken, NJ",
+      "description": "Mobile car detailing in Weehawken, NJ 07086 — interior work in building garages, full detail where washing is allowed. Interior from {{interior.small}}. No travel fee.",
+      "nearby": [
+        "union-city",
+        "hoboken",
+        "west-new-york",
+        "north-bergen"
+      ],
+      "faqs": [
+        {
+          "q": "My car is in a waterfront building garage. What can you do?",
+          "a": "Interior Detail (from {{interior.small}}) works in most garages because it needs no water on the floor. Packages with a hand wash need a spot the building approves for exterior work; ask management and add the details to the request."
+        },
+        {
+          "q": "Is there a travel fee for 07086?",
+          "a": "No. Weehawken is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "Can you work on a street-parked car?",
+          "a": "Only where the car can legally stay for the whole visit and there is space for the van nearby. Weekday street cleaning or meter limits can make that hard, so a driveway or garage spot is better."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07086, choose a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Weehawken runs from the Palisades down to the Hudson waterfront, next to Hoboken, Union City and West New York, about {{miles}} estimated road miles from our Palisades Park base. ZIP 07086 has no travel fee. We bring water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "Parking shapes the job here. On the waterfront, most cars live in building garages, where interior work is usually fine and washing usually is not. Up on the cliffs, along Boulevard East and the blocks behind it, homes are attached or semi-attached and driveways are less common, so tell us exactly where the car will be.",
+        "Cars that sit in a garage stay out of the weather but still collect dust, and the cabin is usually the part that needs work. Interior Detail (about {{dur.interior}}) covers a deep vacuum, fabric shampoo, steam on vents and panels, leather conditioning, dash and door trim with UV protectant and interior glass. Odor treatment ({{addon.odor}}) is optional.",
+        "If you want the full inside-and-outside job and your building does not allow washing, one option is a workplace lot that permits outside vendors, or a family member’s driveway nearby. Enter the ZIP where the car will actually be parked for the visit; the booking form shows the total for that ZIP before you send the request.",
+        "Book with ZIP 07086 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Union City, Hoboken, West New York and North Bergen, plus the Hudson County hub."
+      ]
+    },
+    "kearny": {
+      "city": "Kearny",
+      "zip": "07032",
+      "title": "Mobile Car Detailing in Kearny, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Kearny, NJ",
+      "description": "Mobile car and fleet detailing in Kearny, NJ 07032 at homes, businesses and work yards. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee.",
+      "nearby": [
+        "jersey-city",
+        "newark",
+        "lyndhurst",
+        "bayonne"
+      ],
+      "faqs": [
+        {
+          "q": "Do you detail work vans and pickup trucks in South Kearny?",
+          "a": "Yes. Pickup trucks are priced in the truck size (Interior Detail from {{interior.truck}}). For several vehicles at one yard, see Commercial & Fleet; the property has to allow us to work on site."
+        },
+        {
+          "q": "Is there a travel fee for 07032?",
+          "a": "No. Kearny is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "Can you detail my car at home in the residential part of town?",
+          "a": "Yes. A driveway is easiest; on the street, the car must be able to stay put for the visit with space for the van nearby."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07032, choose a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Kearny lies between the Passaic and Hackensack rivers, next to Harrison, North Arlington and Jersey City, about {{miles}} estimated road miles from our Palisades Park base. ZIP 07032 has no travel fee. We are fully mobile with our own water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "Kearny has two very different parts. The residential town around Kearny Avenue is mostly attached and detached houses, some with narrow driveways. South Kearny is industrial, with warehouses, trucking yards and work vehicles; detailing there works when the business allows a vendor on site and the vehicles can stay in one place.",
+        "Work trucks and vans pick up heavy dirt in the footwells and on the seats. Interior Detail (about {{dur.interior}}) covers a deep vacuum, shampoo and steam; trucks start at {{interior.truck}}. For a personal car, Premium Full Detail (about {{dur.full}}) adds the outside: hand wash, wheels, clay bar decontamination and hand-applied premium paste wax.",
+        "For a business, tell us how many vehicles there are, what types they are, and whether they can be lined up in one area. Mixed work fleets are quoted on the Commercial & Fleet page. Heavy grease, tar or construction dust inside a cab can take extra time; we will flag it before starting rather than add it afterward. Personal cars and work vehicles can be booked in the same visit.",
+        "Book with ZIP 07032 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Jersey City, Newark, Lyndhurst and Bayonne, plus the Hudson County hub."
+      ]
+    },
+    "paterson": {
+      "city": "Paterson",
+      "zip": "07501",
+      "title": "Mobile Car Detailing in Paterson, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Paterson, NJ",
+      "description": "Mobile car detailing in Paterson, NJ (07501–07514) at your home or business lot. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee for any Paterson ZIP.",
+      "nearby": [
+        "clifton",
+        "passaic",
+        "wayne",
+        "fair-lawn"
+      ],
+      "faqs": [
+        {
+          "q": "Which Paterson ZIP codes do you cover?",
+          "a": "All residential ones: 07501, 07502, 07503, 07504, 07505, 07513 and 07514 are inside our standard route with no travel fee. Enter the ZIP where the car will be parked."
+        },
+        {
+          "q": "Can you work at a multi-family house with a shared driveway?",
+          "a": "Yes, as long as the car can stay in place for the whole visit and the other residents can get around the van. Add any timing limits to the request."
+        },
+        {
+          "q": "Can you detail vehicles for a Paterson business?",
+          "a": "Yes. For several vehicles at one address, see Commercial & Fleet or Multi-Vehicle Detailing; the property has to allow us to work on site."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter your Paterson ZIP, choose a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Paterson is the Passaic County seat and one of the largest cities in New Jersey, built around the Great Falls of the Passaic River. It spans seven residential ZIP codes and sits about {{miles}} estimated road miles from our Palisades Park base, inside our standard route, so there is no travel fee. We bring water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "Housing ranges from single-family homes in the Eastside and Hillcrest areas to two- and three-family houses and apartment buildings closer to downtown. A driveway or private lot is best. With a shared driveway or a building lot, make sure the car can stay in place for the visit and tell us how to reach it.",
+        "Route 20, Route 19 and Interstate 80 carry a lot of daily traffic through the city, and older cars that work hard every day are a common request. Interior Detail (about {{dur.interior}}) handles the cabin; Premium Full Detail (about {{dur.full}}) adds a hand wash, wheels, clay bar decontamination and hand-applied premium paste wax. Odor treatment ({{addon.odor}}) and headlight restoration ({{addon.headlight}}) are optional.",
+        "If you are not sure which package fits, describe the car’s condition in the request: pet hair, stains, smoke or a strong smell each change the time needed. We will tell you before starting if an optional add-on is recommended, and nothing is added without your approval. The final total is shown before you send the request.",
+        "Book with ZIP 07501 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Clifton, Passaic, Wayne and Fair Lawn, plus the Passaic County hub."
+      ]
+    },
+    "little-falls": {
+      "city": "Little Falls",
+      "zip": "07424",
+      "title": "Mobile Car Detailing in Little Falls, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Little Falls, NJ",
+      "description": "Mobile car detailing in Little Falls, NJ 07424 at your home or apartment lot. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee.",
+      "nearby": [
+        "wayne",
+        "clifton",
+        "montclair",
+        "paterson"
+      ],
+      "faqs": [
+        {
+          "q": "Do you cover all of ZIP 07424?",
+          "a": "Yes. Everywhere in 07424 is inside our standard route with no travel fee; enter the ZIP and pick your vehicle to see the exact price."
+        },
+        {
+          "q": "Can you work at an apartment or condo complex?",
+          "a": "Yes, when management allows an outside vendor and the car can stay in its space for the visit. If washing is not allowed, choose Interior Detail."
+        },
+        {
+          "q": "What is the best package for a commuter car on Route 46?",
+          "a": "Premium Full Detail (from {{full.small}}) covers the inside plus a hand wash, wheels, clay bar decontamination and hand-applied premium paste wax in one visit of about {{dur.full}}."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07424, choose a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Little Falls is a Passaic County township on the Passaic River, next to Wayne, Totowa, Woodland Park and Clifton, about {{miles}} estimated road miles from our Palisades Park base. ZIP 07424 has no travel fee. We are fully mobile with our own water and power. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "Housing mixes single-family streets with apartment and condo complexes near Route 46 and Main Street. In a driveway there is nothing to arrange; in a complex, tell us the building and space and whether management allows outside vendors.",
+        "Route 46, Route 23 and the nearby Garden State Parkway put road film and brake dust on cars quickly, and winter adds salt. Premium Full Detail (about {{dur.full}}) handles the cabin and the outside together. If the paint has gone dull, {{name.refresh}} (from {{refresh.small}}) adds a single-pass polish and sealant, exterior only.",
+        "If you commute to Montclair State University or an office nearby, the car can be done at home on a day it stays parked, or at the workplace if the property allows outside vendors. Students in shared housing should check with the landlord that the driveway can stay in use for the visit. Interior Detail needs no washing space at all. Make sure the car is unlocked or the key is left where agreed if you will not be home during the visit.",
+        "Book with ZIP 07424 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Wayne, Clifton, Montclair and Paterson, plus the Passaic County hub."
+      ]
+    },
+    "nutley": {
+      "city": "Nutley",
+      "zip": "07110",
+      "title": "Mobile Car Detailing in Nutley, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Nutley, NJ",
+      "description": "Mobile car detailing in Nutley, NJ 07110 in your driveway. Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee; you pay after the service.",
+      "nearby": [
+        "bloomfield",
+        "clifton",
+        "newark",
+        "montclair"
+      ],
+      "faqs": [
+        {
+          "q": "Is there a travel fee for 07110?",
+          "a": "No. Nutley is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "My driveway is narrow and shared. Is that a problem?",
+          "a": "Usually not. We need room to open the car doors and a spot for the van at the curb or behind the car, and the car has to stay put for the visit. Let your neighbor know the driveway will be in use."
+        },
+        {
+          "q": "What does Premium Full Detail include?",
+          "a": "The full interior (vacuum, shampoo, steam, leather conditioning, dash and trim with UV protectant, interior glass) plus a hand wash, wheels and tires, Rain-X on the windshield, clay bar decontamination and hand-applied premium paste wax. From {{full.small}} for a sedan."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07110, choose a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Nutley is an Essex County township between Bloomfield, Clifton and Belleville, about {{miles}} estimated road miles from our Palisades Park base, so ZIP 07110 has no travel fee. We bring our own water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan (two-row SUVs from {{full.suv2}}), and {{name.refresh}} from {{refresh.small}}.",
+        "Most of Nutley is single-family and two-family homes, many with a driveway alongside the house, which is a good setup for a full detail. Shared driveways work too when the car can stay in place for the visit.",
+        "Route 21, the Garden State Parkway and Franklin Avenue traffic leave road film and brake dust, and winter adds salt on the lower doors. Premium Full Detail (about {{dur.full}}) covers inside and out in one visit; Interior Detail alone is about {{dur.interior}} and needs no washing space. Pet hair ({{addon.pethair}}) is optional.",
+        "Before the visit, clear the cabin and trunk so we can reach every surface, and take out child seats if you can. Let us know about stains or smells you want treated, so we can plan the time. In winter, salt-soaked floor mats can get a separate deep clean ({{addon.floormats}}), and the carpets underneath are shampooed as part of the Interior Detail. If the car will be on the street rather than in the driveway, tell us where, and make sure it can legally stay there for the whole visit with space for the van nearby.",
+        "Book with ZIP 07110 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Bloomfield, Clifton, Newark and Montclair, plus the Essex County hub."
+      ]
+    },
+    "montclair": {
+      "city": "Montclair",
+      "zip": "07042",
+      "title": "Mobile Car Detailing in Montclair, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Montclair, NJ",
+      "description": "Mobile car detailing in Montclair and Upper Montclair, NJ (07042, 07043). Interior from {{interior.small}}, full detail from {{full.small}}. No travel fee for either ZIP.",
+      "nearby": [
+        "bloomfield",
+        "nutley",
+        "west-orange",
+        "little-falls"
+      ],
+      "faqs": [
+        {
+          "q": "Do you cover Upper Montclair (07043)?",
+          "a": "Yes. Both 07042 and 07043 are inside our standard route with no travel fee."
+        },
+        {
+          "q": "My house has a long, narrow driveway and a detached garage. Is that OK?",
+          "a": "Yes. Leave the car near the street end of the driveway if you can, so the van can park close by, and tell us if the garage is where it will be."
+        },
+        {
+          "q": "Can you work on a car parked on the street?",
+          "a": "Only where the car can legally stay for the whole visit with space for the van nearby. Overnight and time-limited street rules vary by block, so a driveway is better."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07042 or 07043, choose a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Montclair is an Essex County township on the slope of the First Watchung Mountain, covering ZIP 07042 and Upper Montclair 07043, about {{miles}} estimated road miles from our Palisades Park base. Both ZIPs are inside our standard route with no travel fee. We bring water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "Many Montclair homes are older houses with long, narrow driveways and detached garages set behind the house. That works well when the car is near the street end of the driveway, where the van can park. Around Bloomfield Avenue and Church Street, apartments and street parking are more common; tell us exactly where the car will be.",
+        "Tree-lined streets mean pollen, sap and leaves on the paint and in the cowl for much of the year. Premium Full Detail (about {{dur.full}}) covers the interior plus a hand wash, wheels, clay bar decontamination and hand-applied premium paste wax. {{name.refresh}} adds a single-pass polish for paint that has lost its gloss.",
+        "If your car is older or has original or delicate paint, say so in the request: we use a gentle hand wash and can skip any step you prefer to avoid. For paint that needs more than a wash and wax, {{name.refresh}} adds a single-pass polish, exterior only.",
+        "Book with ZIP 07042 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Bloomfield, Nutley, West Orange and Little Falls, plus the Essex County hub."
+      ]
+    },
+    "west-orange": {
+      "city": "West Orange",
+      "zip": "07052",
+      "title": "Mobile Car Detailing in West Orange, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in West Orange, NJ",
+      "description": "Mobile car detailing in West Orange, NJ 07052 at your home. Interior from {{interior.small}}, full detail from {{full.small}}, three-row SUVs from {{full.suv3}}. No travel fee.",
+      "nearby": [
+        "montclair",
+        "livingston",
+        "bloomfield",
+        "newark"
+      ],
+      "faqs": [
+        {
+          "q": "My driveway is steep. Can you still work there?",
+          "a": "Usually, yes. Tell us in the request; on a steep driveway we may ask you to move the car to a level spot so water and products do not run off and the doors stay safe to open."
+        },
+        {
+          "q": "Is there a travel fee for 07052?",
+          "a": "No. West Orange is about {{miles}} estimated road miles from our base, inside the standard route."
+        },
+        {
+          "q": "How is a three-row SUV priced?",
+          "a": "By size: Premium Full Detail is {{full.suv3}} for a three-row SUV and Interior Detail starts at {{interior.suv2}} for a two-row SUV. The booking form shows the total once you choose your vehicle."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07052, choose a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "West Orange stretches over the First and Second Watchung Mountains in Essex County, from Llewellyn Park to the Pleasant Valley Way area, about {{miles}} estimated road miles from our Palisades Park base. ZIP 07052 is inside our standard route with no travel fee. We bring water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "The hills make a difference: many driveways are steep or curved. We can work on most of them, but a level spot is better for a wash, so mention a steep driveway in the request. Condo and apartment complexes along Route 280, Eagle Rock Avenue and Northfield Avenue work when management allows outside vendors.",
+        "Family SUVs are common, and the price follows the size: Premium Full Detail is {{full.suv2}} for a two-row SUV and {{full.suv3}} for a three-row. It takes about {{dur.full}} and covers the whole interior plus a hand wash, wheels, clay bar decontamination and hand-applied premium paste wax. Headlight restoration ({{addon.headlight}}) is optional.",
+        "Hills and mature trees mean leaves and sap on the paint in the fall and debris in the cowl and door jambs. Premium Full Detail cleans the door jambs and wheels and finishes with paste wax; if the paint has gone dull, {{name.refresh}} adds polish. Before the visit, clear the cabin so the vacuum and shampoo can reach the seats, floors and trunk.",
+        "Book with ZIP 07052 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: Montclair, Livingston, Bloomfield and Newark, plus the Essex County hub."
+      ]
+    },
+    "livingston": {
+      "city": "Livingston",
+      "zip": "07039",
+      "title": "Mobile Car Detailing in Livingston, NJ | Cardetail1",
+      "h1": "Mobile Car Detailing in Livingston, NJ",
+      "description": "Mobile car detailing in Livingston, NJ 07039 at your home or office. Interior from {{interior.small}}, full detail from {{full.small}}, ceramic coating available. No travel fee.",
+      "nearby": [
+        "west-orange",
+        "montclair",
+        "bloomfield",
+        "wayne"
+      ],
+      "faqs": [
+        {
+          "q": "Livingston is farther out. Is there a travel fee?",
+          "a": "No. ZIP 07039 is about {{miles}} estimated road miles from our base and still inside our standard route."
+        },
+        {
+          "q": "Can you work at an office on Route 10 or JFK Parkway?",
+          "a": "Yes, when the property allows an outside vendor. Choose “Commercial lot” in the request and add the company, lot and check-in steps."
+        },
+        {
+          "q": "Do you offer ceramic coating?",
+          "a": "Yes. Ceramic coating packages are on the Ceramic Coating page and are priced by vehicle size and paint condition."
+        },
+        {
+          "q": "How do I book?",
+          "a": "Enter ZIP 07039, choose a package and send the request. Hours: Monday–Saturday · By Appointment Only."
+        }
+      ],
+      "paragraphs": [
+        "Livingston is a western Essex County township around Route 10 and JFK Parkway, about {{miles}} estimated road miles from our Palisades Park base. ZIP 07039 is still inside our standard route, so there is no travel fee. We bring our own water, power and products. Starting prices are the homepage catalog: Interior Detail from {{interior.small}}, Premium Full Detail from {{full.small}} for a sedan, and {{name.refresh}} from {{refresh.small}}.",
+        "Livingston is largely single-family homes with driveways and attached garages, which gives us room to work. Pull the car out of the garage for packages with a hand wash. Office parks along Route 10 and JFK Parkway are possible when the property allows outside vendors.",
+        "Because Livingston is near the edge of our standard route, booking a little ahead helps us plan the day. Premium Full Detail (about {{dur.full}}) covers the interior plus a hand wash, wheels, clay bar decontamination and hand-applied premium paste wax; Interior Detail alone is about {{dur.interior}}. Three-row SUVs start at {{full.suv3}} for the full package.",
+        "If you would like the car done at the office instead of at home, include the address, the space and the hours the lot is open, and check that the property allows outside vendors. For a family with more than one car, list each vehicle in the request; each is priced by its own size and the visit is planned for both. Rain or low temperatures can move exterior steps to another day.",
+        "Book with ZIP 07039 or call (551) 389-3986. Nothing is charged when you send the request; you pay after the service. We confirm every request by text or call before the day, and exterior steps can move for rain or low temperatures. Appointments run Monday–Saturday · By Appointment Only. Nearby pages: West Orange, Montclair, Bloomfield and Wayne, plus the Essex County hub."
       ]
     }
   }
