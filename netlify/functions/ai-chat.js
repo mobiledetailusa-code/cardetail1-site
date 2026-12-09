@@ -9,6 +9,7 @@
 //   CHAT_MODEL          (optional)  default 'claude-haiku-4-5' (fast/cheap for a
 //                        public FAQ widget; set 'claude-opus-4-8' for max quality)
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 const {
   PRICING,

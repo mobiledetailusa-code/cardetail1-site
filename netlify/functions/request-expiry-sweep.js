@@ -5,6 +5,7 @@
 // deploys never write the shared store. Sends no SMS or e-mail.
 
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const { sharedPreviewContext } = require('../lib/preview-write-guard');
 

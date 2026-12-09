@@ -7,6 +7,7 @@
 //   POST {action:'save', techs:[{id,name,phone}]}  (x-admin-key)  → save roster
 //   GET  ?action=list                              (x-admin-key)  → list roster
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const json = (status, body) => ({
   statusCode: status,
   headers: {
@@ -20,7 +21,7 @@ const json = (status, body) => ({
 });
 
 async function rosterStore() {
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('../lib/guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token = process.env.NETLIFY_AUTH_TOKEN;
   return (siteID && token) ? getStore({ name: 'cd1-techs', siteID, token }) : getStore('cd1-techs');

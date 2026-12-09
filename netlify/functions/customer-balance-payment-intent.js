@@ -4,6 +4,7 @@
  * Postgres FinancialProjection.
  */
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { authorizeBookingAccess, normalizeBookingId } = require('../lib/booking-customer-auth');
 const { canPayBalance } = require('../lib/appointment-status-policy');
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');

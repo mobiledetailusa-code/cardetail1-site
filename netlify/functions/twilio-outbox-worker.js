@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const { processSmsOutbox } = require('../lib/sms-outbox');
 const { outboundTwilioPolicy } = require('../lib/twilio-runtime-policy');

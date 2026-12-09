@@ -10,6 +10,7 @@
 //
 // Env: STRIPE_SECRET_KEY, DRAFT_TOKEN_SECRET
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 const { refuseSharedWrite } = require('../lib/preview-write-guard');
 const {
@@ -29,7 +30,7 @@ async function blobsStore(name) {
   if (typeof blobsStoreOverride === 'function') {
     return blobsStoreOverride(name);
   }
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('../lib/guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token  = process.env.NETLIFY_AUTH_TOKEN;
   return (siteID && token) ? getStore({ name, siteID, token }) : getStore(name);

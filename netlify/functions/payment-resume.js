@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const { getBookingRecord } = require('../lib/booking-repository');
 const { looksLikePayToken, loadPaymentResumeToken } = require('../lib/payment-resume-token');

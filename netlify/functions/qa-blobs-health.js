@@ -3,6 +3,7 @@
 // Never returns tokens, account IDs, store contents, or connection strings.
 
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const crypto = require('crypto');
 const { verifyAdminKey, jsonCors, blobsStore } = require('../lib/tech-security');

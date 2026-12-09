@@ -2,6 +2,7 @@
 // Retained legacy route: My Garage uses customer-portal-data; lookup-booking is the
 // primary public single-booking lookup. This endpoint remains for supported legacy
 // booking-ID + phone access and is rate-limited like lookup-booking.
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 const { jsonCors } = require('../lib/tech-security');
 const { getBooking, normalizePhone, phonesMatch } = require('../lib/ops-db');

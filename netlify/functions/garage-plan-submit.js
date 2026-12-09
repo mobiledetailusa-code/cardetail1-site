@@ -1,5 +1,6 @@
 // POST /.netlify/functions/garage-plan-submit — Garage Plan lead capture (no card data).
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const publicRateLimit = require('../lib/public-rate-limit');
 const { refuseSharedWrite } = require('../lib/preview-write-guard');
 const {

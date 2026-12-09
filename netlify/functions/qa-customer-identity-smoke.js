@@ -13,6 +13,7 @@
  * Never logs or returns email, phone, address, cookies, tokens, or secrets.
  */
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 const { jsonCors } = require('../lib/tech-security');
 const { tryGetPrisma } = require('../lib/prisma');

@@ -2,6 +2,7 @@
 // Returns ALL bookings stored centrally in Netlify Blobs, for the Admin dashboard.
 // Protected by admin session token (x-admin-key header).
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { verifyAdminKey, listAllBlobs, fetchBlobRecords } = require('../lib/tech-security');
 const { redactBookingForLegacyAdmin } = require('../lib/admin-security');
 const { isVisibleSubmittedBooking } = require('../lib/booking-visibility');
@@ -33,7 +34,7 @@ exports.handler = async (event) => {
   );
 
   try {
-    const { getStore } = await import('@netlify/blobs');
+    const { getStore } = require('../lib/guarded-blobs');
     const siteID = process.env.NETLIFY_SITE_ID;
     const token = process.env.NETLIFY_AUTH_TOKEN;
     const store = (siteID && token) ? getStore({ name: 'cd1-bookings', siteID, token }) : getStore('cd1-bookings');

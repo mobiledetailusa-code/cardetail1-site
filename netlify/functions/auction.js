@@ -13,6 +13,7 @@
 // Env (Netlify): BID_SECRET (required, HMAC key for magic links),
 //                ADMIN_DASH_PASSWORD (for admin actions).
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 const { assignAuctionWinnerToBooking } = require('../lib/auction-ops');
 const { verifyAdminRequest } = require('../lib/admin-security');
@@ -38,7 +39,7 @@ function safeEq(a, b) {
 }
 
 async function store() {
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('../lib/guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token = process.env.NETLIFY_AUTH_TOKEN;
   return (siteID && token) ? getStore({ name: 'cd1-auctions', siteID, token }) : getStore('cd1-auctions');

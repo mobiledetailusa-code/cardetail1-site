@@ -23,10 +23,10 @@ let _blobsGetStore = null;
 async function getBlobsGetStore() {
   if (_blobsGetStore) return _blobsGetStore;
   try {
-    _blobsGetStore = require('@netlify/blobs').getStore;
+    _blobsGetStore = require('./guarded-blobs').getStore;
     return _blobsGetStore;
   } catch (_) {}
-  const mod = await import('@netlify/blobs');
+  const mod = require('./guarded-blobs');
   _blobsGetStore = mod.getStore;
   return _blobsGetStore;
 }

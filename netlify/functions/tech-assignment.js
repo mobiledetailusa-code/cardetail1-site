@@ -1,6 +1,7 @@
 // Admin-only job assignment (assign / unassign / reassign).
 // Saved technicians and one-off phones share the Quick Ops assignment path
 // so the Jobs Board sends the job text and can remove the assignment.
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors, verifyAdminKey, sanitizeText } = require('../lib/tech-security');
 const { getBookingRecord } = require('../lib/booking-repository');
 const {

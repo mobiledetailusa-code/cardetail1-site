@@ -1,4 +1,5 @@
 // Maintenance / recurring customer plans — cd1-subscriptions blob store.
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { blobsStore, jsonCors, verifyAdminKey, sanitizeText } = require('../lib/tech-security');
 const { MAINTENANCE_PLAN_TEMPLATES } = require('../lib/ops-config');
 

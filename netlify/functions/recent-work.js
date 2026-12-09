@@ -5,6 +5,7 @@
 // GET /.netlify/functions/recent-work
 // 200 { ok: true, items: [...] }
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const PUBLIC_FIELDS = [
   'id','imageUrl','vehicle','servicePackage','addOns','caption',
   'category','locationArea','instagramUrl','beforeAfter','createdAt','displayOrder'
@@ -26,7 +27,7 @@ exports.handler = async (event) => {
   if (event.httpMethod !== 'GET')     return json(405, { ok: false });
 
   try {
-    const { getStore } = await import('@netlify/blobs');
+    const { getStore } = require('../lib/guarded-blobs');
     const siteID = process.env.NETLIFY_SITE_ID;
     const token  = process.env.NETLIFY_AUTH_TOKEN;
     const store  = (siteID && token)

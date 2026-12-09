@@ -1,4 +1,5 @@
 // netlify/functions/lookup-booking.js — updated to use ops-schema projection.
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 const { jsonCors } = require('../lib/tech-security');
 const { getBooking, normalizePhone, phonesMatch } = require('../lib/ops-db');

@@ -5,6 +5,7 @@
 //
 // Env: ADMIN_EMAIL, RESEND_API_KEY, RESEND_FROM (optional)
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const json = (status, body) => ({
   statusCode: status,
   headers: {
@@ -29,7 +30,7 @@ exports.handler = async (event) => {
 
   // Store centrally (signature included) — best effort.
   try {
-    const { getStore } = await import('@netlify/blobs');
+    const { getStore } = require('../lib/guarded-blobs');
     const siteID = process.env.NETLIFY_SITE_ID;
     const token = process.env.NETLIFY_AUTH_TOKEN;
     const authStore = (siteID && token) ? getStore({ name: 'cd1-authorizations', siteID, token }) : getStore('cd1-authorizations');

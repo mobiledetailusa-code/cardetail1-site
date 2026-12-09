@@ -1,5 +1,6 @@
 // POST /.netlify/functions/evaluate-booking-offer — server-authoritative WELCOME10 preview.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 const { applyServerTravelAndTotal } = require('../lib/travel-fee');
 const { stripClientCatalogTierAuthority } = require('../lib/car-catalog-tier');

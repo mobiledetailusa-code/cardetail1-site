@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 /**
  * Owner Studio Catalog Manager API (Stage 2).

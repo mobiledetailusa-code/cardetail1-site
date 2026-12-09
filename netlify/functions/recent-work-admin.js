@@ -9,6 +9,7 @@
 //
 // TODO: future PR — add image upload to Netlify Blobs (currently imageUrl only).
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 
 const CORS = {
@@ -57,7 +58,7 @@ function validInstagramUrl(v) {
 }
 
 async function openStore() {
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('../lib/guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token  = process.env.NETLIFY_AUTH_TOKEN;
   return (siteID && token)

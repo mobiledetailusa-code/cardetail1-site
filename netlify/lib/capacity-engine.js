@@ -467,7 +467,7 @@ async function strongIndexStore() {
   require('./test-isolation').assertBlobsAccessAllowed({
     siteID: !inFunction && process.env.NETLIFY_AUTH_TOKEN ? String(process.env.NETLIFY_SITE_ID || '') : '',
   });
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('./guarded-blobs');
   const opts = { name: SlotIndex.SLOT_INDEX_STORE, consistency: 'strong' };
   if (!inFunction && process.env.NETLIFY_SITE_ID && process.env.NETLIFY_AUTH_TOKEN) {
     opts.siteID = process.env.NETLIFY_SITE_ID;

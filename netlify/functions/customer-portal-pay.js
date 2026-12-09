@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 // Legacy hosted Checkout endpoint. Booking-balance payment is exclusively the
 // authenticated Payment Element flow in customer-balance-payment-intent.js.

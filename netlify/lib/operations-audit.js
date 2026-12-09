@@ -38,7 +38,7 @@ function redactState(booking) {
 }
 
 async function blobsStore(name) {
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('./guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token = process.env.NETLIFY_AUTH_TOKEN;
   return (siteID && token) ? getStore({ name, siteID, token }) : getStore(name);

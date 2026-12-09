@@ -18,6 +18,7 @@
 //   BID_SECRET  (required for auction/dispatch)
 //   SITE_URL    (required for bid magic links)
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 // Loaded lazily at the call site: the SMS outbox pulls Prisma and the Twilio
 // dependency graph, and a cold-start failure there returns a non-JSON 500 that
@@ -32,7 +33,7 @@ let blobsStoreOverride = null;
 
 async function blobsStore(name) {
   if (typeof blobsStoreOverride === 'function') return blobsStoreOverride(name);
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('../lib/guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token = process.env.NETLIFY_AUTH_TOKEN;
   return (siteID && token) ? getStore({ name, siteID, token }) : getStore(name);

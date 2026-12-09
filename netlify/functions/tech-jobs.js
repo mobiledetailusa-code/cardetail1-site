@@ -1,4 +1,5 @@
 // Technician: list assigned jobs + post status updates (not completion).
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const {
   blobsStore, listAllBlobs, fetchBlobRecords, jsonCors, validateTechSession, sanitizeText, readJsonStrong,
 } = require('../lib/tech-security');

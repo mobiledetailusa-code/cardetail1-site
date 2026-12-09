@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 /**
  * Owner Studio — authenticated storefront catalog preview API (Stage 4B-1).

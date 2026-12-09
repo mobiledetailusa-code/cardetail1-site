@@ -5,6 +5,7 @@
  * is ignored. Mutations require expectedVersion and return 409 on conflict.
  */
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors } = require('../lib/tech-security');
 const { validateCustomerSession } = require('../lib/customer-session');
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');

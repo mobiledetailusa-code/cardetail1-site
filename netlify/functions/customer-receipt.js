@@ -11,6 +11,7 @@
  * notes are never returned.
  */
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors } = require('../lib/tech-security');
 const { authorizeBookingAccess } = require('../lib/booking-customer-auth');
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');

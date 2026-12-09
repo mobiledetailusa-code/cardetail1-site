@@ -23,6 +23,7 @@
 // Fields that must never come from the browser.
 // Payment state is owned exclusively by stripe-webhook.js (HMAC-verified).
 // Admin/assignment state is owned by admin-authenticated endpoints.
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const CLIENT_BLOCKED_FIELDS = [
   'paymentStatus', 'paymentIntentId', 'amountAuthorizedCents', 'amountCapturedCents',
   'capturedAt', 'captureInitiatedAt', 'stripeCustomerId', 'paymentMethodId',

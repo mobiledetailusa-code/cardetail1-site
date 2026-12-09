@@ -10,6 +10,7 @@
 //   { ok: true, bookingId, updated: { ... } }
 //   { ok: false, error: '...' }
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 
 const json = (status, body) => ({
@@ -27,7 +28,7 @@ const json = (status, body) => ({
 const { verifyAdminKey } = require('../lib/tech-security');
 
 async function blobsStore(name) {
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('../lib/guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token  = process.env.NETLIFY_AUTH_TOKEN;
   return (siteID && token) ? getStore({ name, siteID, token }) : getStore(name);

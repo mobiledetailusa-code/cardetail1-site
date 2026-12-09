@@ -5,6 +5,7 @@
 // Changes only booking.adAttribution; never confirms, charges or notifies.
 
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const { sharedPreviewContext } = require('../lib/preview-write-guard');
 const { retentionPurgeEnabled, runAttributionRetentionPurge } = require('../lib/attribution-retention');

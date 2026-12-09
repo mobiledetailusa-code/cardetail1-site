@@ -1,4 +1,5 @@
 // Technician job completion — no mandatory signatures; payment channel paths.
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const {
   blobsStore, listAllBlobs, fetchBlobRecords, jsonCors, validateTechSession, sanitizeText,
 } = require('../lib/tech-security');

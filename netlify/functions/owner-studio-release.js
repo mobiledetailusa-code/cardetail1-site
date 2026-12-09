@@ -19,6 +19,7 @@
 // ability to change the live catalog; that has to be a separate, deliberate act.
 
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const { verifyAdminRequest } = require('../lib/admin-security');
 const { tryGetPrisma } = require('../lib/prisma');

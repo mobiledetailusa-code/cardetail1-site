@@ -14,6 +14,7 @@
 //     STRIPE_PRICE_SUB_REFRESH, STRIPE_PRICE_SUB_PREMIUM,
 //     STRIPE_PRICE_SUB_FLEET_2_MAINT … STRIPE_PRICE_SUB_FLEET_3_PREMIUM (5 packs × 3 tiers = 15 total)
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { blobsStore, jsonCors, sanitizeText } = require('../lib/tech-security');
 const { phonesMatch } = require('../lib/ops-db');
 const { listBookingsForIdentity } = require('../lib/booking-history');

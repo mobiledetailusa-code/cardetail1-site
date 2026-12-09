@@ -180,7 +180,7 @@ function hashRateLimitSubject(...parts) {
 }
 
 async function defaultBlobsStore(name) {
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('./guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token = process.env.NETLIFY_AUTH_TOKEN;
   const opts = { name, consistency: STRONG_CONSISTENCY };
