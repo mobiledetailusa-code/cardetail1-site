@@ -1,6 +1,7 @@
 // Returns the public Stripe publishable key for the current Netlify context.
 // Publishable keys are safe for browser use. Secret/server keys are never returned.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const json = (statusCode, body) => ({
   statusCode,
   headers: {

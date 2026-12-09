@@ -1,6 +1,7 @@
 // POST /.netlify/functions/welcome-lead-capture — first-visit 10% offer email capture.
 
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 const { refuseSharedWrite } = require('../lib/preview-write-guard');

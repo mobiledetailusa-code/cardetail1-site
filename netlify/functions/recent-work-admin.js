@@ -9,6 +9,7 @@
 //
 // TODO: future PR — add image upload to Netlify Blobs (currently imageUrl only).
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 
 const CORS = {

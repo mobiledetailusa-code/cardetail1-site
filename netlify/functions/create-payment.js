@@ -11,6 +11,7 @@
 //   { sourceId: "<card token>", amountCents: 5000, bookingId: "CD1-...",
 //     autocomplete: false }   // false = só pré-autoriza (segura o valor); true = captura já
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const json = (status, body) => ({
   statusCode: status,
   headers: { 'Content-Type': 'application/json' },

@@ -2,6 +2,7 @@
 // for E2E validation. Never enabled in production context.
 
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const crypto = require('crypto');
 const { verifyAdminKey, jsonCors } = require('../lib/tech-security');

@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const { getOwnerStudioFlags } = require('../lib/owner-studio/flags');
 const { resolveCurrentRelease } = require('../lib/owner-studio/release-service');

@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const { validateTwilioWebhook } = require('../lib/twilio-webhook');
 const { inboundCallTwiml } = require('../lib/twilio-forwarding');

@@ -1,4 +1,5 @@
 // Admin-only technician account management (cd1-tech-accounts).
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const {
   blobsStore, listAllBlobs, fetchBlobRecords, jsonCors, verifyAdminKey, generateInviteToken, generateTechId,
   sanitizeText, INVITE_TTL_MS, hashPassword, isWeakPassword,

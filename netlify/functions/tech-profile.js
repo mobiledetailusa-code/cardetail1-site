@@ -1,4 +1,5 @@
 // Technician profile + contractor onboarding (insurance, vehicle, experience).
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { blobsStore, jsonCors, validateTechSession, sanitizeText } = require('../lib/tech-security');
 const { getOpsSettings } = require('../lib/ops-config');
 

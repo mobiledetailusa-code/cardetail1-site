@@ -19,6 +19,7 @@
 // logs carry counts only, never click IDs or personal data.
 
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const { verifyAdminRequest } = require('../lib/admin-security');
 const { jsonCors } = require('../lib/tech-security');

@@ -1,6 +1,7 @@
 // Authenticated customer portal data — bookings, profile, payments (safe fields only).
 // Saved-vehicle garage hydration is intentionally omitted from the current release.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 const { jsonCors } = require('../lib/tech-security');
 const { projectBookingForCustomer } = require('../lib/ops-schema');

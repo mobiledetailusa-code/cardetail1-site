@@ -10,6 +10,7 @@
 //
 // Env: STRIPE_SECRET_KEY, DRAFT_TOKEN_SECRET
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 const { refuseSharedWrite } = require('../lib/preview-write-guard');
 const {

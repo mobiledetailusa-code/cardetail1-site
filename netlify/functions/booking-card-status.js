@@ -2,6 +2,7 @@
 // Auth: draft token, booking+phone, customer session, or admin key.
 // When webhook is delayed, reconciles succeeded SetupIntent from Stripe.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors, blobsStore } = require('../lib/tech-security');
 const { getBooking } = require('../lib/ops-db');
 const { authorizeBookingAccess, normalizeBookingId } = require('../lib/booking-customer-auth');

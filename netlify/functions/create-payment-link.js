@@ -2,6 +2,7 @@
 // Release A: dormant non-authoritative amount path disabled.
 // Use Admin Generate Stripe link or Customer Pay Balance (authoritative remainingCents).
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const json = (status, body) => ({
   statusCode: status,
   headers: { 'Content-Type': 'application/json' },

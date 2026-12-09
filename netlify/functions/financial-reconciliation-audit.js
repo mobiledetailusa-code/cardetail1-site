@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 /**
  * Admin-only dry-run historical financial audit.

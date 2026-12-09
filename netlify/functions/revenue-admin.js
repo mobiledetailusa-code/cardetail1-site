@@ -1,5 +1,6 @@
 // Protected Revenue Operations admin API — requires admin session.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { verifyAdminRequest } = require('../lib/admin-security');
 const { jsonCors } = require('../lib/tech-security');
 const { getRevenueStore, blobGetJson, blobGetJsonStrict, blobSetJson, generateOpaqueId } = require('../lib/revenue-store');

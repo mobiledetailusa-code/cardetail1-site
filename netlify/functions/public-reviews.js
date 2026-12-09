@@ -8,6 +8,7 @@
  * Storage failures return an empty list so the curated homepage still renders.
  */
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { blobsStore } = require('../lib/tech-security');
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 const {

@@ -6,6 +6,7 @@
 // second tap (in-app browser / no cookie) still opens the appointment.
 
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const crypto = require('crypto');
 const { jsonCors } = require('../lib/tech-security');

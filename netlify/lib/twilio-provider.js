@@ -24,6 +24,8 @@ function createTwilioProvider(env = process.env, opts = {}) {
   return {
     ok: true,
     async send({ to, body }) {
+      // Twilio's SDK does not use global fetch; gate it explicitly.
+      require('./runtime-isolation').assertProductionData('twilio:send');
       const { readPhoneSuppression } = require('./sms-suppression');
       const suppression = await readPhoneSuppression(to);
       if (!suppression.ok || suppression.suppressed) {

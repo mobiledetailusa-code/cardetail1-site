@@ -7,6 +7,7 @@
 //   POST {action:'save', techs:[{id,name,phone}]}  (x-admin-key)  → save roster
 //   GET  ?action=list                              (x-admin-key)  → list roster
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const json = (status, body) => ({
   statusCode: status,
   headers: {

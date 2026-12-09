@@ -9,6 +9,7 @@
 //   ADMIN_EMAIL, RESEND_API_KEY, RESEND_FROM, TWILIO_SID, TWILIO_TOKEN,
 //   TWILIO_FROM, ADMIN_SMS
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 const { refuseSharedWrite } = require('../lib/preview-write-guard');

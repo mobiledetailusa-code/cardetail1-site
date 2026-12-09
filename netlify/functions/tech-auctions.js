@@ -1,4 +1,5 @@
 // Open auctions for logged-in technicians — portal bidding (no magic link required).
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors, validateTechSession } = require('../lib/tech-security');
 const { blobsStore } = require('../lib/tech-security');
 const { getOpsSettings } = require('../lib/ops-config');

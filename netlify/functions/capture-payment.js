@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 // Tombstone for caller-selected PaymentIntent capture. Accepting a provider ID
 // or capture amount from the browser bypassed the booking/quote/ledger binding.

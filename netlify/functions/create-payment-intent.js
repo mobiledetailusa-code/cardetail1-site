@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 // Tombstone for the former admin/manual-capture PaymentIntent creator. The
 // only booking-balance creator is customer-balance-payment-intent.js, which

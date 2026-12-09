@@ -12,9 +12,9 @@ let _prisma = null;
 let _initFailed = false;
 
 function sharedContextBlocksDatabase() {
-  // deploy-preview / branch-deploy must never open the production database,
-  // even if DATABASE_URL is (mis)scoped to those contexts.
-  return require('./preview-write-guard').databaseBlockedInContext();
+  // Only a positively identified production runtime may open the database,
+  // even if DATABASE_URL is (mis)scoped to previews, branches or dev.
+  return !require('./runtime-isolation').productionDataAllowed();
 }
 
 function prismaConfigured() {

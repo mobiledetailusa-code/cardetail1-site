@@ -18,6 +18,7 @@
 //   BID_SECRET  (required for auction/dispatch)
 //   SITE_URL    (required for bid magic links)
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 // Loaded lazily at the call site: the SMS outbox pulls Prisma and the Twilio
 // dependency graph, and a cold-start failure there returns a non-JSON 500 that

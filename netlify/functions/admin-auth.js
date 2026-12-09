@@ -6,6 +6,7 @@
 //
 // Env: ADMIN_USERNAME (default: admin), ADMIN_DASH_PASSWORD, ADMIN_SESSION_SECRET (required in production)
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors } = require('../lib/tech-security');
 const {
   getAdminConfig,

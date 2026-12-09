@@ -1,4 +1,5 @@
 // Admin platform settings — dispatch rules, bid max, auto-confirm, operational availability.
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors, verifyAdminKey } = require('../lib/tech-security');
 const {
   getOpsSettings, saveOpsSettings, DEFAULT_SETTINGS, MAINTENANCE_PLAN_TEMPLATES,

@@ -2,6 +2,7 @@
  * Public booking address suggestions — ZIP-biased street search for Step 4.
  * GET only. No Blob/DB writes. No payment imports.
  */
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors } = require('../lib/tech-security');
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 const { suggestAddresses, sanitizeCity } = require('../lib/address-suggest');

@@ -1,5 +1,6 @@
 // Customer garage vehicles — authenticated account writes only.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors } = require('../lib/tech-security');
 const { validateCustomerSession } = require('../lib/customer-session');
 const { addVehicle, updateVehicle, archiveVehicle, listVehiclesForOwner } = require('../lib/customer-vehicles');

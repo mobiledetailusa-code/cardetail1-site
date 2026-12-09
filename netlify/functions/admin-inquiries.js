@@ -9,6 +9,7 @@
  * verifyAdminKey, same as admin-reviews.
  */
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors, verifyAdminKey } = require('../lib/tech-security');
 const { listInquiries } = require('../lib/vehicle-inquiry');
 

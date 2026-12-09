@@ -8,6 +8,7 @@
  * Customer words are never edited. Phone/email are never returned.
  */
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { blobsStore, jsonCors, verifyAdminKey } = require('../lib/tech-security');
 const {
   REVIEWS_STORE,

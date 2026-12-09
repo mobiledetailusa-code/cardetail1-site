@@ -404,6 +404,9 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/data/zip-point-verification.js',
     'netlify/lib/booking-duration-adjustment.js',
     'netlify/functions/request-expiry-sweep.js',
+    // Runtime isolation: enforceRuntimeIsolation() at the top of every Function.
+    'netlify/functions/create-payment.js',
+    'netlify/functions/tech-profile.js',
     // Preview storage isolation: Blob imports routed through netlify/lib/guarded-blobs.js.
     'netlify/functions/auction.js',
     'netlify/functions/recent-work-admin.js',
@@ -416,6 +419,7 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/functions/techs.js',
     'netlify/lib/test-isolation.js',
     'netlify/lib/guarded-blobs.js',
+    'netlify/lib/runtime-isolation.js',
     'netlify/lib/appointment-offers.js',
     'netlify/lib/site-access.js',
     'netlify/lib/site-access-client.js',

@@ -308,6 +308,9 @@ test('no Netlify Function files changed in this UX scope', () => {
     'netlify/lib/request-expiry.js',
     'netlify/lib/booking-duration-adjustment.js',
     'netlify/functions/request-expiry-sweep.js',
+    // Runtime isolation: enforceRuntimeIsolation() at the top of every Function.
+    'netlify/functions/create-payment.js',
+    'netlify/functions/tech-profile.js',
     // Preview storage isolation: Blob imports routed through netlify/lib/guarded-blobs.js.
     'netlify/functions/auction.js',
     'netlify/functions/recent-work-admin.js',

@@ -1,5 +1,6 @@
 // Customer portal authentication — email magic link / OTP (SMS optional).
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 const { jsonCors } = require('../lib/tech-security');
 const { refuseSharedWrite } = require('../lib/preview-write-guard');

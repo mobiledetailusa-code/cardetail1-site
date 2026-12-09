@@ -1,5 +1,6 @@
 // Customer-initiated cancellation request with rate limiting and status policy.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { getBooking, bookingStore } = require('../lib/ops-db');
 const { authorizeBookingAccess, normalizeBookingId } = require('../lib/booking-customer-auth');
 const { canRequestChange } = require('../lib/appointment-status-policy');

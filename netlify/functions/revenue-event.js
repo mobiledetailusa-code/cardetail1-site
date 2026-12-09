@@ -1,5 +1,6 @@
 // POST /.netlify/functions/revenue-event — first-party analytics ingestion.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 const { validateEventPayload } = require('../lib/revenue-event-schema');

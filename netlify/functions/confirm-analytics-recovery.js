@@ -3,6 +3,7 @@
 // write the shared store. This function does not confirm, charge, or text.
 
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const { recoverPendingConfirmations } = require('../lib/revenue-authoritative-confirm');
 const { sharedPreviewContext } = require('../lib/preview-write-guard');

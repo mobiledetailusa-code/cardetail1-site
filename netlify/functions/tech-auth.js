@@ -7,6 +7,7 @@
 //   validate      { token }                                            ΓåÆ { ok, techId, name }
 //   logout        { token }                                            ΓåÆ { ok }
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 
 const CORS = {

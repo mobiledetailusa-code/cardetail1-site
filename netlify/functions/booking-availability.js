@@ -6,6 +6,7 @@
  * Cache-Control: no-store (via jsonCors) so capacity-sensitive nearby/check
  * responses are never served stale from an intermediary cache after a booking.
  */
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors } = require('../lib/tech-security');
 const { loadOperationalAvailability } = require('../lib/ops-config');
 const {

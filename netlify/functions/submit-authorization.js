@@ -5,6 +5,7 @@
 //
 // Env: ADMIN_EMAIL, RESEND_API_KEY, RESEND_FROM (optional)
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const json = (status, body) => ({
   statusCode: status,
   headers: {

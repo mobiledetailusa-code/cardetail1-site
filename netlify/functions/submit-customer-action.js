@@ -1,5 +1,6 @@
 // Customer-initiated booking actions with rate limiting, status policy, and change-request records.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { blobsStore } = require('../lib/tech-security');
 const { getBooking, bookingStore } = require('../lib/ops-db');
 const { authorizeBookingAccess, normalizeBookingId } = require('../lib/booking-customer-auth');

@@ -1,4 +1,5 @@
 // Branch-only QA lifecycle harness — operations-core-job-lifecycle deploy only.
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const {
   verifyAdminKey,
   jsonCors,

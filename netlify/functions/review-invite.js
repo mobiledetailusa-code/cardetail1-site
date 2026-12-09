@@ -7,6 +7,7 @@
  * Never returns phone, email, booking id, or the raw token.
  */
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors } = require('../lib/tech-security');
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 const { resolveReviewInvite } = require('../lib/review-request-notifications');

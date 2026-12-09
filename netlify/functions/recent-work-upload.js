@@ -12,6 +12,7 @@
 // 4 MB limit (not 5 MB) because base64 expands 1.33× — a 4 MB file encodes to
 // ~5.3 MB base64, safely under Netlify's 6 MB function body limit.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 
 const CORS = {

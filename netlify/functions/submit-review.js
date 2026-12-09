@@ -11,6 +11,7 @@
  * second review by re-posting.
  */
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { blobsStore, jsonCors, sanitizeText } = require('../lib/tech-security');
 const { authorizeBookingAccess } = require('../lib/booking-customer-auth');
 const { isVisibleSubmittedBooking } = require('../lib/booking-visibility');

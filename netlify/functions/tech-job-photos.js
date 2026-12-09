@@ -1,4 +1,5 @@
 // Technician job photo upload — before/after, assigned jobs only.
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const {
   blobsStore, listAllBlobs, fetchBlobRecords, jsonCors, validateTechSession, sanitizeText, readJsonStrong,
 } = require('../lib/tech-security');

@@ -17,6 +17,7 @@
 // immutable` with wildcard CORS. Copies already cached by a browser (or by any
 // intermediary) or downloaded/saved before this change cannot be recalled;
 // this only governs new requests that reach the function.
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { ID_RE, openJobPhotoStore } = require('../lib/job-photo-storage');
 
 const ALLOWED_SERVE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);

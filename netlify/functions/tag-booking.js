@@ -10,6 +10,7 @@
 //   { ok: true, bookingId, updated: { ... } }
 //   { ok: false, error: '...' }
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 
 const json = (status, body) => ({

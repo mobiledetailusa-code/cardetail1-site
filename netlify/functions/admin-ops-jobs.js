@@ -1,4 +1,5 @@
 // Admin-only jobs feed + admin ops actions for Admin Ops dashboard.
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { performance } = require('node:perf_hooks');
 const MODULE_STARTED_AT = performance.now();
 let handlerInvocationCount = 0;

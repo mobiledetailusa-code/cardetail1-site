@@ -1,5 +1,6 @@
 // GET /.netlify/functions/revenue-resume-link — validate secure resume token (no PII in URL analytics).
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { validateResumeToken, revokeResumeToken } = require('../lib/revenue-resume');
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 

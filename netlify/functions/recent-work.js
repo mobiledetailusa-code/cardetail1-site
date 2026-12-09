@@ -5,6 +5,7 @@
 // GET /.netlify/functions/recent-work
 // 200 { ok: true, items: [...] }
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const PUBLIC_FIELDS = [
   'id','imageUrl','vehicle','servicePackage','addOns','caption',
   'category','locationArea','instagramUrl','beforeAfter','createdAt','displayOrder'

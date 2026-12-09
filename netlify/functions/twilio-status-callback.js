@@ -1,4 +1,5 @@
 'use strict';
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 
 const { validateTwilioWebhook } = require('../lib/twilio-webhook');
 const { applyStatusCallback } = require('../lib/sms-outbox');

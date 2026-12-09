@@ -3,14 +3,15 @@
 // The only module allowed to load @netlify/blobs (enforced by
 // tests/preview-storage-isolation.test.js).
 //
-// Netlify Blob stores are site-wide: deploy previews and branch deploys open
-// the same stores as production. In those contexts every store handed out
-// here rejects set* / delete* calls, whatever route asked for it. Reads still
-// work, so previews can render. Production and local runs get the plain store.
+// Netlify Blob stores are site-wide: deploy previews, branch deploys, CLI
+// drafts and `netlify dev` would otherwise open the same stores as
+// production. Unless the runtime is positively identified as production
+// (see runtime-isolation.js), the real store is never opened: every read,
+// list and write on the returned handle rejects.
 
 // Static require so Netlify esbuild always bundles @netlify/blobs.
 const blobs = require('@netlify/blobs');
-const { guardSharedStore } = require('./preview-write-guard');
+const { runtimeIsolationState, blockedStore } = require('./runtime-isolation');
 
 function storeNameOf(input) {
   if (typeof input === 'string') return input;
@@ -19,7 +20,9 @@ function storeNameOf(input) {
 }
 
 function getStore(...args) {
-  return guardSharedStore(blobs.getStore(...args), storeNameOf(args[0]));
+  const state = runtimeIsolationState();
+  if (!state.allowed) return blockedStore(storeNameOf(args[0]), state);
+  return blobs.getStore(...args);
 }
 
 module.exports = { getStore };

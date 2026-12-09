@@ -2,6 +2,7 @@
 // Returns ALL bookings stored centrally in Netlify Blobs, for the Admin dashboard.
 // Protected by admin session token (x-admin-key header).
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { verifyAdminKey, listAllBlobs, fetchBlobRecords } = require('../lib/tech-security');
 const { redactBookingForLegacyAdmin } = require('../lib/admin-security');
 const { isVisibleSubmittedBooking } = require('../lib/booking-visibility');

@@ -1,5 +1,6 @@
 // Admin review of customer change requests — Release A: index is rebuildable; booking is authority.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { jsonCors } = require('../lib/tech-security');
 const { verifyAdminRequest } = require('../lib/admin-security');
 const { blobsStore, listAllBlobs } = require('../lib/tech-security');

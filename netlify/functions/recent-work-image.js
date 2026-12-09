@@ -10,6 +10,7 @@
 //  - Companion meta blob must exist with a valid image contentType
 //  - Path traversal impossible: IDs contain only digits and hex chars
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const ID_RE = /^img_\d+_[0-9a-f]+$/;
 
 const ALLOWED_SERVE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);

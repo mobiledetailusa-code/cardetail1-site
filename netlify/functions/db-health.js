@@ -8,6 +8,7 @@
 // Previews context only) is what keeps DATABASE_URL out of Production, not
 // logic in this file — see docs/audit/db-env-requirements-2026-07-18.md.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { prismaConfigured, tryGetPrisma } = require('../lib/prisma');
 
 const json = (statusCode, body) => ({

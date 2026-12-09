@@ -34,6 +34,7 @@
 //   an appointment.
 // Unknown fields: returns 400.
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 
 const CORS = {

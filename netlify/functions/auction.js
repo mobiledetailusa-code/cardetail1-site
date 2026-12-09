@@ -13,6 +13,7 @@
 // Env (Netlify): BID_SECRET (required, HMAC key for magic links),
 //                ADMIN_DASH_PASSWORD (for admin actions).
 
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 const { assignAuctionWinnerToBooking } = require('../lib/auction-ops');
 const { verifyAdminRequest } = require('../lib/admin-security');

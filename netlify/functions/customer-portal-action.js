@@ -1,4 +1,5 @@
 // Customer completion / action link verification and actions (booking-scoped token or portal auth).
+require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const crypto = require('crypto');
 const { jsonCors, blobsStore } = require('../lib/tech-security');
 const { getBookingRecord, commitBooking } = require('../lib/booking-repository');
