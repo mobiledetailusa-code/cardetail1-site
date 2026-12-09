@@ -35,12 +35,9 @@ const src = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const a = src.indexOf('const ZIP_CITIES = {');
 const b = src.indexOf('};', a);
 const LABEL = new Map([...src.slice(a, b).matchAll(/'(\d{5})':'([^']+)'/g)].map((m) => [m[1], m[2]]));
-// Large towns missing from ZIP_CITIES (residential ZIPs only).
+// Towns whose remaining residential ZIPs are not in ZIP_CITIES yet (labels only; never priced here).
 const EXTRA_LABELS = {
-  'Jersey City, NJ': ['07302', '07304', '07305', '07306', '07307', '07310', '07311'],
-  'Bayonne, NJ': ['07002'], 'Bloomfield, NJ': ['07003'], 'Nutley, NJ': ['07110'], 'Livingston, NJ': ['07039'],
-  'Trenton, NJ': ['08608', '08609', '08611', '08618', '08629', '08638'],
-  'Newark, NJ': ['07102', '07103', '07104', '07105', '07106', '07107', '07108', '07112', '07114'],
+  'Trenton, NJ': ['08609', '08611', '08618', '08629', '08638'],
 };
 for (const [label, zips] of Object.entries(EXTRA_LABELS)) for (const z of zips) if (!LABEL.has(z)) LABEL.set(z, label);
 

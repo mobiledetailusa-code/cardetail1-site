@@ -1471,9 +1471,9 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
     <p style="margin:0 0 12px">The northern towns are the longest drive in the county, so tell us the exact address and the spot when you send the request. If the boat or trailer lives at the lake, our boat and RV pages cover those services.</p>
     <p style="margin:0 0 4px">Distances are estimated road miles from Palisades Park (straight-line distance times 1.25, the same factor our price estimate uses). Every town below is inside our 50-mile route, so a standard job has no mileage fee.</p>
     <h3 style="color:#fff;font-size:17px;margin:14px 0 6px">South Passaic <span style="font-weight:400;color:var(--mu);font-size:14px">· about 9–15 road miles</span></h3>
-    <p style="margin:0"><a href="/clifton-mobile-detailing">Clifton</a>, <a href="/passaic-mobile-detailing">Passaic</a>, Paterson, Hawthorne, Haledon.</p>
+    <p style="margin:0"><a href="/clifton-mobile-detailing">Clifton</a>, <a href="/passaic-mobile-detailing">Passaic</a>, <a href="/paterson-mobile-detailing">Paterson</a>, Hawthorne, Haledon.</p>
     <h3 style="color:#fff;font-size:17px;margin:14px 0 6px">Wayne, Totowa and Little Falls <span style="font-weight:400;color:var(--mu);font-size:14px">· about 14–18 road miles</span></h3>
-    <p style="margin:0"><a href="/wayne-mobile-detailing">Wayne</a>, Totowa, Little Falls, Woodland Park.</p>
+    <p style="margin:0"><a href="/wayne-mobile-detailing">Wayne</a>, Totowa, <a href="/little-falls-mobile-detailing">Little Falls</a>, Woodland Park.</p>
     <h3 style="color:#fff;font-size:17px;margin:14px 0 6px">North Passaic and the Highlands <span style="font-weight:400;color:var(--mu);font-size:14px">· about 23–32 road miles</span></h3>
     <p style="margin:0">Pompton Lakes, Wanaque, Ringwood, Bloomingdale, West Milford.</p>
     <p style="margin:16px 0 0">Packages and starting prices are the same as on the homepage: Interior Detail from $200 and Premium Full Detail from $250 for sedans. <a href="#zip-section">Enter the ZIP where the car will be parked</a> to see your total before you send the request. Monday–Saturday · By Appointment Only.</p>
@@ -5433,6 +5433,13 @@ const ZIP_CITIES = {
   '18954':'Richboro, PA','18960':'Sellersville, PA','18966':'Southampton, PA',
   '18969':'Telford, PA','18974':'Warminster, PA','18976':'Warrington, PA',
   '18977':'Washington Crossing, PA','18980':'Wycombe, PA',
+  // NJ - Hudson / Essex / Mercer (postal city names, pinned ZIP source used by scripts/build-zip-coords.mjs)
+  '07302':'Jersey City, NJ','07303':'Jersey City, NJ','07304':'Jersey City, NJ','07305':'Jersey City, NJ',
+  '07306':'Jersey City, NJ','07307':'Jersey City, NJ','07308':'Jersey City, NJ','07310':'Jersey City, NJ',
+  '07311':'Jersey City, NJ','07002':'Bayonne, NJ','07003':'Bloomfield, NJ','07110':'Nutley, NJ',
+  '07039':'Livingston, NJ','07101':'Newark, NJ','07102':'Newark, NJ','07103':'Newark, NJ',
+  '07104':'Newark, NJ','07105':'Newark, NJ','07106':'Newark, NJ','07107':'Newark, NJ',
+  '07108':'Newark, NJ','07112':'Newark, NJ','07114':'Newark, NJ','08608':'Trenton, NJ',
 };
 
 function getCityByZip(zip){

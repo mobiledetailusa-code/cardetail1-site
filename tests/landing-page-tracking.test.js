@@ -11,11 +11,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { JSDOM } = require('jsdom');
+const { withGeneratedPages } = require('./helpers/municipal-pages');
 
 const root = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-const BERGEN_CITY_PAGES = [
+const BERGEN_CITY_PAGES = withGeneratedPages([
   'palisades-park-mobile-detailing.html',
   'fort-lee-mobile-detailing.html',
   'paramus-mobile-detailing.html',
@@ -38,7 +39,7 @@ const BERGEN_CITY_PAGES = [
   'wayne-mobile-detailing.html',
   'bloomfield-mobile-detailing.html',
   'alpine-mobile-detailing.html',
-];
+]);
 const LANDING_PAGES = [...BERGEN_CITY_PAGES, 'ceramic-coating.html', 'reviews.html'];
 const TRACKING = ['assets/consent-manager.js', 'assets/revenue-events.js', 'assets/revops-init.js'];
 

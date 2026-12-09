@@ -11,10 +11,13 @@
  * from the homepage catalog (index.html PRICING), which must agree or generation
  * aborts. {{miles}} / {{miles.ZIP}} are estimated road miles from the Palisades Park
  * Census point (straight line x travel-fee ROAD_FACTOR, as on the county hubs), and
- * geo.position is the Census point from netlify/lib/travel-fee.js. A page is only
- * rendered when its ZIP is Census-verified and resolves to the no-fee zone with no
- * bridge surcharge; anything else aborts, so a town with unresolved pricing or
- * coverage cannot be published by accident.
+ * geo.position is the Census point from netlify/lib/travel-fee.js. Every residential
+ * ZIP of a page (registry entry.zips) must be inside the route, Census-verified and
+ * not held for an owner pricing decision (scripts/lib/municipal-coverage.cjs);
+ * anything else aborts, so a town with unresolved pricing or coverage cannot be
+ * published by accident. Verified travel fees are allowed and disclosed per ZIP from
+ * the same server function the booking form uses; copy that promises "no travel fee"
+ * aborts when any ZIP is charged.
  *
  *   node scripts/generate-municipal-pages.mjs              # write pages in place
  *   node scripts/generate-municipal-pages.mjs --out <dir>  # write into another dir
@@ -45,6 +48,7 @@ const CANON = require(path.join(root, 'netlify/lib/booking-price-catalog.js')).P
 const Travel = require(path.join(root, 'netlify/lib/travel-fee.js'));
 const Geo = require(path.join(root, 'netlify/lib/auto-confirm-geography.js'));
 const { SELF_HOSTED_FONTS } = require(path.join(root, 'scripts/apply-mobile-perf.cjs'));
+const Coverage = require(path.join(root, 'scripts/lib/municipal-coverage.cjs'));
 const CANON_ADDON = Object.fromEntries(CANON.cars.addons.map((a) => [a.id, a.price]));
 
 // ── Presentation: homepage catalog (names, durations) ──────────────────────
@@ -163,13 +167,15 @@ function haversine(a, b) {
   const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
-/** Census point of a ZIP that is verified and inside the no-fee route; aborts otherwise. */
+const COVERAGE_DEPS = {
+  resolveTravelForZip: Travel.resolveTravelForZip,
+  verified: VERIFIED,
+  status: Coverage.loadReconciliationStatus(fs, path.join(root, 'docs/data/zip-census-reconciliation-2026-12-08.csv')),
+};
+/** Census point of a ZIP whose coverage and pricing are resolved; aborts otherwise. */
 function verifiedPoint(zip) {
-  const t = Travel.resolveTravelForZip(zip);
-  if (!t || !t.inRange || t.fee !== 0 || t.bridgeSurcharge) {
-    throw new Error(`ZIP ${zip}: not in the no-fee route (fee ${t && t.fee}, bridge ${t && t.bridgeSurcharge}); pricing unresolved for a page`);
-  }
-  if (!VERIFIED.has(zip)) throw new Error(`ZIP ${zip}: coordinate not verified against the Census; coverage copy would be unproven`);
+  const t = Coverage.zipTerms(zip, COVERAGE_DEPS);
+  if (t.error) throw new Error(`ZIP ${zip}: ${t.error}; coverage copy would be unproven`);
   return Travel.zipCoordIndex().get(zip);
 }
 function roadMiles(zip) {
@@ -186,8 +192,11 @@ const CITIES = REGISTRY.municipalities
     if (m.path !== `/${m.key}-mobile-detailing`) throw new Error(`${m.key}: unexpected path ${m.path}`);
     const county = REGISTRY.counties[m.county];
     if (!county || !county.hub) throw new Error(`${m.key}: county ${m.county} has no hub page`);
+    if (m.kind !== 'municipality') throw new Error(`${m.key}: kind ${m.kind} cannot use the municipal template`);
+    const coverage = Coverage.townCoverage(m, COVERAGE_DEPS);
+    Coverage.assertCopyMatchesFees(m.key, [copy.description, ...copy.paragraphs, ...copy.faqs.map((x) => x.a)], coverage);
     const pt = verifiedPoint(m.zip);
-    return { key: m.key, ...copy, state: m.state, county: county.name, hub: county.hub, lat: pt.lat, lng: pt.lon };
+    return { key: m.key, ...copy, state: m.state, county: county.name, hub: county.hub, lat: pt.lat, lng: pt.lon, coverage };
   });
 for (const key of Object.keys(COPY)) {
   const m = ENTRY_BY_KEY[key];
@@ -219,7 +228,7 @@ function nearbyLinks(city) {
 
 function faqHtml(city) {
   return city.faqs
-    .map((f) => `<details><summary>${esc(f.q)}</summary><p>${esc(resolveTokens(f.a, city))}</p></details>`)
+    .map((f) => `<details><summary>${esc(resolveTokens(f.q, city))}</summary><p>${esc(resolveTokens(f.a, city))}</p></details>`)
     .join('\n    ');
 }
 
@@ -271,7 +280,7 @@ function schema(city) {
         '@id': `${url}#faq`,
         mainEntity: city.faqs.map((f) => ({
           '@type': 'Question',
-          name: f.q,
+          name: resolveTokens(f.q, city),
           acceptedAnswer: { '@type': 'Answer', text: resolveTokens(f.a, city) },
         })),
       },
@@ -372,7 +381,7 @@ ${SELF_HOSTED_FONTS.join('\n')}
 </header>
 <section class="sp-section" aria-label="Why this town">
   <div class="sp-trust">
-    <div class="sp-trust-item"><strong>Based in Bergen County</strong><span>Serving ZIP ${city.zip}${roadMiles(city.zip) > 1 ? ` · about ${roadMiles(city.zip)} road mi` : ' · our home base'}</span></div>
+    <div class="sp-trust-item"><strong>Based in Bergen County</strong><span>Serving ZIP ${city.zip}${roadMiles(city.zip) > 1 ? ` · about ${roadMiles(city.zip)} road mi` : ' · our home base'} · ${Coverage.primaryFeeLabel(city.coverage, city.zip)}</span></div>
     <div class="sp-trust-item"><strong>We bring water &amp; power</strong><span>No hose hookup required</span></div>
     <div class="sp-trust-item"><strong>5+ Years Experience</strong><span>Owner-operated mobile detailing</span></div>
     <div class="sp-trust-item"><strong>$0 at request</strong><span>Pay after service</span></div>
@@ -389,6 +398,7 @@ ${SELF_HOSTED_FONTS.join('\n')}
   <div class="sp-sec-eye">Packages &amp; from prices</div>
   <h2 class="sp-sec-title">Interior, full, and exterior detail in ${esc(city.city)}</h2>
   <p class="sp-sec-copy">These are the same starting prices as the homepage catalog. Final totals adjust by vehicle size, condition, and add-ons after you enter ZIP ${city.zip}.</p>
+  <p class="sp-sec-copy city-travel">${esc(Coverage.feeDisclosure(city.coverage, city.city))}</p>
   <div class="sp-pkg-grid">
     ${packagesHtml(city)}
   </div>

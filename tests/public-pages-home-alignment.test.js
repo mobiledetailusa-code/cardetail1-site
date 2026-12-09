@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { withGeneratedPages } = require('./helpers/municipal-pages');
 
 const root = path.resolve(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -21,8 +22,8 @@ const LEGACY_CITIES = ['newark-mobile-detailing.html', 'trenton-mobile-detailing
 const STATE_HUBS = ['new-jersey-hub.html', 'ny-metro-hub.html', 'connecticut-hub.html', 'pennsylvania-hub.html'];
 const FULL_CLONES = [...LEGACY_HUBS, ...LEGACY_CITIES, ...STATE_HUBS, 'template-city.html'];
 const COUNTY_HUBS = ['union-county-hub.html', 'morris-county-hub.html', 'rockland-county-hub.html', 'fairfield-county-hub.html'];
-const BERGEN_CITIES = ['palisades-park', 'fort-lee', 'paramus', 'hackensack', 'englewood', 'teaneck', 'ridgewood', 'edgewater', 'franklin-lakes', 'mahwah', 'tenafly',
-  'north-bergen', 'west-new-york', 'union-city', 'hoboken', 'jersey-city', 'bayonne', 'passaic', 'clifton', 'wayne', 'bloomfield', 'alpine']
+const BERGEN_CITIES = withGeneratedPages(['palisades-park', 'fort-lee', 'paramus', 'hackensack', 'englewood', 'teaneck', 'ridgewood', 'edgewater', 'franklin-lakes', 'mahwah', 'tenafly',
+  'north-bergen', 'west-new-york', 'union-city', 'hoboken', 'jersey-city', 'bayonne', 'passaic', 'clifton', 'wayne', 'bloomfield', 'alpine'], 'key')
   .map((c) => `${c}-mobile-detailing.html`);
 
 test('alignment script reports no drift', () => {

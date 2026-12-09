@@ -4,13 +4,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { withGeneratedPages } = require('./helpers/municipal-pages');
 
 const root = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
 const OFFICIAL_HOURS = 'Monday–Saturday · By Appointment Only';
 
-const COMMERCIAL_PAGES = [
+const COMMERCIAL_PAGES = withGeneratedPages([
   'index.html',
   'new-jersey-hub.html',
   'bergen-county-hub.html',
@@ -63,7 +64,7 @@ const COMMERCIAL_PAGES = [
   'terms-conditions.html',
   'template-city.html',
   'assets/partials/specialty-public-footer.html',
-];
+]);
 
 const STRUCTURED_DATA_PAGES = [
   'index.html',

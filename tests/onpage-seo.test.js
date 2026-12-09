@@ -2,11 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { withGeneratedPages } = require('./helpers/municipal-pages');
 
 const root = path.resolve(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 
-const CITY_PAGES = [
+const CITY_PAGES = withGeneratedPages([
   'palisades-park-mobile-detailing.html',
   'fort-lee-mobile-detailing.html',
   'paramus-mobile-detailing.html',
@@ -29,7 +30,7 @@ const CITY_PAGES = [
   'wayne-mobile-detailing.html',
   'bloomfield-mobile-detailing.html',
   'alpine-mobile-detailing.html',
-];
+]);
 
 function jsonLdBlocks(html) {
   const blocks = [];

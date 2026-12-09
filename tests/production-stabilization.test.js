@@ -112,7 +112,7 @@ test('fleet-services.html is quote-only (no public unit pricing or fleet booking
 
 test('sitemap lists canonical public routes and excludes admin/customer portals', () => {
   const urls = extractSitemapUrls();
-  assert.equal(urls.length, 52); // 41 + 11 municipal pages (registry wave 1)
+  assert.equal(urls.length, 73); // 41 + 11 (registry wave 1) + 21 (wave 2) municipal pages
   assert.ok(urls.includes('https://cardetail1.com/'));
   for (const slug of [
     'boats-detailing',

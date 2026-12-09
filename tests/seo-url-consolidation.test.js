@@ -5,11 +5,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { PRICING } = require('../netlify/lib/booking-price-catalog');
+const { withGeneratedPages } = require('./helpers/municipal-pages');
 
 const root = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-const PUBLIC_STEMS = [
+const PUBLIC_STEMS = withGeneratedPages([
   'boats-detailing',
   'rv-detailing',
   'powersports-detailing',
@@ -60,9 +61,9 @@ const PUBLIC_STEMS = [
   'reviews',
   'terms-conditions',
   'privacy-policy',
-];
+], 'stem');
 
-const CITY_PAGES = [
+const CITY_PAGES = withGeneratedPages([
   'palisades-park-mobile-detailing.html',
   'fort-lee-mobile-detailing.html',
   'paramus-mobile-detailing.html',
@@ -85,7 +86,7 @@ const CITY_PAGES = [
   'wayne-mobile-detailing.html',
   'bloomfield-mobile-detailing.html',
   'alpine-mobile-detailing.html',
-];
+]);
 
 const PRIVATE_PAGES = [
   'admin.html',
