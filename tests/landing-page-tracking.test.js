@@ -27,6 +27,17 @@ const BERGEN_CITY_PAGES = [
   'franklin-lakes-mobile-detailing.html',
   'mahwah-mobile-detailing.html',
   'tenafly-mobile-detailing.html',
+  'north-bergen-mobile-detailing.html',
+  'west-new-york-mobile-detailing.html',
+  'union-city-mobile-detailing.html',
+  'hoboken-mobile-detailing.html',
+  'jersey-city-mobile-detailing.html',
+  'bayonne-mobile-detailing.html',
+  'passaic-mobile-detailing.html',
+  'clifton-mobile-detailing.html',
+  'wayne-mobile-detailing.html',
+  'bloomfield-mobile-detailing.html',
+  'alpine-mobile-detailing.html',
 ];
 const LANDING_PAGES = [...BERGEN_CITY_PAGES, 'ceramic-coating.html', 'reviews.html'];
 const TRACKING = ['assets/consent-manager.js', 'assets/revenue-events.js', 'assets/revops-init.js'];
@@ -52,9 +63,9 @@ for (const file of LANDING_PAGES) {
 }
 
 test('the Bergen city generator emits the tracking scripts (pages do not drift)', () => {
-  const src = read('scripts/generate-bergen-city-pages.mjs');
+  const src = read('scripts/generate-municipal-pages.mjs');
   TRACKING.forEach((s) => assert.match(src, new RegExp(`<script src="${s.replace(/[.]/g, '\\.')}"></script>`)));
-  execFileSync(process.execPath, [path.join(root, 'scripts/generate-bergen-city-pages.mjs'), '--check'], { cwd: root, stdio: 'pipe' });
+  execFileSync(process.execPath, [path.join(root, 'scripts/generate-municipal-pages.mjs'), '--check'], { cwd: root, stdio: 'pipe' });
 });
 
 test('Google Ads stays production-host only, so previews never fire it', () => {

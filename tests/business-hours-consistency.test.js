@@ -34,6 +34,17 @@ const COMMERCIAL_PAGES = [
   'franklin-lakes-mobile-detailing.html',
   'mahwah-mobile-detailing.html',
   'tenafly-mobile-detailing.html',
+  'north-bergen-mobile-detailing.html',
+  'west-new-york-mobile-detailing.html',
+  'union-city-mobile-detailing.html',
+  'hoboken-mobile-detailing.html',
+  'jersey-city-mobile-detailing.html',
+  'bayonne-mobile-detailing.html',
+  'passaic-mobile-detailing.html',
+  'clifton-mobile-detailing.html',
+  'wayne-mobile-detailing.html',
+  'bloomfield-mobile-detailing.html',
+  'alpine-mobile-detailing.html',
   'boats-detailing.html',
   'rv-detailing.html',
   'powersports-detailing.html',
@@ -129,7 +140,7 @@ test('LocalBusiness structured data does not invent fixed opening intervals', ()
 // whenever index.html loses its schema markers).
 const SEO_GENERATORS = [
   'scripts/apply-onpage-seo.mjs',
-  'scripts/generate-bergen-city-pages.mjs',
+  'scripts/generate-municipal-pages.mjs',
   'scripts/patch-hub-seo-audit.mjs',
 ];
 const LEGACY_HOURS_ANY = /Mon(?:day)?[–-]Fri(?:day)?|8\s?AM[–-]5\s?PM|8:00[–-]17:00|opens:\s*'08:00'|closes:\s*'17:00'/i;
@@ -141,7 +152,7 @@ test('SEO maintenance generators cannot reintroduce legacy fixed hours', () => {
     assert.doesNotMatch(src, /openingHoursSpecification\s*:|openingHours\s*:/, `${file} still emits opening hours schema`);
   }
   assert.match(read('scripts/apply-onpage-seo.mjs'), new RegExp(`- Hours: ${OFFICIAL_HOURS}`));
-  assert.match(read('scripts/generate-bergen-city-pages.mjs'), new RegExp(OFFICIAL_HOURS));
+  assert.match(read('scripts/generate-municipal-pages.mjs'), new RegExp(OFFICIAL_HOURS));
 });
 
 test('llms.txt publishes the official appointment-only hours', () => {

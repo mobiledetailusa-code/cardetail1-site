@@ -21,7 +21,8 @@ const LEGACY_CITIES = ['newark-mobile-detailing.html', 'trenton-mobile-detailing
 const STATE_HUBS = ['new-jersey-hub.html', 'ny-metro-hub.html', 'connecticut-hub.html', 'pennsylvania-hub.html'];
 const FULL_CLONES = [...LEGACY_HUBS, ...LEGACY_CITIES, ...STATE_HUBS, 'template-city.html'];
 const COUNTY_HUBS = ['union-county-hub.html', 'morris-county-hub.html', 'rockland-county-hub.html', 'fairfield-county-hub.html'];
-const BERGEN_CITIES = ['palisades-park', 'fort-lee', 'paramus', 'hackensack', 'englewood', 'teaneck', 'ridgewood', 'edgewater', 'franklin-lakes', 'mahwah', 'tenafly']
+const BERGEN_CITIES = ['palisades-park', 'fort-lee', 'paramus', 'hackensack', 'englewood', 'teaneck', 'ridgewood', 'edgewater', 'franklin-lakes', 'mahwah', 'tenafly',
+  'north-bergen', 'west-new-york', 'union-city', 'hoboken', 'jersey-city', 'bayonne', 'passaic', 'clifton', 'wayne', 'bloomfield', 'alpine']
   .map((c) => `${c}-mobile-detailing.html`);
 
 test('alignment script reports no drift', () => {
@@ -217,7 +218,7 @@ test('$335 car package uses the catalog name everywhere public; pop-up not loade
 });
 
 test('Bergen generator: prices from the canonical catalog, index.html mirror in parity, pages in sync', () => {
-  const out = execFileSync(process.execPath, [path.join(root, 'scripts/generate-bergen-city-pages.mjs'), '--check', '--parity'], { cwd: root, encoding: 'utf8' });
+  const out = execFileSync(process.execPath, [path.join(root, 'scripts/generate-municipal-pages.mjs'), '--check', '--parity'], { cwd: root, encoding: 'utf8' });
   const { PRICING } = require('../netlify/lib/booking-price-catalog');
   const lines = out.split('\n').filter((l) => l.startsWith('parity '));
   assert.ok(lines.length >= 15, 'generator should report the price keys it used');
@@ -229,9 +230,12 @@ test('Bergen generator: prices from the canonical catalog, index.html mirror in 
         : PRICING.cars.tiers[p[1]][p[0]];
     assert.equal(Number(val), canon, `${key} must equal booking-price-catalog`);
   }
-  const src = read('scripts/generate-bergen-city-pages.mjs');
+  const src = read('scripts/generate-municipal-pages.mjs');
   assert.match(src, /require\(path\.join\(root, 'netlify\/lib\/booking-price-catalog\.js'\)\)/);
   assert.doesNotMatch(src, /\b(?:price|interior|full|refresh):\s*\d{2,4}\b/, 'generator must not carry its own price table');
+  // Town copy and the geographic registry: prices only as {{tokens}}; the registry holds no money or geometry.
+  assert.doesNotMatch(read('data/geo/municipal-pages.json'), /\$\d{3}/, 'municipal copy must use {{price}} tokens');
+  assert.doesNotMatch(read('data/geo/municipal-registry.json'), /"(?:price|prices|fee|travelFee|lat|lng|lon|miles)"\s*:/, 'registry holds no prices, fees, coordinates or distances');
 });
 
 test('specialty booking bridge accepts only its own frame, same origin, two known messages', () => {

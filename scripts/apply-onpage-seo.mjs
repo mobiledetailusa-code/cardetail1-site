@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * One-shot on-page SEO patches for existing public HTML.
- * Idempotent where practical. Run after generate-bergen-city-pages.mjs
+ * Idempotent where practical. Run after generate-municipal-pages.mjs
  */
 import fs from 'node:fs';
 import path from 'node:path';

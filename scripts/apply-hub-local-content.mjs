@@ -66,7 +66,10 @@ function miles(zip) {
   const pt = Travel.zipCoordIndex().get(zip);
   return Math.round(haversine(PALISADES_PARK, pt) * Travel.ROAD_FACTOR);
 }
-const town = (name, zip) => ({ name, zip });
+// Town names link to their page when data/geo/municipal-registry.json lists one as published.
+const REGISTRY = JSON.parse(fs.readFileSync(path.join(root, 'data/geo/municipal-registry.json'), 'utf8'));
+const PAGE_BY_NAME = new Map(REGISTRY.municipalities.filter((m) => m.status === 'published').map((m) => [m.name, m.path]));
+const town = (name, zip) => (PAGE_BY_NAME.has(name) ? { name, zip, href: PAGE_BY_NAME.get(name) } : { name, zip });
 function range(towns) {
   const m = towns.map((t) => miles(t.zip));
   const lo = Math.min(...m); const hi = Math.max(...m);
@@ -87,7 +90,7 @@ const HUBS = {
     ],
     groups: [
       { label: 'North Hudson', towns: [town('North Bergen', '07047'), town('West New York', '07093'), town('Guttenberg', '07093'), town('Union City', '07087'), town('Weehawken', '07086')] },
-      { label: 'Hoboken and Jersey City', towns: [town('Hoboken', '07030'), town('Jersey City Heights and Journal Square', '07306'), town('Downtown Jersey City', '07302')] },
+      { label: 'Hoboken and Jersey City', towns: [town('Hoboken', '07030'), town('Jersey City', '07306'), town('Downtown Jersey City', '07302')] },
       { label: 'Meadowlands and West Hudson', towns: [town('Secaucus', '07094'), town('Kearny', '07032'), town('Harrison', '07029')] },
       { label: 'South Hudson', towns: [town('Bayonne', '07002')] },
     ],
@@ -179,7 +182,7 @@ const HUBS = {
     h2: 'Bergen County town questions',
     faq: [
       ['My town has no page. Do you still come?',
-        'Yes. Every Bergen County town is in our area, including Alpine, Cresskill, Closter, Old Tappan, Wyckoff, Ramsey and Saddle River. The pages above cover the towns we are asked about most; packages and prices are the same everywhere in the county.'],
+        'Yes. Every Bergen County town is in our area, including Cresskill, Closter, Demarest, Old Tappan, Wyckoff, Ramsey and Saddle River. The pages above cover the towns we are asked about most; packages and prices are the same everywhere in the county.'],
       ['How far is my Bergen County town from you?',
         `We are based in Palisades Park. Fort Lee is ${range([town('', '07024')])} estimated road miles away, Hackensack ${range([town('', '07601')])}, Ridgewood ${range([town('', '07450')])} and Mahwah ${range([town('', '07430')])}. A standard job anywhere in the county has no mileage fee.`],
       ['How do I book mobile detailing in Bergen County?',
