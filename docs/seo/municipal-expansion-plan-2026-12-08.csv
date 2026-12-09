@@ -9,8 +9,8 @@ Englewood,Bergen,NJ,07631,4,0-25,true,0,0,no mileage fee,29308,0,true,existing p
 Teaneck,Bergen,NJ,07666,4,0-25,true,0,0,no mileage fee,41246,9,true,existing page: improve,
 Englewood Cliffs,Bergen,NJ,07632,5,0-25,true,0,0,no mileage fee,5342,0,false,Phase 1 (0-25 mi),P2
 Hackensack,Bergen,NJ,07601,5,0-25,true,0,0,no mileage fee,46030,99,true,existing page: improve,
-North Bergen,Hudson,NJ,07047,5,0-25,true,0,0,no mileage fee,63361,0,false,Phase 1 (0-25 mi),P1
-West New York,Hudson,NJ,07093,5,0-25,true,0,0,no mileage fee,64929,0,false,Phase 1 (0-25 mi),P1
+North Bergen,Hudson,NJ,07047,5,0-25,true,0,0,no mileage fee,63361,0,true,existing page: improve,
+West New York,Hudson,NJ,07093,5,0-25,true,0,0,no mileage fee,64929,0,true,existing page: improve,
 Lodi,Bergen,NJ,07644,6,0-25,true,0,0,no mileage fee,26206,0,false,Phase 1 (0-25 mi),P2
 Manhattan (Upper West Side),New York,NY,10024,6,0-25,true,35,35,bridge surcharge 35,62250,0,false,Phase 1 (0-25 mi),P1
 Bergenfield,Bergen,NJ,07621,7,0-25,true,0,0,no mileage fee,28321,0,false,Phase 1 (0-25 mi),P2
@@ -19,23 +19,23 @@ Riverdale (Bronx),Bronx,NY,10471,7,0-25,true,35,35,bridge surcharge 35,25121,0,f
 Rutherford,Bergen,NJ,07070,7,0-25,true,0,0,no mileage fee,18834,0,false,Phase 1 (0-25 mi),P2
 Secaucus,Hudson,NJ,07094,7,0-25,true,0,0,no mileage fee,22181,0,false,Phase 1 (0-25 mi),P2
 Tenafly,Bergen,NJ,07670,7,0-25,true,0,0,no mileage fee,15409,0,true,existing page: improve,
-Union City,Hudson,NJ,07087,7,0-25,true,0,0,no mileage fee,68611,0,false,Phase 1 (0-25 mi),P1
+Union City,Hudson,NJ,07087,7,0-25,true,0,0,no mileage fee,68611,0,true,existing page: improve,
 Weehawken,Hudson,NJ,07086,7,0-25,true,0,0,no mileage fee,17197,0,false,Phase 1 (0-25 mi),P2
 Cresskill,Bergen,NJ,07626,8,0-25,true,0,0,no mileage fee,9155,0,false,Phase 1 (0-25 mi),P2
-Hoboken,Hudson,NJ,07030,9,0-25,true,0,0,no mileage fee,60456,7,false,Phase 1 (0-25 mi),P1
+Hoboken,Hudson,NJ,07030,9,0-25,true,0,0,no mileage fee,60456,7,true,existing page: improve,
 Lyndhurst,Bergen,NJ,07071,9,0-25,true,0,0,no mileage fee,22519,0,false,Phase 1 (0-25 mi),P2
-Passaic,Passaic,NJ,07055,9,0-25,true,0,0,no mileage fee,70518,0,false,Phase 1 (0-25 mi),P1
-Clifton,Passaic,NJ,07011,10,0-25,true,0,0,no mileage fee,41691,5,false,Phase 1 (0-25 mi),P1
+Passaic,Passaic,NJ,07055,9,0-25,true,0,0,no mileage fee,70518,0,true,existing page: improve,
+Clifton,Passaic,NJ,07011,10,0-25,true,0,0,no mileage fee,41691,5,true,existing page: improve,
 Oradell,Bergen,NJ,07649,10,0-25,true,0,0,no mileage fee,8244,0,false,Phase 1 (0-25 mi),P2
 Paramus,Bergen,NJ,07652,10,0-25,true,0,0,no mileage fee,26698,62,true,existing page: improve,
 Closter,Bergen,NJ,07624,11,0-25,true,0,0,no mileage fee,8594,0,false,Phase 1 (0-25 mi),P2
 Fair Lawn,Bergen,NJ,07410,11,0-25,true,0,0,no mileage fee,34927,0,false,Phase 1 (0-25 mi),P2
-Jersey City,Hudson,NJ,07306,11,0-25,true,0,0,no mileage fee,55342,11,false,Phase 1 (0-25 mi),P1
+Jersey City,Hudson,NJ,07306,11,0-25,true,0,0,no mileage fee,55342,11,true,existing page: improve,
 Nutley,Essex,NJ,07110,11,0-25,true,0,0,no mileage fee,30149,0,false,Phase 1 (0-25 mi),P2
-Alpine,Bergen,NJ,07620,12,0-25,true,0,0,no mileage fee,1762,51,false,Phase 1 (0-25 mi),P1
+Alpine,Bergen,NJ,07620,12,0-25,true,0,0,no mileage fee,1762,51,true,existing page: improve,
 Kearny,Hudson,NJ,07032,12,0-25,true,0,0,no mileage fee,41999,0,false,Phase 1 (0-25 mi),P2
 Yonkers,Westchester,NY,10701,12,0-25,true,0,0,no mileage fee,68704,0,false,Phase 1 (0-25 mi),P1
-Bloomfield,Essex,NJ,07003,13,0-25,true,0,0,no mileage fee,52955,0,false,Phase 1 (0-25 mi),P1
+Bloomfield,Essex,NJ,07003,13,0-25,true,0,0,no mileage fee,52955,0,true,existing page: improve,
 Glen Rock,Bergen,NJ,07452,13,0-25,true,0,0,no mileage fee,12133,0,false,Phase 1 (0-25 mi),P2
 Paterson,Passaic,NJ,07501,13,0-25,true,0,0,no mileage fee,37918,0,false,Phase 1 (0-25 mi),P2
 Little Falls,Passaic,NJ,07424,14,0-25,true,0,0,no mileage fee,26776,0,false,Phase 1 (0-25 mi),P2
@@ -44,8 +44,8 @@ Westwood,Bergen,NJ,07675,14,0-25,true,0,0,no mileage fee,27079,0,false,Phase 1 (
 Montclair,Essex,NJ,07042,15,0-25,true,0,0,no mileage fee,27384,0,false,Phase 1 (0-25 mi),P2
 Newark,Essex,NJ,07102,15,0-25,true,0,0,no mileage fee,15047,90,true,existing page: improve,
 Wyckoff,Bergen,NJ,07481,17,0-25,true,0,0,no mileage fee,16602,0,false,Phase 1 (0-25 mi),P2
-Bayonne,Hudson,NJ,07002,18,0-25,true,0,0,no mileage fee,71686,0,false,Phase 1 (0-25 mi),P1
-Wayne,Passaic,NJ,07470,18,0-25,true,0,0,no mileage fee,55284,13,false,Phase 1 (0-25 mi),P1
+Bayonne,Hudson,NJ,07002,18,0-25,true,0,0,no mileage fee,71686,0,true,existing page: improve,
+Wayne,Passaic,NJ,07470,18,0-25,true,0,0,no mileage fee,55284,13,true,existing page: improve,
 West Orange,Essex,NJ,07052,18,0-25,true,0,0,no mileage fee,48867,0,false,Phase 1 (0-25 mi),P2
 Elizabeth,Union,NJ,07201,19,0-25,true,0,0,no mileage fee,29390,0,false,Phase 1 (0-25 mi),P2
 Franklin Lakes,Bergen,NJ,07417,19,0-25,true,0,0,no mileage fee,11086,7,true,existing page: improve,

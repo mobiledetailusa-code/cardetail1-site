@@ -1,0 +1,711 @@
+{
+  "$comment": "Geographic publishing registry: which municipal URLs exist, are planned or are deferred. Holds no prices, fees, coordinates or booking rules: those come from netlify/lib (booking-price-catalog, travel-fee, auto-confirm-geography) at generation time. Page copy for template \"municipal\" lives in data/geo/municipal-pages.json. Checked by tests/geo-registry.test.js.",
+  "origin": "census_07650_palisades_park",
+  "statuses": {
+    "published": "Live URL (generated or legacy).",
+    "candidate": "Eligible for a later wave; no page yet.",
+    "deferred": "Not to be built until the stated reason is resolved."
+  },
+  "counties": {
+    "bergen": {
+      "name": "Bergen",
+      "state": "NJ",
+      "hub": "/bergen-county-hub"
+    },
+    "hudson": {
+      "name": "Hudson",
+      "state": "NJ",
+      "hub": "/hudson-county-hub"
+    },
+    "passaic": {
+      "name": "Passaic",
+      "state": "NJ",
+      "hub": "/passaic-county-hub"
+    },
+    "essex": {
+      "name": "Essex",
+      "state": "NJ",
+      "hub": "/essex-county-hub"
+    },
+    "union": {
+      "name": "Union",
+      "state": "NJ",
+      "hub": "/union-county-hub"
+    },
+    "morris": {
+      "name": "Morris",
+      "state": "NJ",
+      "hub": "/morris-county-hub"
+    },
+    "mercer": {
+      "name": "Mercer",
+      "state": "NJ",
+      "hub": null
+    },
+    "rockland": {
+      "name": "Rockland",
+      "state": "NY",
+      "hub": "/rockland-county-hub"
+    },
+    "westchester": {
+      "name": "Westchester",
+      "state": "NY",
+      "hub": null
+    },
+    "fairfield": {
+      "name": "Fairfield",
+      "state": "CT",
+      "hub": "/fairfield-county-hub"
+    },
+    "nassau": {
+      "name": "Nassau",
+      "state": "NY",
+      "hub": null
+    },
+    "new-york": {
+      "name": "New York",
+      "state": "NY",
+      "hub": null
+    },
+    "bronx": {
+      "name": "Bronx",
+      "state": "NY",
+      "hub": null
+    }
+  },
+  "municipalities": [
+    {
+      "key": "palisades-park",
+      "name": "Palisades Park",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07650",
+      "path": "/palisades-park-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "fort-lee",
+      "name": "Fort Lee",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07024",
+      "path": "/fort-lee-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "paramus",
+      "name": "Paramus",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07652",
+      "path": "/paramus-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "hackensack",
+      "name": "Hackensack",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07601",
+      "path": "/hackensack-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "englewood",
+      "name": "Englewood",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07631",
+      "path": "/englewood-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "teaneck",
+      "name": "Teaneck",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07666",
+      "path": "/teaneck-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "ridgewood",
+      "name": "Ridgewood",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07450",
+      "path": "/ridgewood-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "edgewater",
+      "name": "Edgewater",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07020",
+      "path": "/edgewater-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "franklin-lakes",
+      "name": "Franklin Lakes",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07417",
+      "path": "/franklin-lakes-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "mahwah",
+      "name": "Mahwah",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07430",
+      "path": "/mahwah-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "tenafly",
+      "name": "Tenafly",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07670",
+      "path": "/tenafly-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "newark",
+      "name": "Newark",
+      "county": "essex",
+      "state": "NJ",
+      "zip": "07102",
+      "path": "/newark-mobile-detailing",
+      "template": "legacy-clone",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "trenton",
+      "name": "Trenton",
+      "county": "mercer",
+      "state": "NJ",
+      "zip": "08608",
+      "path": "/trenton-mobile-detailing",
+      "template": "legacy-clone",
+      "status": "published",
+      "wave": 0
+    },
+    {
+      "key": "westchester",
+      "name": "Westchester County",
+      "county": "westchester",
+      "state": "NY",
+      "zip": "10601",
+      "path": "/westchester-mobile-detailing",
+      "template": "legacy-clone",
+      "status": "published",
+      "wave": 0,
+      "reason": "County-level legacy page (not a municipality); kept as is.",
+      "kind": "region"
+    },
+    {
+      "key": "north-bergen",
+      "name": "North Bergen",
+      "county": "hudson",
+      "state": "NJ",
+      "zip": "07047",
+      "path": "/north-bergen-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 1
+    },
+    {
+      "key": "west-new-york",
+      "name": "West New York",
+      "county": "hudson",
+      "state": "NJ",
+      "zip": "07093",
+      "path": "/west-new-york-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 1
+    },
+    {
+      "key": "union-city",
+      "name": "Union City",
+      "county": "hudson",
+      "state": "NJ",
+      "zip": "07087",
+      "path": "/union-city-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 1
+    },
+    {
+      "key": "hoboken",
+      "name": "Hoboken",
+      "county": "hudson",
+      "state": "NJ",
+      "zip": "07030",
+      "path": "/hoboken-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 1
+    },
+    {
+      "key": "jersey-city",
+      "name": "Jersey City",
+      "county": "hudson",
+      "state": "NJ",
+      "zip": "07306",
+      "path": "/jersey-city-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 1
+    },
+    {
+      "key": "bayonne",
+      "name": "Bayonne",
+      "county": "hudson",
+      "state": "NJ",
+      "zip": "07002",
+      "path": "/bayonne-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 1
+    },
+    {
+      "key": "passaic",
+      "name": "Passaic",
+      "county": "passaic",
+      "state": "NJ",
+      "zip": "07055",
+      "path": "/passaic-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 1
+    },
+    {
+      "key": "clifton",
+      "name": "Clifton",
+      "county": "passaic",
+      "state": "NJ",
+      "zip": "07011",
+      "path": "/clifton-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 1
+    },
+    {
+      "key": "wayne",
+      "name": "Wayne",
+      "county": "passaic",
+      "state": "NJ",
+      "zip": "07470",
+      "path": "/wayne-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 1
+    },
+    {
+      "key": "bloomfield",
+      "name": "Bloomfield",
+      "county": "essex",
+      "state": "NJ",
+      "zip": "07003",
+      "path": "/bloomfield-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 1
+    },
+    {
+      "key": "alpine",
+      "name": "Alpine",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07620",
+      "path": "/alpine-mobile-detailing",
+      "template": "municipal",
+      "status": "published",
+      "wave": 1
+    },
+    {
+      "key": "cliffside-park",
+      "name": "Cliffside Park",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07010",
+      "path": "/cliffside-park-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "leonia",
+      "name": "Leonia",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07605",
+      "path": "/leonia-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "ridgefield",
+      "name": "Ridgefield",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07657",
+      "path": "/ridgefield-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "englewood-cliffs",
+      "name": "Englewood Cliffs",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07632",
+      "path": "/englewood-cliffs-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "lodi",
+      "name": "Lodi",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07644",
+      "path": "/lodi-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "bergenfield",
+      "name": "Bergenfield",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07621",
+      "path": "/bergenfield-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "river-edge",
+      "name": "River Edge",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07661",
+      "path": "/river-edge-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "rutherford",
+      "name": "Rutherford",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07070",
+      "path": "/rutherford-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "cresskill",
+      "name": "Cresskill",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07626",
+      "path": "/cresskill-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "lyndhurst",
+      "name": "Lyndhurst",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07071",
+      "path": "/lyndhurst-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "oradell",
+      "name": "Oradell",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07649",
+      "path": "/oradell-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "closter",
+      "name": "Closter",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07624",
+      "path": "/closter-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "fair-lawn",
+      "name": "Fair Lawn",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07410",
+      "path": "/fair-lawn-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "glen-rock",
+      "name": "Glen Rock",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07452",
+      "path": "/glen-rock-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "westwood",
+      "name": "Westwood",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07675",
+      "path": "/westwood-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "wyckoff",
+      "name": "Wyckoff",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07481",
+      "path": "/wyckoff-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "ramsey",
+      "name": "Ramsey",
+      "county": "bergen",
+      "state": "NJ",
+      "zip": "07446",
+      "path": "/ramsey-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "secaucus",
+      "name": "Secaucus",
+      "county": "hudson",
+      "state": "NJ",
+      "zip": "07094",
+      "path": "/secaucus-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "weehawken",
+      "name": "Weehawken",
+      "county": "hudson",
+      "state": "NJ",
+      "zip": "07086",
+      "path": "/weehawken-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "kearny",
+      "name": "Kearny",
+      "county": "hudson",
+      "state": "NJ",
+      "zip": "07032",
+      "path": "/kearny-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "paterson",
+      "name": "Paterson",
+      "county": "passaic",
+      "state": "NJ",
+      "zip": "07501",
+      "path": "/paterson-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "little-falls",
+      "name": "Little Falls",
+      "county": "passaic",
+      "state": "NJ",
+      "zip": "07424",
+      "path": "/little-falls-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "west-milford",
+      "name": "West Milford",
+      "county": "passaic",
+      "state": "NJ",
+      "zip": "07480",
+      "path": "/west-milford-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "nutley",
+      "name": "Nutley",
+      "county": "essex",
+      "state": "NJ",
+      "zip": "07110",
+      "path": "/nutley-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "montclair",
+      "name": "Montclair",
+      "county": "essex",
+      "state": "NJ",
+      "zip": "07042",
+      "path": "/montclair-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "west-orange",
+      "name": "West Orange",
+      "county": "essex",
+      "state": "NJ",
+      "zip": "07052",
+      "path": "/west-orange-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "livingston",
+      "name": "Livingston",
+      "county": "essex",
+      "state": "NJ",
+      "zip": "07039",
+      "path": "/livingston-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "millburn",
+      "name": "Millburn",
+      "county": "essex",
+      "state": "NJ",
+      "zip": "07041",
+      "path": "/millburn-mobile-detailing",
+      "template": "municipal",
+      "status": "candidate",
+      "wave": 2
+    },
+    {
+      "key": "hempstead",
+      "name": "Hempstead",
+      "county": "nassau",
+      "state": "NY",
+      "zip": "11550",
+      "path": "/hempstead-mobile-detailing",
+      "template": "municipal",
+      "status": "deferred",
+      "wave": null,
+      "reason": "Pricing unresolved: ZIP3 115 prices at $0 with no bridge surcharge; owner confirmation pending (2026-12-08 review)."
+    },
+    {
+      "key": "manhattan",
+      "name": "Manhattan (Upper West Side)",
+      "county": "new-york",
+      "state": "NY",
+      "zip": "10024",
+      "path": "/manhattan-mobile-detailing",
+      "template": "municipal",
+      "status": "deferred",
+      "wave": null,
+      "reason": "New York City: $35 cross-Hudson surcharge and manual confirmation only; outside the wave-1 NJ counties."
+    },
+    {
+      "key": "riverdale",
+      "name": "Riverdale (Bronx)",
+      "county": "bronx",
+      "state": "NY",
+      "zip": "10471",
+      "path": "/riverdale-mobile-detailing",
+      "template": "municipal",
+      "status": "deferred",
+      "wave": null,
+      "reason": "New York City: $35 cross-Hudson surcharge and manual confirmation only; outside the wave-1 NJ counties."
+    },
+    {
+      "key": "yonkers",
+      "name": "Yonkers",
+      "county": "westchester",
+      "state": "NY",
+      "zip": "10701",
+      "path": "/yonkers-mobile-detailing",
+      "template": "municipal",
+      "status": "deferred",
+      "wave": null,
+      "reason": "New York: manual confirmation only (geography policy is NJ-only); outside the wave-1 NJ counties."
+    }
+  ]
+}

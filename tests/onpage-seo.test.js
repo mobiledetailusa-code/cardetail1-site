@@ -18,6 +18,17 @@ const CITY_PAGES = [
   'franklin-lakes-mobile-detailing.html',
   'mahwah-mobile-detailing.html',
   'tenafly-mobile-detailing.html',
+  'north-bergen-mobile-detailing.html',
+  'west-new-york-mobile-detailing.html',
+  'union-city-mobile-detailing.html',
+  'hoboken-mobile-detailing.html',
+  'jersey-city-mobile-detailing.html',
+  'bayonne-mobile-detailing.html',
+  'passaic-mobile-detailing.html',
+  'clifton-mobile-detailing.html',
+  'wayne-mobile-detailing.html',
+  'bloomfield-mobile-detailing.html',
+  'alpine-mobile-detailing.html',
 ];
 
 function jsonLdBlocks(html) {
@@ -63,7 +74,7 @@ test('JSON-LD and its generators use supported Schema.org business types', () =>
     .filter((file) => file.endsWith('.html'))
     .concat([
       'scripts/apply-onpage-seo.mjs',
-      'scripts/generate-bergen-city-pages.mjs',
+      'scripts/generate-municipal-pages.mjs',
     ]);
 
   for (const source of sources) {
@@ -155,15 +166,20 @@ test('homepage preloads LCP hero image', () => {
   assert.doesNotMatch(index, /homepage-hero-source\.png/);
 });
 
-test('homepage and Bergen hub link to dedicated city pages', () => {
+test('homepage and county hubs link to dedicated city pages', () => {
+  // The homepage keeps its original Bergen town list (registry wave 0); every town
+  // page is linked from its own county hub (data/geo/municipal-registry.json).
   const index = read('index.html');
-  const bergen = read('bergen-county-hub.html');
+  const registry = JSON.parse(read('data/geo/municipal-registry.json'));
   for (const page of CITY_PAGES) {
     const stem = page.replace(/\.html$/, '');
-    assert.match(index, new RegExp(`/${stem}`));
-    assert.match(bergen, new RegExp(`/${stem}`));
+    const entry = registry.municipalities.find((m) => m.path === `/${stem}`);
+    assert.ok(entry, `${stem} is in the registry`);
+    const hub = read(`${registry.counties[entry.county].hub.slice(1)}.html`);
+    if (entry.wave === 0) assert.match(index, new RegExp(`/${stem}`));
+    assert.match(hub, new RegExp(`/${stem}`));
     assert.doesNotMatch(index, new RegExp(`${stem}\\.html`));
-    assert.doesNotMatch(bergen, new RegExp(`${stem}\\.html`));
+    assert.doesNotMatch(hub, new RegExp(`${stem}\\.html`));
   }
 });
 

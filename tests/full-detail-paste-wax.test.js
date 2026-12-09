@@ -39,6 +39,7 @@ const CARD_PAGES = [
   'fairfield-county-hub.html', 'morris-county-hub.html', 'rockland-county-hub.html', 'union-county-hub.html',
   'edgewater-mobile-detailing.html', 'englewood-mobile-detailing.html', 'fort-lee-mobile-detailing.html',
   'franklin-lakes-mobile-detailing.html', 'mahwah-mobile-detailing.html', 'tenafly-mobile-detailing.html',
+  'north-bergen-mobile-detailing.html', 'west-new-york-mobile-detailing.html', 'union-city-mobile-detailing.html', 'hoboken-mobile-detailing.html', 'jersey-city-mobile-detailing.html', 'bayonne-mobile-detailing.html', 'passaic-mobile-detailing.html', 'clifton-mobile-detailing.html', 'wayne-mobile-detailing.html', 'bloomfield-mobile-detailing.html', 'alpine-mobile-detailing.html',
   'hackensack-mobile-detailing.html', 'palisades-park-mobile-detailing.html', 'paramus-mobile-detailing.html',
   'ridgewood-mobile-detailing.html', 'teaneck-mobile-detailing.html',
 ];
@@ -81,7 +82,8 @@ test('Premium Full Detail cards use the approved description and no stale wordin
     assert.ok(html.includes(D) || html.includes(D.charAt(0).toLowerCase() + D.slice(1)), `${file} approved description`);
     assert.doesNotMatch(html, /light paint cleaning/i, file);
   }
-  const generator = read('scripts/generate-bergen-city-pages.mjs');
+  // The municipal generator and its reviewed copy (data/geo/municipal-pages.json).
+  const generator = read('scripts/generate-municipal-pages.mjs') + read('data/geo/municipal-pages.json');
   assert.doesNotMatch(generator, /light paint cleaning|spray sealant/i);
   assert.match(generator, /hand-applied premium paste wax/);
 });

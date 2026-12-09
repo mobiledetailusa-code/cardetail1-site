@@ -124,4 +124,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { transform, DEFAULT_PAGES, BODY_ANCHOR, RUNTIME_FIRST };
+module.exports = { transform, DEFAULT_PAGES, BODY_ANCHOR, RUNTIME_FIRST, SELF_HOSTED_FONTS };

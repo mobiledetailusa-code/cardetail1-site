@@ -75,7 +75,12 @@ const LANDING_PATHS = Object.freeze(new Set([
   '/palisades-park-mobile-detailing', '/fort-lee-mobile-detailing', '/paramus-mobile-detailing',
   '/hackensack-mobile-detailing', '/englewood-mobile-detailing', '/teaneck-mobile-detailing',
   '/ridgewood-mobile-detailing', '/edgewater-mobile-detailing', '/franklin-lakes-mobile-detailing',
-  '/mahwah-mobile-detailing', '/tenafly-mobile-detailing', '/newark-mobile-detailing', '/trenton-mobile-detailing',
+  '/mahwah-mobile-detailing', '/tenafly-mobile-detailing',
+  '/north-bergen-mobile-detailing', '/west-new-york-mobile-detailing', '/union-city-mobile-detailing',
+  '/hoboken-mobile-detailing', '/jersey-city-mobile-detailing', '/bayonne-mobile-detailing',
+  '/passaic-mobile-detailing', '/clifton-mobile-detailing', '/wayne-mobile-detailing',
+  '/bloomfield-mobile-detailing', '/alpine-mobile-detailing',
+  '/newark-mobile-detailing', '/trenton-mobile-detailing',
   '/westchester-mobile-detailing', '/blog', '/detailing-vs-car-wash', '/how-often-to-detail',
   '/mobile-detailing-what-to-expect', '/reviews', '/terms-conditions', '/privacy-policy',
 ]));

@@ -60,7 +60,7 @@ function resolveHref(href) {
 
 test('sitemap reported count equals actual URL entries', () => {
   const urls = sitemapUrls();
-  assert.equal(urls.length, 41);
+  assert.equal(urls.length, 52); // 41 + 11 municipal pages (registry wave 1)
 });
 
 test('every sitemap route file exists on disk', () => {

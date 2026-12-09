@@ -210,11 +210,11 @@ test('"Neighbor-rated" is gone from every page and the template; neutral wording
 
 // ── city pages ────────────────────────────────────────────────────────────
 test('city pages show the same two Google quotes, sourced from the dataset', () => {
-  const src = read('scripts/generate-bergen-city-pages.mjs');
+  const src = read('scripts/generate-municipal-pages.mjs');
   assert.match(src, /CITY_REVIEW_IDS = \['g-john-daquila', 'g-gerard-baltazar'\]/);
   assert.doesNotMatch(src, /White BMW 760|Truly impressive work/, 'no second copy of the review text');
   const g = reviews.googleReviews();
-  for (const f of PUBLIC_PAGES.filter((p) => /^(palisades-park|fort-lee|paramus|hackensack|englewood|teaneck|ridgewood|edgewater|franklin-lakes|mahwah|tenafly)-mobile-detailing\.html$/.test(p))) {
+  for (const f of PUBLIC_PAGES.filter((p) => /^(palisades-park|fort-lee|paramus|hackensack|englewood|teaneck|ridgewood|edgewater|franklin-lakes|mahwah|tenafly|north-bergen|west-new-york|union-city|hoboken|jersey-city|bayonne|passaic|clifton|wayne|bloomfield|alpine)-mobile-detailing\.html$/.test(p))) {
     const html = read(f);
     assert.equal((html.match(/<article class="city-review">/g) || []).length, 2, f);
     for (const id of ['g-john-daquila', 'g-gerard-baltazar']) {
@@ -223,7 +223,7 @@ test('city pages show the same two Google quotes, sourced from the dataset', () 
       assert.ok(html.includes(`${r.name} · Google review`), `${f}: ${id} name`);
     }
   }
-  execFileSync(process.execPath, [path.join(root, 'scripts/generate-bergen-city-pages.mjs'), '--check'], { stdio: 'pipe' });
+  execFileSync(process.execPath, [path.join(root, 'scripts/generate-municipal-pages.mjs'), '--check'], { stdio: 'pipe' });
 });
 
 // ── imports ───────────────────────────────────────────────────────────────

@@ -322,6 +322,61 @@
   status = 301
   force = true
 [[redirects]]
+  from = "/north-bergen-mobile-detailing.html"
+  to = "/north-bergen-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/west-new-york-mobile-detailing.html"
+  to = "/west-new-york-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/union-city-mobile-detailing.html"
+  to = "/union-city-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/hoboken-mobile-detailing.html"
+  to = "/hoboken-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/jersey-city-mobile-detailing.html"
+  to = "/jersey-city-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/bayonne-mobile-detailing.html"
+  to = "/bayonne-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/passaic-mobile-detailing.html"
+  to = "/passaic-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/clifton-mobile-detailing.html"
+  to = "/clifton-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/wayne-mobile-detailing.html"
+  to = "/wayne-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/bloomfield-mobile-detailing.html"
+  to = "/bloomfield-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
+  from = "/alpine-mobile-detailing.html"
+  to = "/alpine-mobile-detailing"
+  status = 301
+  force = true
+[[redirects]]
   from = "/newark-mobile-detailing.html"
   to = "/newark-mobile-detailing"
   status = 301

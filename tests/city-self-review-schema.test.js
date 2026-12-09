@@ -20,6 +20,17 @@ const CITY_PAGES = [
   'franklin-lakes-mobile-detailing.html',
   'mahwah-mobile-detailing.html',
   'tenafly-mobile-detailing.html',
+  'north-bergen-mobile-detailing.html',
+  'west-new-york-mobile-detailing.html',
+  'union-city-mobile-detailing.html',
+  'hoboken-mobile-detailing.html',
+  'jersey-city-mobile-detailing.html',
+  'bayonne-mobile-detailing.html',
+  'passaic-mobile-detailing.html',
+  'clifton-mobile-detailing.html',
+  'wayne-mobile-detailing.html',
+  'bloomfield-mobile-detailing.html',
+  'alpine-mobile-detailing.html',
 ];
 
 const LOCAL_TEMPLATES = ['template-city.html', 'bergen-county-hub.html'];

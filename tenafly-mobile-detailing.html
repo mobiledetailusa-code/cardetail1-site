@@ -8,7 +8,7 @@
 <link rel="canonical" href="https://cardetail1.com/tenafly-mobile-detailing">
 <meta name="geo.region" content="US-NJ">
 <meta name="geo.placename" content="Tenafly, Bergen County, New Jersey">
-<meta name="geo.position" content="40.9254;-73.9629">
+<meta name="geo.position" content="40.9183;-73.9505">
 <meta property="og:locale" content="en_US">
 <meta property="og:site_name" content="Cardetail1">
 <meta property="og:type" content="website">
@@ -173,7 +173,11 @@
       },
       "areaServed": {
         "@type": "City",
-        "name": "Tenafly, NJ"
+        "name": "Tenafly, NJ",
+        "containedInPlace": {
+          "@type": "AdministrativeArea",
+          "name": "Bergen County, NJ"
+        }
       },
       "url": "https://cardetail1.com/tenafly-mobile-detailing",
       "offers": [
@@ -267,9 +271,10 @@
   ]
 }
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<!-- Self-hosted fonts (SIL OFL 1.1, see scripts/apply-mobile-perf.cjs): no render-blocking third-party stylesheet. -->
+<link rel="preload" href="/assets/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/bebas-neue-latin.woff2" as="font" type="font/woff2" crossorigin>
+<style>@font-face{font-family:'Bebas Neue';font-style:normal;font-weight:400;font-display:swap;src:url(/assets/fonts/bebas-neue-latin-ext.woff2) format('woff2');unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}@font-face{font-family:'Bebas Neue';font-style:normal;font-weight:400;font-display:swap;src:url(/assets/fonts/bebas-neue-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}@font-face{font-family:'DM Sans';font-style:normal;font-weight:300 600;font-display:swap;src:url(/assets/fonts/dm-sans-latin-ext.woff2) format('woff2');unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}@font-face{font-family:'DM Sans';font-style:normal;font-weight:300 600;font-display:swap;src:url(/assets/fonts/dm-sans-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}</style>
 <link rel="stylesheet" href="assets/specialty-category.css">
 <link rel="stylesheet" href="assets/specialty-service-nav.css">
 <link rel="stylesheet" href="assets/specialty-public-footer.css">
@@ -308,7 +313,7 @@
 <header class="sp-hero">
   <div class="sp-eyebrow">Fully mobile · Tenafly, NJ 07670</div>
   <h1>Mobile Car Detailing in Tenafly, NJ</h1>
-  <p class="sp-hero-sub">We come to your driveway in Tenafly with water and power. Interior, full, and exterior packages priced from the same Bergen County catalog — no shop drop-off.</p>
+  <p class="sp-hero-sub">We come to where your car is parked in Tenafly, with our own water and power. Interior, full, and exterior packages priced from the same catalog as our homepage — no shop drop-off.</p>
   <form class="city-zip" action="/" method="get">
     <input type="hidden" name="book" value="cars">
     <label for="city-zip-07670">Check ZIP for local pricing</label>
@@ -324,7 +329,7 @@
 </header>
 <section class="sp-section" aria-label="Why this town">
   <div class="sp-trust">
-    <div class="sp-trust-item"><strong>Based in Bergen County</strong><span>Serving ZIP 07670</span></div>
+    <div class="sp-trust-item"><strong>Based in Bergen County</strong><span>Serving ZIP 07670 · about 7 road mi</span></div>
     <div class="sp-trust-item"><strong>We bring water &amp; power</strong><span>No hose hookup required</span></div>
     <div class="sp-trust-item"><strong>5+ Years Experience</strong><span>Owner-operated mobile detailing</span></div>
     <div class="sp-trust-item"><strong>$0 at request</strong><span>Pay after service</span></div>
@@ -402,7 +407,7 @@
 </section>
 <section class="sp-section">
   <div class="sp-sec-eye">Nearby</div>
-  <h2 class="sp-sec-title">Other Bergen County cities we serve</h2>
+  <h2 class="sp-sec-title">Other towns we serve near Tenafly</h2>
   <div class="city-nearby">
       <a href="/englewood-mobile-detailing">Mobile detailing in Englewood</a>
       <a href="/teaneck-mobile-detailing">Mobile detailing in Teaneck</a>
@@ -455,6 +460,7 @@
         <a href="/franklin-lakes-mobile-detailing">Franklin Lakes</a>
         <a href="/mahwah-mobile-detailing">Mahwah</a>
         <a href="/tenafly-mobile-detailing">Tenafly</a>
+        <a href="/alpine-mobile-detailing">Alpine</a>
         <a href="/bergen-county-hub">All Bergen County</a>
       </div>
       <div class="foot-col">
