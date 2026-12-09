@@ -103,10 +103,19 @@ for (const [label, baked, live, reason] of BLOCKED) {
   });
 }
 
-test('NETLIFY_DEV alone marks the Netlify runtime and blocks without a production snapshot', () => {
+test('netlify dev (NETLIFY_DEV) is a local runtime; it is isolated by env-context restriction instead', () => {
   process.env.NETLIFY_DEV = 'true';
+  process.env.NETLIFY = 'true';
   __setBakedDeployEnvForTests({ CONTEXT: '' });
-  assert.equal(isolation.runtimeIsolationState().allowed, false);
+  assert.equal(isolation.runtimeIsolationState().runtime, 'local');
+  assert.equal(isolation.productionDataAllowed(), true);
+});
+
+test('NETLIFY without NETLIFY_DEV still counts as the deployed runtime', () => {
+  process.env.NETLIFY = 'true';
+  __setBakedDeployEnvForTests({ CONTEXT: '' });
+  assert.equal(isolation.runtimeIsolationState().runtime, 'netlify');
+  assert.equal(isolation.productionDataAllowed(), false);
 });
 
 test('allowed: production snapshot with no live context (how Functions run on this site)', () => {
@@ -216,6 +225,11 @@ test('blocked runtime: outbound fetch rejects before any request is made', async
   }
   await assert.rejects(() => target.fetch(new URL('https://api.resend.com/emails')), { code: 'non_production_runtime_blocked' });
   assert.equal(calls.length, 0);
+  // Loopback cannot leave the machine (local Blobs server, test doubles).
+  for (const url of ['http://127.0.0.1:4310/x', 'http://localhost:8888/x', 'http://[::1]:9/x']) {
+    assert.deepEqual(await target.fetch(url), { ok: true });
+  }
+  assert.equal(calls.length, 3);
   assert.equal(isolation.installEgressGuard(process.env, target), true, 'idempotent');
 });
 

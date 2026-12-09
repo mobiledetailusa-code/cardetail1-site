@@ -17,8 +17,11 @@
 // (`netlify deploy --prod --build --context production`) bakes
 // CONTEXT=production, so production keeps working.
 //
-// Outside the Netlify runtime (unit tests, operator scripts) this gate is
-// open; tests are isolated separately by netlify/lib/test-isolation.js.
+// Outside the deployed Netlify runtime (unit tests, operator scripts and
+// `netlify dev` on the owner's machine) this gate is open; tests are isolated
+// by netlify/lib/test-isolation.js and `netlify dev` by removing production
+// secrets from the dev context (credential-context restriction plan).
+// Loopback requests are never blocked: they cannot leave the machine.
 
 const PRODUCTION = 'production';
 const BLOCKED_ERROR = 'non_production_runtime_blocked';
@@ -39,8 +42,17 @@ function loadBakedContext() {
   }
 }
 
+/** Deployed Functions run on Lambda; `netlify dev` (NETLIFY_DEV) is local. */
 function inNetlifyRuntime(env = process.env) {
-  return !!(env.AWS_LAMBDA_FUNCTION_NAME || env.LAMBDA_TASK_ROOT || env.NETLIFY || env.NETLIFY_DEV);
+  if (env.NETLIFY_DEV) return false;
+  return !!(env.AWS_LAMBDA_FUNCTION_NAME || env.LAMBDA_TASK_ROOT || env.NETLIFY);
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+function isLoopback(host) {
+  const name = String(host || '').toLowerCase().replace(/:\d+$/, '');
+  return LOOPBACK_HOSTS.has(name) || /^127\.\d+\.\d+\.\d+$/.test(name);
 }
 
 function runtimeIsolationState(env = process.env) {
@@ -115,7 +127,8 @@ function installEgressGuard(env = process.env, target = globalThis) {
   if (state.allowed) return false;
   if (target.__cd1EgressGuard) return true;
   const original = typeof target.fetch === 'function' ? target.fetch : null;
-  const guarded = async function isolatedFetch(input) {
+  const guarded = async function isolatedFetch(input, init) {
+    if (original && isLoopback(hostOf(input))) return original.call(this, input, init);
     console.warn('[runtime-isolation] blocked outbound request', hostOf(input), state.reason);
     throw blockedError('egress:' + hostOf(input), state);
   };

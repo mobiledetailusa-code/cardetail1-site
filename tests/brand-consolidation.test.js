@@ -85,9 +85,10 @@ const FROZEN_SHA256 = {
   // Updated when the online choice became “Card online — charged after service”.
   'assets/booking-review-runtime.js': '87d2af67469d729e3a58f42b5d5cd30d356a4bd93e17cb9c03045e8c48b9050d',
   'netlify/lib/first-party-reviews.js': 'c9d36c5212eb193b7fb26beedb3ba470f301ab96211f57e42fc19416ff5458f6',
-  'netlify/functions/public-reviews.js': '2f79b256236a00f5ba7b1ff6752aebd9566a543a3a0189b26c0d75905b7847c5',
-  'netlify/functions/admin-reviews.js': '8fedcd09f08c145aabfab7b98f7298759be1d14ea95d738b3cd466f726da5f60',
-  'netlify/functions/submit-review.js': 'd6093ff342d0e088d9df003ba868876a9649161214c1351f551b4fbf530268ce',
+  // Updated for runtime isolation (PR #464): only the enforceRuntimeIsolation() line was added.
+  'netlify/functions/public-reviews.js': '710c360fc385877849d2fcaf8555735627e03a3c6cd17d324f167c8ffd934541',
+  'netlify/functions/admin-reviews.js': '1c97b96b2f4b6f15a579fc92a5bf8d7005ce7fa45e380847d7dbeb2181465083',
+  'netlify/functions/submit-review.js': '3c636dcaeba5b5742348b19bfdde41a001c94d9b1734b79e59ca6f978c88d1df',
 };
 
 function reviewsSection(html) {
