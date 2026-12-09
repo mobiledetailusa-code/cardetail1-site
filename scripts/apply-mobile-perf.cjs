@@ -2,7 +2,7 @@
 /**
  * Mobile first-paint fixes for public landing pages (homepage + county hubs).
  *
- *   node scripts/apply-mobile-perf.cjs            # homepage + Hudson + Bergen hubs
+ *   node scripts/apply-mobile-perf.cjs            # homepage + Hudson, Bergen, Essex, Passaic hubs
  *   node scripts/apply-mobile-perf.cjs a.html …   # another hub built from the same template
  *   node scripts/apply-mobile-perf.cjs --check    # exit 1 if a page still needs a fix
  *
@@ -18,6 +18,8 @@
  *    which is still before every inline script that uses them. `defer` scripts
  *    in that block keep `defer`, so their execution order is unchanged too.
  *
+ * 3. Off-screen sections keep their rendered height (contain-intrinsic-size: auto).
+ *
  * Gallery/logo srcset lives in scripts/apply-responsive-images.cjs.
  * Idempotent: a page that is already done is left byte-for-byte unchanged.
  */
@@ -27,7 +29,7 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const DEFAULT_PAGES = ['index.html', 'hudson-county-hub.html', 'bergen-county-hub.html'];
+const DEFAULT_PAGES = ['index.html', 'hudson-county-hub.html', 'bergen-county-hub.html', 'essex-county-hub.html', 'passaic-county-hub.html'];
 
 const GOOGLE_FONT_LINKS = [
   '<link rel="preconnect" href="https://fonts.googleapis.com">',
@@ -86,9 +88,15 @@ function moveBookingRuntime(html, nl, page) {
   return withoutBlock.replace(BODY_ANCHOR, [RUNTIME_NOTE, block, BODY_ANCHOR].join(nl));
 }
 
+// content-visibility without "auto" in contain-intrinsic-size makes the browser
+// forget the rendered height of off-screen sections (scroll jumps on the hub gallery).
+function rememberSectionHeight(html) {
+  return html.split('content-visibility:auto;contain-intrinsic-size:900px}').join('content-visibility:auto;contain-intrinsic-size:auto 900px}');
+}
+
 function transform(html, page = 'page') {
   const nl = html.includes('\r\n') ? '\r\n' : '\n';
-  return moveBookingRuntime(selfHostFonts(html, nl), nl, page);
+  return rememberSectionHeight(moveBookingRuntime(selfHostFonts(html, nl), nl, page));
 }
 
 function main() {
