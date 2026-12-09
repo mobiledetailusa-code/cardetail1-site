@@ -26,7 +26,7 @@ exports.handler = async (event) => {
   if (event.httpMethod !== 'GET')     return json(405, { ok: false });
 
   try {
-    const { getStore } = await import('@netlify/blobs');
+    const { getStore } = require('../lib/guarded-blobs');
     const siteID = process.env.NETLIFY_SITE_ID;
     const token  = process.env.NETLIFY_AUTH_TOKEN;
     const store  = (siteID && token)

@@ -55,7 +55,7 @@ function sanitizeFilename(name) {
 }
 
 async function openImageStore() {
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('../lib/guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token  = process.env.NETLIFY_AUTH_TOKEN;
   return (siteID && token)

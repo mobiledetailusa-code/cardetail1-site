@@ -60,10 +60,53 @@ function refuseSharedWrite(scope, headers) {
   return previewWriteResponse(scope, headers);
 }
 
+// Storage-layer backstop. The handler checks above cover the routes that were
+// reviewed one by one; this covers every route, because all Blob stores and
+// the Prisma client are opened through chokepoints that call into here.
+
+const STORE_WRITE_METHOD = /^(set|delete)/;
+
+function previewWriteBlockedError(scope, ctx) {
+  const err = new Error('preview_writes_disabled');
+  err.code = 'preview_writes_disabled';
+  err.scope = scope || 'write';
+  err.context = ctx;
+  return err;
+}
+
+/**
+ * Returns the store unchanged outside deploy-preview / branch-deploy.
+ * Inside them, reads pass through and every set* / delete* method rejects.
+ */
+function guardSharedStore(store, storeName) {
+  const ctx = sharedPreviewContext();
+  if (!ctx || !store || typeof store !== 'object') return store;
+  return new Proxy(store, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target);
+      if (typeof prop === 'string' && STORE_WRITE_METHOD.test(prop) && typeof value === 'function') {
+        return async function blockedPreviewWrite() {
+          console.warn('[preview-write-guard] blocked blob write', String(storeName || ''), prop, ctx);
+          throw previewWriteBlockedError('blob:' + String(storeName || ''), ctx);
+        };
+      }
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+/** True when the shared production database must not be opened. */
+function databaseBlockedInContext() {
+  return !!sharedPreviewContext();
+}
+
 module.exports = {
   PREVIEW_MESSAGE,
   sharedPreviewContext,
   previewWriteBody,
   previewWriteResponse,
   refuseSharedWrite,
+  guardSharedStore,
+  databaseBlockedInContext,
+  previewWriteBlockedError,
 };

@@ -15,7 +15,7 @@ const ID_RE = /^img_\d+_[0-9a-f]+$/;
 const ALLOWED_SERVE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 async function openImageStore() {
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('../lib/guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token  = process.env.NETLIFY_AUTH_TOKEN;
   return (siteID && token)

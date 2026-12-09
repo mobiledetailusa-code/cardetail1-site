@@ -11,7 +11,14 @@
 let _prisma = null;
 let _initFailed = false;
 
+function sharedContextBlocksDatabase() {
+  // deploy-preview / branch-deploy must never open the production database,
+  // even if DATABASE_URL is (mis)scoped to those contexts.
+  return require('./preview-write-guard').databaseBlockedInContext();
+}
+
 function prismaConfigured() {
+  if (sharedContextBlocksDatabase()) return false;
   return !!(process.env.DATABASE_URL && String(process.env.DATABASE_URL).trim());
 }
 
@@ -48,6 +55,7 @@ function tryGetPrisma() {
  * Throws on an unsupported scheme or (inside tests) a non-disposable database.
  */
 function buildPrismaClient(url) {
+  if (sharedContextBlocksDatabase()) throw new Error('preview_database_disabled');
   // Test processes accept only a verified disposable database (fail closed).
   require('./test-isolation').assertDatabaseAllowed(url);
   const { PrismaClient } = require('@prisma/client');

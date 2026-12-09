@@ -29,7 +29,7 @@ const RATE_MAX_FAILURES = 5;
 const RATE_LOCKOUT_MS = 60 * 1000;
 
 async function getStore(name) {
-  const { getStore: gs } = await import('@netlify/blobs');
+  const { getStore: gs } = require('../lib/guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token = process.env.NETLIFY_AUTH_TOKEN;
   return (siteID && token) ? gs({ name, siteID, token }) : gs(name);

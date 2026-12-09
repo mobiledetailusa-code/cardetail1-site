@@ -49,7 +49,7 @@ let bookingStoreOverride = null;
 
 async function blobsStore(name) {
   if (bookingStoreOverride && name === 'cd1-bookings') return bookingStoreOverride;
-  const { getStore } = await import('@netlify/blobs');
+  const { getStore } = require('../lib/guarded-blobs');
   const siteID = process.env.NETLIFY_SITE_ID;
   const token  = process.env.NETLIFY_AUTH_TOKEN;
   return (siteID && token) ? getStore({ name, siteID, token }) : getStore(name);
