@@ -14,7 +14,7 @@ const { spawnSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-const PAGES = ['index.html', 'hudson-county-hub.html', 'bergen-county-hub.html'];
+const PAGES = ['index.html', 'hudson-county-hub.html', 'bergen-county-hub.html', 'essex-county-hub.html', 'passaic-county-hub.html'];
 const headOf = (html) => html.slice(0, html.indexOf('</head>'));
 const bodyOf = (html) => html.slice(html.indexOf('<body'));
 

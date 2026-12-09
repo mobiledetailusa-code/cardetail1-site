@@ -17,7 +17,7 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const DEFAULT_PAGES = ['index.html', 'hudson-county-hub.html', 'bergen-county-hub.html'];
+const DEFAULT_PAGES = ['index.html', 'hudson-county-hub.html', 'bergen-county-hub.html', 'essex-county-hub.html', 'passaic-county-hub.html'];
 
 /** Card-width photos: one column under 900px (homepage carousel + hub grid), ≤540px above. */
 const SIZES_CARD = '(max-width: 899px) calc(100vw - 32px), 540px';
