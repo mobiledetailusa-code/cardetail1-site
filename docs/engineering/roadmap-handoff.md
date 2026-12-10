@@ -3,10 +3,10 @@
 _Updated 2026-12-10. Start here when resuming (any agent)._
 
 ## Priorities (finish in order; no new major features before 1–3 are done)
-1. **Recovery readiness** (owner plus agent) — blocks every activation below. See `runbooks.md` §6:
-   - test-restore Postgres;
-   - verify the migration lineage;
-   - write and test the Blob export/restore script.
+1. **Recovery readiness** — blocks every activation below. Tooling done (#468, synthetic drill 7/7). Remaining, owner-only (`runbooks.md` §6):
+   - first production Blob backup + `verify` (§6.1);
+   - confirm Prisma Postgres backups (§6.4 step 1);
+   - Postgres test restore + `migrate status` lineage (§6.4 steps 2–4).
 2. **Release CRM #465 + #466 with flags off.**
    - Owner reviews both PRs.
    - Merge them together.
@@ -28,11 +28,8 @@ _Updated 2026-12-10. Start here when resuming (any agent)._
    - multi-team lanes.
 
 ## Current hand-off
-- **Last work:** PR #466 rev 3, head `fc06015b`: direct "Create booking", automatic proposal delivery, gated verbal SMS consent. **CI on `fc06015b`: 6/6.**
-- **Branches:**
-  - `feat/crm-phase1` (`5769004a`);
-  - `feat/crm-phase2` (`fc06015b`, stacked on phase 1);
-  - `docs/engineering-kb` (this knowledge base).
+- **Last work (2026-12-10):** #467 merged (`332cf935`, docs only, no deploy). CRM stack rebased on it: `feat/crm-phase1` `e930187a`, `feat/crm-phase2` `ec59a1cd` (pre-rebase `5769004a` / `fc06015b` had CI 6/6). Recovery tooling: #468 (`ops/recovery-readiness`), runbook §6.
+- **Next action (owner):** runbooks §6.1 + §6.4, then approve #465+#466 (§6.6). **Next action (agent):** none until the owner reports those results; then record them in `state.md`.
 - **Resume CRM:**
   ```bash
   git fetch origin
@@ -47,7 +44,8 @@ _Updated 2026-12-10. Start here when resuming (any agent)._
   - run migrations;
   - send real messages.
 - **Owner decisions pending:**
-  - backup/restore test;
+  - production Blob backup + Postgres backup verification / test restore (§6.1, §6.4);
+  - accept or reject "PG test restore recommended, not required, for CRM" (§6.6 step 2);
   - merge approval for #465 + #466;
   - proposal validity;
   - verbal-consent campaign update;
