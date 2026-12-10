@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const Core = require('../scripts/lib/blob-backup-core');
-const { isLoopbackUrl, tocSummary } = require('../scripts/pg-backup');
+const { isLoopbackUrl, tocSummary, pgEnv } = require('../scripts/pg-backup');
 
 const PASS = 'synthetic-drill-passphrase-0001';
 
@@ -27,6 +27,12 @@ test('restore-test target must be loopback', () => {
   assert.equal(isLoopbackUrl('postgres://u@127.0.0.1/x'), true);
   assert.equal(isLoopbackUrl('postgres://u@db.prisma.io:5432/x'), false);
   assert.equal(isLoopbackUrl('not a url'), false);
+});
+
+test('connection goes to PG* env vars, decoded, never to argv', () => {
+  const e = pgEnv('postgres://us%40er:p%23ss@db.example.test:6543/app?sslmode=require');
+  assert.deepEqual(e, { PGHOST: 'db.example.test', PGPORT: '6543', PGUSER: 'us@er', PGDATABASE: 'app', PGPASSWORD: 'p#ss', PGSSLMODE: 'require' });
+  assert.equal(pgEnv('postgresql://u@localhost/x').PGPORT, '5432');
 });
 
 test('TOC summary counts object types without names', () => {
