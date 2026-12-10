@@ -945,13 +945,23 @@ describe('integration: CustomerAccount association (validated identity)', () => 
       { id: 'acct_p', status: 'active', firstName: 'Sample', lastName: 'Person', phone: '2015550166', email: 'p@example.com', zip: '07601' });
     assert.equal(await assisted.loadAccountIdentityWithPrisma('acct_x', { prisma: prisma(async () => null) }), null);
     await assert.rejects(assisted.loadAccountIdentityWithPrisma('acct_p', { prisma: prisma(async () => { throw new Error('pg down'); }) }));
-    // Default dependency in the owner endpoint: no database here → 503, never "not found".
-    adminCrm.__setCrmDependenciesForTests({ findAccounts: async () => [], assistedDeps: { ...deps(), loadAccountContact: undefined } });
-    const { loadAccountContact, ...rest } = deps();
-    adminCrm.__setCrmDependenciesForTests({ findAccounts: async () => [], assistedDeps: rest });
-    const res = await adminCall('POST', { body: { action: 'create_proposal', ...fromAccount() } });
-    assert.equal(res.status, 503);
-    assert.equal(res.body.error, 'customer_lookup_unavailable');
+    // Default dependency in the owner endpoint, with identity unreachable
+    // (pinned here, whatever database the test environment has): 503, never "not found".
+    const PrismaLib = require('../netlify/lib/prisma');
+    const realTry = PrismaLib.tryGetPrisma;
+    PrismaLib.tryGetPrisma = () => null;
+    try {
+      const { loadAccountContact, ...rest } = deps();
+      adminCrm.__setCrmDependenciesForTests({ findAccounts: async () => [], assistedDeps: rest });
+      const res = await adminCall('POST', { body: { action: 'create_proposal', ...fromAccount() } });
+      assert.equal(res.status, 503);
+      assert.equal(res.body.error, 'customer_lookup_unavailable');
+      PrismaLib.tryGetPrisma = () => ({ customerAccount: { findUnique: async () => { throw new Error('pg down'); } } });
+      const res2 = await adminCall('POST', { body: { action: 'create_proposal', ...fromAccount() } });
+      assert.equal(res2.status, 503);
+    } finally {
+      PrismaLib.tryGetPrisma = realTry;
+    }
     await assert.rejects(assisted.createProposal(fromAccount(), deps({ loadAccountContact: async (id) => ({ id, status: 'merged', phone: '2015550177' }) })), (e) => e.code === 'customer_not_found');
   });
 });
