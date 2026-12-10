@@ -9,7 +9,7 @@ _Updated 2026-12-10. Start here when resuming (any agent)._
    - Blobs: DONE 2026-12-10 (first production backup verified, restore drill 0 mismatches, daily 03:00 + 09:00 check scheduled, 2 encrypted copies).
   - Postgres: provider backups verified 2026-12-10 (Starter). Independent dump merged (#469) but not configured: owner re-runs `powershell -File C:\Projects\Cardetail1\worktrees\backup-runner\scripts\blob-backup-daily.ps1 -Setup` and pastes the existing `DIRECT_URL` at the third prompt (no credential is created or revoked). Remaining: free one connection-string slot, create `backup-owner-pc`, run `-Setup` + first daily run, local restore drill + `migrate status` lineage (§6.4 owner steps 1–5);
    - then re-evaluate the Prisma downgrade to Free (§6.4 criteria; saves $10/month). **Status 2026-12-10: Starter retained** — blocker: no independent Postgres backup running.
-2. **Release CRM #465 + #466 with flags off.**
+2. **Release CRM #465 + #466 with flags off** — exact steps, smoke and rollback: `runbooks.md` §6.6. Proposed parameters (4 h validity, 2 h lead, direct booking first, consent-gated notifications) pending owner. Current heads: `gh pr view 465 --json headRefOid`, `gh pr view 466 --json headRefOid` (rebased on master after #470).
    - Owner reviews both PRs.
    - Merge them together.
    - Run CI 6/6 on the final head.

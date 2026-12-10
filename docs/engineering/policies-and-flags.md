@@ -35,7 +35,7 @@ States: proposed / approved / implemented / merged / deployed / enabled (see `AG
 | `TWILIO_OUTBOX_ENABLED`, `TWILIO_ENABLED`, `CUSTOMER_TRANSACTIONAL_SMS_ENABLED`, `TWILIO_PRODUCTION_SENDS_ENABLED` | UNVERIFIED per flag (the outbox worker runs) | `twilio-runtime-policy.js` |
 | `REVIEW_SOLICITATION_*`, `REVIEW_REMINDER_AUTOMATION_ENABLED`, `REVIEW_MANUAL_RESEND_ENABLED` | absent (off) | Review asks |
 | `CD1_CRM_ASSISTED_BOOKING` | absent (off); code not merged | CRM assisted booking (#466) |
-| `CD1_CRM_PROPOSAL_VALIDITY_HOURS`, `CD1_CRM_PROPOSAL_MIN_LEAD_HOURS` | absent (defaults 24 / 2) | — |
+| `CD1_CRM_PROPOSAL_VALIDITY_HOURS`, `CD1_CRM_PROPOSAL_MIN_LEAD_HOURS` | absent (defaults 24 / 2); **proposed 4 / 2**, pending owner | runbooks §6.6 |
 | `CD1_CRM_VERBAL_SMS_CONSENT`, `CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED` | absent (off); code not merged | Both are required |
 | `CD1_TEST_ISOLATION`, `CD1_TEST_ALLOW_NETLIFY_SITE`, `CD1_FORCE_LOCAL_STRIPE_GUARD` | tests/local only | Never set in production |
 
