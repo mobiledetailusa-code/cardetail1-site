@@ -250,8 +250,15 @@ describe('duplicate prevention and identity', () => {
     adminCrm.__setCrmDependenciesForTests({ findAccounts: async () => { throw new Error('preview_database_disabled'); } });
     const lookup = await call('GET', { query: { view: 'lookup', phone: PHONE } });
     assert.equal(lookup.body.accounts.status, 'unavailable');
-    const created = await call('POST', { body: phoneLead() });
+    // Never silently treated as a new customer: the owner must acknowledge.
+    const blocked = await call('POST', { body: phoneLead() });
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.error, 'customer_lookup_unavailable');
+    const linkBlind = await call('POST', { body: phoneLead({ customerAccountId: 'acct_existing_1' }) });
+    assert.equal(linkBlind.status, 503);
+    const created = await call('POST', { body: phoneLead({ confirmNoAccountLink: true }) });
     assert.equal(created.status, 201);
+    assert.equal(created.body.lead.customerAccountId, null);
   });
 
   it('lookup reports an existing website lead for the same phone', async () => {
@@ -477,7 +484,7 @@ describe('read-only customer overview', () => {
     assert.equal(ov.bookings.find((b) => b.id === 'bk_pg_1').money.authority, 'postgres');
     assert.equal(ov.bookings.find((b) => b.id === 'bk_blob_2').money.authority, 'blob');
     assert.equal(ov.bookings.find((b) => b.id === 'bk_missing_3').missing, true);
-    assert.deepEqual(ov.financialTotals, { settledCents: 32900, refundedCents: 0, outstandingCents: 18900 });
+    assert.deepEqual(ov.financialTotals, { settledCents: 32900, refundedCents: 0, outstandingCents: 18900, complete: true });
     assert.equal(ov.vehicles.length, 1);
     assert.deepEqual(ov.leads.map((l) => l.leadId), ['lead_ov12345678']);
     assert.equal(ov.sources.money, 'blob+postgres');

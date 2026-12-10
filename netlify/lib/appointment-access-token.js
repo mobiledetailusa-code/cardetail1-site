@@ -14,6 +14,7 @@ const ACCESS_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const FOCUS_REF_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const PURPOSE_APPOINTMENT_ACCESS = 'appointment_access';
 const PURPOSE_REVIEW_REQUEST = 'review_request';
+const PURPOSE_CRM_BOOKING_PROPOSAL = 'crm_booking_proposal';
 const REVIEW_TOKEN_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 let tokenStoreFactoryOverride = null;
@@ -480,6 +481,11 @@ async function consumeReviewInviteToken(rawToken) {
   return consumeStoredToken(rawToken, PURPOSE_REVIEW_REQUEST);
 }
 
+/** CRM assisted-booking proposal links (purpose-bound, CAS single use). */
+async function consumeProposalAcceptanceToken(rawToken) {
+  return consumeStoredToken(rawToken, PURPOSE_CRM_BOOKING_PROPOSAL);
+}
+
 async function revokeActiveTokensForBooking(bookingId, {
   store: storeArg = null,
   reason = 'revoked',
@@ -532,6 +538,7 @@ module.exports = {
   FOCUS_REF_TTL_MS,
   PURPOSE_APPOINTMENT_ACCESS,
   PURPOSE_REVIEW_REQUEST,
+  PURPOSE_CRM_BOOKING_PROPOSAL,
   REVIEW_TOKEN_TTL_MS,
   CONSUME_RESULT,
   currentEnvBinding,
@@ -549,6 +556,7 @@ module.exports = {
   loadTokenRecord,
   consumeAppointmentAccessToken,
   consumeReviewInviteToken,
+  consumeProposalAcceptanceToken,
   revokeActiveTokensForBooking,
   resendAppointmentAccessToken,
   setAppointmentAccessStoreFactories,

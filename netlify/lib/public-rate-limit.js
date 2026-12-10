@@ -46,6 +46,9 @@ const DEFAULT_LIMITS = {
   'customer-appointment-access': { max: 30, windowMs: DEFAULT_WINDOW_MS },
   'customer-appointment-access:resend': { max: 5, windowMs: DEFAULT_WINDOW_MS },
   'booking-availability': { max: 90, windowMs: DEFAULT_WINDOW_MS },
+  // CRM assisted-booking proposal links (token in body; accept fails closed).
+  'crm-proposal:view': { max: 30, windowMs: DEFAULT_WINDOW_MS },
+  'crm-proposal:accept': { max: 10, windowMs: DEFAULT_WINDOW_MS },
   'address-suggest': { max: 180, windowMs: DEFAULT_WINDOW_MS },
   'public-reviews': { max: 240, windowMs: DEFAULT_WINDOW_MS },
   'review-invite': { max: 40, windowMs: DEFAULT_WINDOW_MS },

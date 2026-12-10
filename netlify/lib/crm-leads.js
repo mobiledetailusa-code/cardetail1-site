@@ -34,6 +34,9 @@ const CLOSED = new Set(['won', 'lost']);
 const ACTIVITY_KINDS = Object.freeze(['call_note', 'sms_note', 'note']);
 const SYSTEM_ACTIVITY_KINDS = Object.freeze([
   'created', 'status_change', 'follow_up_set', 'value_change', 'account_link',
+  // CRM Phase 2 (assisted booking), written by the server only:
+  'proposal_created', 'proposal_link_reissued', 'proposal_cancelled',
+  'proposal_expired', 'proposal_unavailable', 'proposal_accepted',
 ]);
 const MAX_ACTIVITIES = 200;
 const MAX_TEXT = 500;
@@ -171,6 +174,43 @@ async function audit(action, meta) {
   }
 }
 
+// A claim normally points at an open lead with the same contact. It is stale
+// when that lead no longer exists (a create crashed between claim and record;
+// only after CLAIM_GRACE_MS, so an in-flight create is never stolen), is
+// closed (a release failed) or no longer carries that contact. A stale claim
+// is taken over with compare-and-swap on its etag: two recoveries cannot both win.
+const CLAIM_GRACE_MS = 2 * 60 * 1000;
+
+function leadHoldsKey(lead, key) {
+  if (!isCrmLead(lead) || CLOSED.has(lead.crm.status)) return false;
+  const p = lead._private || {};
+  return claimKeys({ phone: p.phone, email: p.email }).includes(key);
+}
+
+async function acquireClaim(store, key, leadId, nowIso) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (await createOnly(store, key, { leadId, at: nowIso })) return { ok: true };
+    const { value: claim, etag } = await readWithEtag(store, key);
+    if (!claim) continue; // released meanwhile: try the create again
+    if (claim.leadId === leadId) return { ok: true };
+    const holder = claim.leadId ? await readJson(store, claim.leadId) : null;
+    if (leadHoldsKey(holder, key)) return { ok: false, holderLeadId: claim.leadId };
+    const ageMs = Date.now() - Date.parse(claim.at || '');
+    if (!holder && !(ageMs > CLAIM_GRACE_MS)) return { ok: false, holderLeadId: claim.leadId, inProgress: true };
+    if (!etag) return { ok: false, holderLeadId: claim.leadId };
+    const took = await casWrite(store, key, { leadId, at: nowIso, recoveredFrom: claim.leadId || null }, etag);
+    if (took) {
+      await audit('crm_claim_recovered', {
+        leadId,
+        staleLeadId: claim.leadId || null,
+        reason: !holder ? 'holder_missing' : (isCrmLead(holder) && CLOSED.has(holder.crm.status) ? 'holder_closed' : 'contact_changed'),
+      });
+      return { ok: true, recovered: true };
+    }
+  }
+  return { ok: false };
+}
+
 // ── projections ──────────────────────────────────────────────────────────────
 
 function isCrmLead(lead) {
@@ -303,16 +343,20 @@ async function lookupContact({ phone, email }, { findAccounts } = {}) {
 
 // ── writes ───────────────────────────────────────────────────────────────────
 
+// Delete a claim only while it still names this lead (never another lead's).
+async function releaseClaimKey(store, key, leadId) {
+  try {
+    const claim = await readJson(store, key);
+    if (claim && claim.leadId === leadId) await store.delete(key);
+  } catch (e) {
+    // A claim left behind is recovered later (acquireClaim: holder closed/missing).
+    console.warn('[crm-leads] claim release failed', String(e && e.message || e).slice(0, 80));
+  }
+}
+
 async function releaseClaims(store, lead) {
   const p = lead._private || {};
-  for (const key of claimKeys({ phone: p.phone, email: p.email })) {
-    try {
-      const claim = await readJson(store, key);
-      if (claim && claim.leadId === lead.leadId) await store.delete(key);
-    } catch (e) {
-      console.warn('[crm-leads] claim release failed', String(e && e.message || e).slice(0, 80));
-    }
-  }
+  for (const key of claimKeys({ phone: p.phone, email: p.email })) await releaseClaimKey(store, key, lead.leadId);
 }
 
 /**
@@ -358,12 +402,17 @@ async function createManualLead(input = {}, { findAccounts } = {}) {
   let customerAccountId = null;
   const requested = cleanText(input.customerAccountId, 64);
   if (requested) {
+    if (lookup.accounts.status === 'unavailable') throw new CrmError('customer_lookup_unavailable', 503, { accounts: lookup.accounts });
     if (!lookup.accounts.matches.some((m) => m.customerAccountId === requested)) {
       throw new CrmError('customer_account_not_matched', 409, { accounts: lookup.accounts });
     }
     customerAccountId = requested;
   } else if (lookup.accounts.matches.length && input.confirmNoAccountLink !== true) {
     throw new CrmError('existing_customer_match', 409, { accounts: lookup.accounts });
+  } else if (lookup.accounts.status === 'unavailable' && input.confirmNoAccountLink !== true) {
+    // Customer identity could not be checked: never assume "new customer"
+    // silently. The owner may retry later or save it unlinked on purpose.
+    throw new CrmError('customer_lookup_unavailable', 409, { accounts: lookup.accounts });
   }
 
   const leadId = generateOpaqueId('lead');
@@ -371,11 +420,14 @@ async function createManualLead(input = {}, { findAccounts } = {}) {
   const keys = claimKeys({ phone, email });
   const claimed = [];
   for (const key of keys) {
-    const ok = await createOnly(store, key, { leadId, at: now });
-    if (!ok) {
-      for (const k of claimed) await store.delete(k).catch(() => {});
+    const got = await acquireClaim(store, key, leadId, now);
+    if (!got.ok) {
+      for (const k of claimed) await releaseClaimKey(store, k, leadId);
       const again = await lookupContact({ phone, email }, {});
-      throw new CrmError('duplicate_open_lead', 409, { existing: again.openLeads });
+      throw new CrmError('duplicate_open_lead', 409, {
+        existing: again.openLeads,
+        ...(got.inProgress ? { retryable: true } : {}),
+      });
     }
     claimed.push(key);
   }
@@ -413,7 +465,7 @@ async function createManualLead(input = {}, { findAccounts } = {}) {
     await store.setJSON(`crm/index/${leadId}`, { leadId, at: now });
     if (idempotencyKey) await createOnly(store, `crm/idem/${idempotencyKey}`, { leadId, at: now });
   } catch (e) {
-    for (const k of claimed) await store.delete(k).catch(() => {});
+    for (const k of claimed) await releaseClaimKey(store, k, leadId);
     await store.delete(leadId).catch(() => {});
     throw e instanceof CrmError ? e : new CrmError('storage_unavailable', 503);
   }
@@ -463,7 +515,10 @@ async function updateLead(leadId, expectedVersion, patch = {}, { findAccounts } 
         for (const key of claimKeys({ phone: p.phone, email: p.email })) {
           const owner = await readJson(store, key);
           if (owner && owner.leadId && owner.leadId !== id) {
-            throw new CrmError('duplicate_open_lead', 409, { existing: [{ leadId: owner.leadId }] });
+            const holder = await readJson(store, owner.leadId);
+            if (leadHoldsKey(holder, key)) {
+              throw new CrmError('duplicate_open_lead', 409, { existing: [{ leadId: owner.leadId }] });
+            }
           }
         }
       }
@@ -498,6 +553,7 @@ async function updateLead(leadId, expectedVersion, patch = {}, { findAccounts } 
       if (requested) {
         const p = next._private || {};
         const lookup = await lookupContact({ phone: p.phone, email: p.email }, { findAccounts });
+        if (lookup.accounts.status === 'unavailable') throw new CrmError('customer_lookup_unavailable', 503, { accounts: lookup.accounts });
         if (!lookup.accounts.matches.some((m) => m.customerAccountId === requested)) {
           throw new CrmError('customer_account_not_matched', 409, { accounts: lookup.accounts });
         }
@@ -528,17 +584,22 @@ async function updateLead(leadId, expectedVersion, patch = {}, { findAccounts } 
   next.updatedAt = new Date().toISOString();
 
   const reopening = CLOSED.has(lead.crm.status) && !CLOSED.has(c.status);
+  const reclaimed = [];
   if (reopening) {
     const p = next._private || {};
     for (const key of claimKeys({ phone: p.phone, email: p.email })) {
-      const owner = await readJson(store, key);
-      if (!owner && !(await createOnly(store, key, { leadId: id, at: next.updatedAt }))) {
-        throw new CrmError('duplicate_open_lead', 409);
+      const got = await acquireClaim(store, key, id, next.updatedAt);
+      if (!got.ok) {
+        for (const k of reclaimed) await releaseClaimKey(store, k, id);
+        throw new CrmError('duplicate_open_lead', 409, got.holderLeadId ? { existing: [{ leadId: got.holderLeadId }] } : {});
       }
+      reclaimed.push(key);
     }
   }
 
   if (!(await casWrite(store, id, next, etag))) {
+    // Still closed: release the fresh claims so the contact is not blocked.
+    for (const k of reclaimed) await releaseClaimKey(store, k, id);
     const fresh = await readJson(store, id);
     throw new CrmError('version_conflict', 409, { current: projectLead(fresh) });
   }
@@ -546,6 +607,38 @@ async function updateLead(leadId, expectedVersion, patch = {}, { findAccounts } 
 
   await audit('crm_lead_updated', { leadId: id, changed, version: c.version, status: c.status });
   return { lead: projectLeadDetail(next), changed };
+}
+
+/**
+ * Server-side lead event (assisted booking): append a system activity and,
+ * optionally, move the status (only from `onlyFrom` when given). Same CAS
+ * as owner edits; retried on a concurrent edit, never overwrites one.
+ */
+async function recordLeadEvent(leadId, { kind, body = '', extra = {}, status = null, onlyFrom = null } = {}) {
+  if (!SYSTEM_ACTIVITY_KINDS.includes(kind)) throw new CrmError('invalid_activity_kind');
+  const id = String(leadId || '');
+  if (!/^lead_[A-Za-z0-9_-]{8,40}$/.test(id)) return { ok: false, error: 'not_found' };
+  const store = await leadsStore();
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const { value: lead, etag } = await readWithEtag(store, id);
+    if (!isCrmLead(lead)) return { ok: false, error: 'not_found' };
+    const next = JSON.parse(JSON.stringify(lead));
+    const c = next.crm;
+    const added = [activity(kind, cleanText(body), extra)];
+    if (status && STATUSES.includes(status) && c.status !== status && (!onlyFrom || onlyFrom.includes(c.status))) {
+      added.push(activity('status_change', '', { from: c.status, to: status }));
+      c.status = status;
+      c.lostReason = null;
+    }
+    c.activities = (c.activities || []).concat(added).slice(-MAX_ACTIVITIES);
+    c.version = (Number(c.version) || 1) + 1;
+    next.updatedAt = new Date().toISOString();
+    if (await casWrite(store, id, next, etag)) {
+      if (CLOSED.has(c.status) && !CLOSED.has(lead.crm.status)) await releaseClaims(store, next);
+      return { ok: true, lead: next };
+    }
+  }
+  return { ok: false, error: 'version_conflict' };
 }
 
 // ── dashboard ────────────────────────────────────────────────────────────────
@@ -592,6 +685,7 @@ function hashForLog(v) {
 }
 
 module.exports = {
+  CLAIM_GRACE_MS,
   SOURCES,
   STATUSES,
   ACTIVITY_KINDS,
@@ -608,5 +702,13 @@ module.exports = {
   projectLeadDetail,
   buildDashboard,
   hashForLog,
+  recordLeadEvent,
+  // storage primitives shared with crm-assisted-booking (same store, same contract)
+  leadsStore,
+  readWithEtag,
+  readJson,
+  createOnly,
+  casWrite,
+  audit,
   __setCrmStoresForTests,
 };

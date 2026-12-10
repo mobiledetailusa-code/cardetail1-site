@@ -1,12 +1,15 @@
-// Owner CRM (Phase 1) — manual leads, follow-ups and read-only customer overview.
+// Owner CRM — manual leads, follow-ups, read-only customer overview (Phase 1)
+// and assisted booking proposals (Phase 2, gate CD1_CRM_ASSISTED_BOOKING).
 // Requires the existing admin session. No customer communications are sent
-// from here; it only records what the owner did.
+// from here; it only records what the owner did. A proposal link is returned
+// to the owner, who shares it personally.
 
 require('../lib/runtime-isolation').enforceRuntimeIsolation();
 const { verifyAdminRequest } = require('../lib/admin-security');
 const { jsonCors } = require('../lib/tech-security');
 const crm = require('../lib/crm-leads');
 const { buildCustomerOverview } = require('../lib/crm-customer-overview');
+const assisted = require('../lib/crm-assisted-booking');
 
 const HEADERS = { 'Cache-Control': 'no-store' };
 const MAX_BODY_BYTES = 16 * 1024;
@@ -23,20 +26,45 @@ async function findAccountsWithPrisma(query) {
   return findAccountsByContact(prisma, query);
 }
 
+// CustomerAccount contact for an assisted-booking proposal (Postgres authority).
+async function loadAccountContactWithPrisma(accountId) {
+  const { tryGetPrisma } = require('../lib/prisma');
+  const prisma = tryGetPrisma();
+  if (!prisma) throw new Error('identity_unavailable');
+  const graph = await require('../lib/customer-account-service').loadCustomerAccountGraph(accountId, { prisma });
+  if (!graph || !graph.account) return null;
+  const p = graph.profile || {};
+  const projected = require('../lib/customer-identity-projection').projectCustomerAccountForAdmin(graph, { linkedBookingIds: [] });
+  const [first, ...rest] = String(projected.name || '').trim().split(/\s+/).filter(Boolean);
+  return {
+    firstName: p.firstName || first || '',
+    lastName: p.lastName || rest.join(' '),
+    phone: p.normalizedPhone || projected.phone || '',
+    email: p.normalizedEmail || projected.email || '',
+    zip: projected.defaultAddress ? projected.defaultAddress.postalCode : '',
+  };
+}
+
 let findAccountsImpl = findAccountsWithPrisma;
 let overviewDepsImpl = null;
+let assistedDepsImpl = null;
 
-function __setCrmDependenciesForTests({ findAccounts, overviewDeps } = {}) {
+function __setCrmDependenciesForTests({ findAccounts, overviewDeps, assistedDeps } = {}) {
   findAccountsImpl = findAccounts || findAccountsWithPrisma;
   overviewDepsImpl = overviewDeps || null;
+  assistedDepsImpl = assistedDeps || null;
 }
+
+function assistedDeps() {
+  return { loadAccountContact: loadAccountContactWithPrisma, ...(assistedDepsImpl || {}) };
+}
+
+const ERROR_FIELDS = ['existing', 'accounts', 'current', 'retryable', 'existingBookingId', 'status', 'addonId', 'termsVersion'];
 
 function errorReply(e) {
   if (e instanceof crm.CrmError) {
     const body = { ok: false, error: e.code };
-    if (e.existing) body.existing = e.existing;
-    if (e.accounts) body.accounts = e.accounts;
-    if (e.current) body.current = e.current;
+    for (const f of ERROR_FIELDS) if (e[f] !== undefined) body[f] = e[f];
     return reply(e.status || 400, body);
   }
   console.error('[admin-crm] failed', String(e && e.message || e).slice(0, 120));
@@ -86,6 +114,13 @@ exports.handler = async (event) => {
         if (!overview.ok) return reply(overview.error === 'not_found' ? 404 : 503, overview);
         return reply(200, overview);
       }
+      if (view === 'proposal_options') {
+        return reply(200, { ok: true, ...assisted.proposalOptions(process.env) });
+      }
+      if (view === 'proposals') {
+        const result = await assisted.listProposals({}, assistedDeps());
+        return reply(200, { ok: true, ...result });
+      }
       return reply(400, { ok: false, error: 'unknown_view' });
     }
 
@@ -111,6 +146,22 @@ exports.handler = async (event) => {
       }
       const result = await crm.updateLead(body.leadId, body.expectedVersion, patch, { findAccounts: findAccountsImpl });
       return reply(200, { ok: true, changed: result.changed, lead: result.lead });
+    }
+    if (action === 'quote_proposal') {
+      const result = await assisted.quoteProposal(body, assistedDeps());
+      return reply(200, { ok: true, ...result });
+    }
+    if (action === 'create_proposal') {
+      const result = await assisted.createProposal(body, assistedDeps());
+      return reply(result.replayed ? 200 : 201, { ok: true, ...result });
+    }
+    if (action === 'cancel_proposal') {
+      const result = await assisted.cancelProposal(body.bookingId, body.expectedVersion, assistedDeps());
+      return reply(200, { ok: true, ...result });
+    }
+    if (action === 'reissue_proposal_link') {
+      const result = await assisted.reissueLink(body.bookingId, body.expectedVersion, assistedDeps());
+      return reply(200, { ok: true, ...result });
     }
     return reply(400, { ok: false, error: 'unknown_action' });
   } catch (e) {

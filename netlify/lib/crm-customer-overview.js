@@ -67,6 +67,12 @@ async function safe(fn, fallback) {
   try { return await fn(); } catch { return fallback; }
 }
 
+const FAILED = Symbol('failed');
+// Like safe(), but tells "nothing there" (null) apart from "could not read".
+async function attempt(fn) {
+  try { return await fn(); } catch { return FAILED; }
+}
+
 function bookingSortKey(b) {
   return String(b.confirmedDate || b.preferredDate || '');
 }
@@ -124,14 +130,23 @@ async function buildCustomerOverview({ customerAccountId = null, phone = null } 
   const bookings = [];
   let moneyAuthority = new Set();
   const ids = account ? account.linkedBookingIds : [];
+  let moneyComplete = true;
   for (const id of ids) {
-    const raw = await safe(() => d.getBooking(id), null);
+    const raw = await attempt(() => d.getBooking(id));
+    if (raw === FAILED) { moneyComplete = false; bookings.push({ id, unavailable: true }); continue; }
     if (!raw) { bookings.push({ id, missing: true }); continue; }
     const proj = await safe(() => d.projectBooking(raw), {});
     let money = null;
     if (prisma) {
-      const pg = await safe(() => d.postgresProjection(id, prisma), null);
-      if (pg) money = moneyView(pg, 'postgres');
+      const pg = await attempt(() => d.postgresProjection(id, prisma));
+      if (pg === FAILED) {
+        // The ledger is the money authority: when it cannot be read, the
+        // Blob copy is NOT shown in its place (it may be stale).
+        money = { authority: 'unavailable' };
+        moneyComplete = false;
+      } else if (pg) {
+        money = moneyView(pg, 'postgres');
+      }
     }
     if (!money) money = moneyView(await safe(() => d.blobProjection(raw), null), 'blob');
     if (money) moneyAuthority.add(money.authority);
@@ -146,16 +161,18 @@ async function buildCustomerOverview({ customerAccountId = null, phone = null } 
     t.outstandingCents += b.money.remainingCents || 0;
     return t;
   }, { settledCents: 0, refundedCents: 0, outstandingCents: 0 });
+  totals.complete = moneyComplete;
 
   // Garage + STOP status keyed by phone.
-  const vehicles = accountPhone
-    ? (await safe(() => d.listVehicles(accountPhone), [])).map((v) => pick(v, ['id', 'label', 'category', 'year', 'make', 'model', 'color']))
-    : [];
+  const vehiclesRaw = accountPhone ? await attempt(() => d.listVehicles(accountPhone)) : [];
+  const vehicles = (vehiclesRaw === FAILED || !Array.isArray(vehiclesRaw) ? [] : vehiclesRaw)
+    .map((v) => pick(v, ['id', 'label', 'category', 'year', 'make', 'model', 'color']));
   let smsSuppressed = null;
   if (accountPhone) smsSuppressed = await safe(async () => !!(await d.isSuppressed(accountPhone)), null);
 
   // CRM leads for this account or phone.
-  const { leads: allLeads } = await safe(() => d.listLeads(), { leads: [] });
+  const leadList = await attempt(() => d.listLeads());
+  const allLeads = leadList === FAILED || !leadList ? [] : (leadList.leads || []);
   const leads = allLeads
     .map((l) => d.projectLead(l))
     .filter((l) => l && ((accountId && l.customerAccountId === accountId) || (accountPhone && l.phone === accountPhone)))
@@ -163,8 +180,10 @@ async function buildCustomerOverview({ customerAccountId = null, phone = null } 
 
   sources.bookings = 'blob';
   sources.money = moneyAuthority.size ? [...moneyAuthority].sort().join('+') : 'none';
-  sources.vehicles = 'blob';
-  sources.leads = 'blob';
+  sources.vehicles = vehiclesRaw === FAILED ? 'unavailable' : 'blob';
+  sources.leads = leadList === FAILED ? 'unavailable' : 'blob';
+  sources.smsStop = accountPhone && smsSuppressed === null ? 'unavailable' : 'blob';
+  if (!moneyComplete) sources.money = sources.money === 'none' ? 'unavailable' : `${sources.money}+unavailable`;
 
   return {
     ok: true,

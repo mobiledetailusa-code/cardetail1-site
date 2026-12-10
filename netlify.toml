@@ -164,6 +164,10 @@
   from = "/resume"
   to = "/resume.html"
   status = 200
+[[redirects]]
+  from = "/booking-proposal"
+  to = "/booking-proposal.html"
+  status = 200
 
 # Public HTML duplicates. Extensionless is the canonical URL already served
 # at 200 (and trailing slashes already 301 there). force is required because
