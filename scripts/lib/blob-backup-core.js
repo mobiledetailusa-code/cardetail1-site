@@ -18,6 +18,7 @@ const zlib = require('zlib');
 const MAGIC = Buffer.from('CD1BAK1\n', 'utf8');
 const KDF = { name: 'scrypt', N: 1 << 15, r: 8, p: 1 };
 const MIN_PASSPHRASE = 20;
+const MAX_BYTES = 300 * 1024 * 1024; // whole backup is held in memory; split with --stores above this
 
 /** Store tiers. `ephemeral` stores are never exported (sessions, rate limits, health probes). */
 const STORE_TIERS = {
@@ -44,6 +45,16 @@ const STORE_TIERS = {
   ],
 };
 
+/** Compares the site's real store list with the tiers. Store names are not PII. */
+function classifySiteStores(siteStores) {
+  const known = new Set(Object.values(STORE_TIERS).flat());
+  const names = siteStores.filter((n) => !n.startsWith('deploy:'));
+  return {
+    unclassified: names.filter((n) => !known.has(n)).sort(),
+    absentFromSite: [...STORE_TIERS.critical, ...STORE_TIERS.links].filter((n) => !names.includes(n)),
+  };
+}
+
 function resolveStores(spec) {
   const out = new Set();
   for (const part of String(spec || 'critical,links').split(',').map((s) => s.trim()).filter(Boolean)) {
@@ -66,6 +77,10 @@ function assertPassphrase(passphrase) {
 }
 
 function deriveKey(passphrase, salt, kdf = KDF) {
+  const pow2 = Number.isInteger(kdf.N) && kdf.N > 0 && (kdf.N & (kdf.N - 1)) === 0;
+  if (!pow2 || kdf.N < 1 << 14 || kdf.N > 1 << 20 || !(kdf.r >= 1 && kdf.r <= 16) || !(kdf.p >= 1 && kdf.p <= 4)) {
+    throw new Error('unsupported key-derivation parameters');
+  }
   return crypto.scryptSync(passphrase, salt, 32, { N: kdf.N, r: kdf.r, p: kdf.p, maxmem: 128 * kdf.N * kdf.r * 2 });
 }
 
@@ -78,10 +93,12 @@ async function listKeys(store) {
 }
 
 /** Reads every key of every store (read-only). Returns { entries, manifest }. */
-async function collect({ storeFor, stores, onProgress = () => {} }) {
+async function collect({ storeFor, stores, onProgress = () => {}, maxBytes = MAX_BYTES }) {
   const entries = {};
-  const manifest = { stores: {} };
+  const manifest = { startedAt: new Date().toISOString(), stores: {} };
+  let total = 0;
   for (const name of stores) {
+    const storeStartedAt = new Date().toISOString();
     const store = storeFor(name);
     const keys = await listKeys(store);
     const rows = [];
@@ -91,12 +108,15 @@ async function collect({ storeFor, stores, onProgress = () => {} }) {
       if (!got) continue; // deleted between list and get
       const data = Buffer.from(got.data);
       bytes += data.length;
+      total += data.length;
+      if (total > maxBytes) throw new Error(`backup exceeds ${maxBytes} bytes; split it with --stores`);
       rows.push({ k: key, m: got.metadata || {}, d: data.toString('base64'), h: sha256(data) });
     }
     entries[name] = rows;
-    manifest.stores[name] = { keys: rows.length, bytes, digest: sha256(Buffer.from(rows.map((r) => `${r.k}\0${r.h}`).join('\n'))) };
+    manifest.stores[name] = { startedAt: storeStartedAt, keys: rows.length, bytes, digest: sha256(Buffer.from(rows.map((r) => `${r.k}\0${r.h}`).join('\n'))) };
     onProgress(name, rows.length, bytes);
   }
+  manifest.finishedAt = new Date().toISOString();
   return { entries, manifest };
 }
 
@@ -160,7 +180,7 @@ function verify({ manifest, entries }) {
 
 /**
  * Writes entries into target stores.
- * mode: 'missing-only' (default; never overwrites) | 'overwrite'.
+ * mode: 'missing-only' (default; conditional onlyIfNew write, never overwrites, race-safe) | 'overwrite'.
  * dryRun (default true): counts what would be written, writes nothing.
  * rename(name) maps source store name -> target store name.
  */
@@ -173,16 +193,20 @@ async function restore({ entries, storeFor, stores, mode = 'missing-only', dryRu
     const target = storeFor(rename(name));
     const r = { target: rename(name), total: rows.length, written: 0, skippedExisting: 0 };
     for (const row of rows) {
-      if (mode === 'missing-only' && (await target.getMetadata(row.k))) { r.skippedExisting += 1; continue; }
-      if (!dryRun) {
-        const buf = Buffer.from(row.d, 'base64');
-        await target.set(row.k, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length), { metadata: row.m });
+      if (dryRun) {
+        if (mode === 'missing-only' && (await target.getMetadata(row.k))) r.skippedExisting += 1;
+        else r.written += 1;
+        continue;
       }
-      r.written += 1;
+      const buf = Buffer.from(row.d, 'base64');
+      const opts = mode === 'missing-only' ? { metadata: row.m, onlyIfNew: true } : { metadata: row.m };
+      const res = await target.set(row.k, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length), opts);
+      if (mode === 'missing-only' && res && res.modified === false) r.skippedExisting += 1;
+      else r.written += 1;
     }
     report[name] = r;
   }
   return report;
 }
 
-module.exports = { STORE_TIERS, MIN_PASSPHRASE, resolveStores, collect, encrypt, decrypt, readHeader, verify, restore, listKeys };
+module.exports = { STORE_TIERS, MIN_PASSPHRASE, MAX_BYTES, classifySiteStores, resolveStores, collect, encrypt, decrypt, readHeader, verify, restore, listKeys };

@@ -26,7 +26,11 @@ function memoryStore() {
       return v ? { data: v.data.buffer.slice(v.data.byteOffset, v.data.byteOffset + v.data.length), etag: 'e', metadata: v.metadata } : null;
     },
     async getMetadata(key) { const v = map.get(key); return v ? { etag: 'e', metadata: v.metadata } : null; },
-    async set(key, value, opts = {}) { map.set(key, { data: Buffer.from(value), metadata: opts.metadata || {} }); },
+    async set(key, value, opts = {}) {
+      if (opts.onlyIfNew && map.has(key)) return { modified: false };
+      map.set(key, { data: Buffer.from(value), metadata: opts.metadata || {} });
+      return { modified: true, etag: 'e2' };
+    },
   };
 }
 
@@ -109,6 +113,36 @@ test('verify detects a corrupted value inside a decrypted payload', async () => 
   const { entries, manifest } = await Core.collect({ storeFor: src.storeFor, stores: ['cd1-bookings'] });
   entries['cd1-bookings'][0].d = Buffer.from('corrupt').toString('base64');
   assert.ok(Core.verify({ entries, manifest }).length > 0);
+});
+
+test('missing-only is a conditional write: a key created after the existence check is not overwritten', async () => {
+  const src = registry();
+  await seed(src);
+  const { entries } = await Core.collect({ storeFor: src.storeFor, stores: ['cd1-bookings'] });
+  const dst = registry();
+  const t = dst.storeFor('cd1-bookings');
+  t.getMetadata = async () => null; // simulate the race: looks absent, then a live write lands
+  await t.set('appt_SYNTH_2', Buffer.from('LIVE'));
+  const r = await Core.restore({ entries, storeFor: dst.storeFor, dryRun: false });
+  assert.equal(t.map.get('appt_SYNTH_2').data.toString(), 'LIVE');
+  assert.equal(r['cd1-bookings'].skippedExisting, 1);
+  assert.equal(r['cd1-bookings'].written, 2);
+});
+
+test('size cap, hostile KDF parameters, site store classification', async () => {
+  const src = registry();
+  await seed(src);
+  await assert.rejects(Core.collect({ storeFor: src.storeFor, stores: STORES, maxBytes: 10 }), /split it with --stores/);
+  const file = Core.encrypt({ ...(await Core.collect({ storeFor: src.storeFor, stores: ['cd1-bookings'] })), passphrase: PASS });
+  const { header, bodyStart } = Core.readHeader(file);
+  header.kdf.N = 2 ** 30;
+  const h = Buffer.from(JSON.stringify(header));
+  const len = Buffer.alloc(4); len.writeUInt32BE(h.length, 0);
+  const hostile = Buffer.concat([file.subarray(0, 8), len, h, file.subarray(bodyStart)]);
+  assert.throws(() => Core.decrypt(hostile, PASS), /unsupported key-derivation/);
+  const c = Core.classifySiteStores(['cd1-bookings', 'legacy-store', 'deploy:abc']);
+  assert.deepEqual(c.unclassified, ['legacy-store']);
+  assert.ok(c.absentFromSite.includes('revenue-leads'));
 });
 
 test('store selection: tiers resolve, ephemeral stores are refused', () => {

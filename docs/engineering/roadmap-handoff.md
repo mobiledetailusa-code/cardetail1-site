@@ -3,7 +3,7 @@
 _Updated 2026-12-10. Start here when resuming (any agent)._
 
 ## Priorities (finish in order; no new major features before 1–3 are done)
-1. **Recovery readiness** — blocks every activation below. Tooling done (#468, synthetic drill 7/7). Remaining, owner-only (`runbooks.md` §6):
+1. **Recovery readiness** — blocks every activation below. Tooling merged (#468, synthetic drill 9/9). Remaining, owner-only (`runbooks.md` §6):
    - first production Blob backup + `verify` (§6.1);
    - confirm Prisma Postgres backups (§6.4 step 1);
    - Postgres test restore + `migrate status` lineage (§6.4 steps 2–4).
@@ -28,8 +28,8 @@ _Updated 2026-12-10. Start here when resuming (any agent)._
    - multi-team lanes.
 
 ## Current hand-off
-- **Last work (2026-12-10):** #467 merged (`332cf935`, docs only, no deploy). CRM stack rebased on it: `feat/crm-phase1` `e930187a`, `feat/crm-phase2` `ec59a1cd` (pre-rebase `5769004a` / `fc06015b` had CI 6/6). Recovery tooling: #468 (`ops/recovery-readiness`), runbook §6.
-- **Next action (owner):** runbooks §6.1 + §6.4, then approve #465+#466 (§6.6). **Next action (agent):** none until the owner reports those results; then record them in `state.md`.
+- **Last work (2026-12-10):** #467 merged (`332cf935`, docs only, no deploy). CRM stack rebased on it: `feat/crm-phase1` `e930187a`, `feat/crm-phase2` `ec59a1cd` (pre-rebase `5769004a` / `fc06015b` had CI 6/6). #468 merged (recovery tooling, runbook §6). CI 6/6 on #465 `e930187a` and #466 `ec59a1cd`; both stay draft.
+- **Next action (owner):** runbooks §6.1 (first backup, copy-ready), §6.1a (approve policy, schedule task), §6.4 (Prisma backups), then approve #465+#466 and follow §6.6 steps 3–6 exactly. **Next action (agent):** none until the owner reports those results; then record them in `state.md`.
 - **Resume CRM:**
   ```bash
   git fetch origin
@@ -46,6 +46,7 @@ _Updated 2026-12-10. Start here when resuming (any agent)._
 - **Owner decisions pending:**
   - production Blob backup + Postgres backup verification / test restore (§6.1, §6.4);
   - accept or reject "PG test restore recommended, not required, for CRM" (§6.6 step 2);
+  - approve backup policy RPO 24 h / RTO 4 h / retention 30 d (§6.1a);
   - merge approval for #465 + #466;
   - proposal validity;
   - verbal-consent campaign update;

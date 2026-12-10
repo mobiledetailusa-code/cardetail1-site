@@ -5,6 +5,7 @@
  * Encrypted Netlify Blobs backup / restore. Runbook: docs/engineering/runbooks.md §6.
  *
  *   node scripts/blob-backup.js export  --site <siteId> --out <file.cd1bak> [--stores critical,links] [--source-production]
+ *   node scripts/blob-backup.js stores  --site <siteId>          (store names only; flags unclassified stores)
  *   node scripts/blob-backup.js verify  --in <file.cd1bak>
  *   node scripts/blob-backup.js restore --in <file.cd1bak> --site <siteId> [--stores a,b] [--mode missing-only|overwrite]
  *                                       [--store-suffix -drill] [--apply] [--target-production]
@@ -48,12 +49,29 @@ function passphrase() {
   return p;
 }
 
-function storeFactory(siteID) {
+function credentials(siteID) {
   const token = String(process.env.NETLIFY_AUTH_TOKEN || '').trim();
   if (!token) fail('set NETLIFY_AUTH_TOKEN');
   if (!/^[0-9a-f-]{36}$/.test(siteID || '')) fail('--site <siteId> required');
+  return { siteID, token };
+}
+
+function storeFactory(siteID) {
+  const c = credentials(siteID);
   const { getStore } = require('../netlify/lib/guarded-blobs'); // test processes are blocked by test-isolation
-  return (name) => getStore({ name, siteID, token });
+  return (name) => getStore({ name, ...c });
+}
+
+async function siteStores(siteID) {
+  const { listStores } = require('../netlify/lib/guarded-blobs');
+  const { stores } = await listStores(credentials(siteID));
+  return Core.classifySiteStores(stores);
+}
+
+async function cmdStores(a) {
+  const { unclassified, absentFromSite } = await siteStores(a.site);
+  console.log(`unclassified (exported by default): ${unclassified.join(', ') || 'none'}`);
+  console.log(`classified but not on site yet: ${absentFromSite.join(', ') || 'none'}`);
 }
 
 function insideRepo(p) {
@@ -70,6 +88,11 @@ async function cmdExport(a) {
   if (a.site === PRODUCTION_SITE_ID && !a['source-production']) fail('production export needs --source-production (owner approval)');
   const pass = passphrase();
   const stores = Core.resolveStores(a.stores);
+  if (!a.stores) {
+    // Completeness: also export any store on the site that the tiers do not know yet.
+    const { unclassified } = await siteStores(a.site);
+    for (const n of unclassified) { console.log(`  including unclassified store ${n}`); stores.push(n); }
+  }
   const { entries, manifest } = await Core.collect({
     storeFor: storeFactory(a.site), stores,
     onProgress: (n, k, b) => console.log(`  ${n}: ${k} keys, ${b} bytes`),
@@ -88,6 +111,7 @@ function load(a) {
 async function cmdVerify(a) {
   const { buf, header, manifest, entries } = load(a);
   console.log(`created ${header.createdAt}, source ${header.source}, file sha256 ${fileSha(buf)}`);
+  console.log(`read window ${manifest.startedAt} .. ${manifest.finishedAt} (not a point-in-time snapshot)`);
   for (const [n, s] of Object.entries(manifest.stores)) console.log(`  ${n}: ${s.keys} keys, ${s.bytes} bytes`);
   const problems = Core.verify({ manifest, entries });
   if (problems.length) { problems.forEach((p) => console.error(`  PROBLEM ${p}`)); process.exit(1); }
@@ -119,8 +143,8 @@ async function cmdRestore(a) {
 
 async function main() {
   const a = args(process.argv.slice(2));
-  const cmd = { export: cmdExport, verify: cmdVerify, restore: cmdRestore }[a._[0]];
-  if (!cmd) fail('usage: export | verify | restore (see header of scripts/blob-backup.js)');
+  const cmd = { export: cmdExport, stores: cmdStores, verify: cmdVerify, restore: cmdRestore }[a._[0]];
+  if (!cmd) fail('usage: export | stores | verify | restore (see header of scripts/blob-backup.js)');
   await cmd(a);
 }
 

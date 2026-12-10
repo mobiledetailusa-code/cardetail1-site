@@ -46,7 +46,7 @@
 - Customer portal access by SMS needs a verified phone.
 
 **Next steps:**
-1. Recovery readiness: exact minimum in `runbooks.md` §6.6.
+1. Recovery readiness, then activation: exact steps and commands in `runbooks.md` §6.6.
 2. Owner review, then merge #465 + #466 together, CI 6/6.
 3. Release with flags off.
 4. Owner approves proposal validity, then sets `CD1_CRM_ASSISTED_BOOKING=true`.

@@ -7,7 +7,7 @@ _Last verified: 2026-12-10. Re-verify with the commands at the end before acting
 |---|---|
 | Published deploy | `6b19eba2` (env-only change on master `859f907a`: some variables made production-only, "Phase A partial") |
 | Rollback target | `6b19e402` (same code, previous env). Older: `6b1918c5` (before #464) |
-| Code in production | `859f907a` (PR #464 runtime isolation). master is ahead by docs/tooling only (#467, #468), not deployed |
+| Code in production | `859f907a` (PR #464 runtime isolation). master is ahead by docs/operator tooling only (#467, #468); nothing to deploy |
 | Netlify site | `cardetail1`, `stop_builds=true` (no Git auto-deploys; CLI releases only) |
 | Non-production deploys | visitor access Private (team login); anonymous → 401 |
 
@@ -17,14 +17,13 @@ _Last verified: 2026-12-10. Re-verify with the commands at the end before acting
 ## Active PRs (release candidates, in order)
 | PR | Branch → base | Head | State | Notes |
 |---|---|---|---|---|
-| #465 | `feat/crm-phase1` → `master` | `e930187a` (rebased on `332cf935`) | implemented, draft; CI re-run after rebase | CRM leads + read-only customer overview. **Do not merge alone.** |
-| #466 | `feat/crm-phase2` → `feat/crm-phase1` | `ec59a1cd` (rebased) | implemented, draft; CI re-run after rebase | Assisted booking. Contains Phase 1 compatibility fixes, so merge together with #465. Feature map: [features/crm.md](features/crm.md) |
-| #468 | `ops/recovery-readiness` → `master` | see PR | implemented, draft | Encrypted Blob backup/restore tool + runbook §6. No runtime change; merge needs no deploy |
+| #465 | `feat/crm-phase1` → `master` | `e930187a` (rebased on `332cf935`) | implemented, draft, CI 6/6 | CRM leads + read-only customer overview. **Do not merge alone.** |
+| #466 | `feat/crm-phase2` → `feat/crm-phase1` | `ec59a1cd` (rebased) | implemented, draft, CI 6/6 | Assisted booking. Contains Phase 1 compatibility fixes, so merge together with #465. Feature map: [features/crm.md](features/crm.md) |
 
 ## Recovery readiness
 | Item | State |
 |---|---|
-| Blob backup tool | implemented (#468); synthetic restore drill 7/7 on 2026-12-10 |
+| Blob backup tool | merged (#468, 2026-12-10; `git log --grep '#468'`); synthetic restore drill 9/9; daily script + policy in runbooks §6.1a (proposed: RPO 24 h, RTO 4 h, retention 30 d) |
 | Production Blob backup | **not taken** (owner, runbooks §6.1) |
 | Postgres backups (Prisma Console) | **unverified** (owner, §6.4) |
 | Postgres test restore + lineage | **not done** (owner, §6.4) |

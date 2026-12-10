@@ -25,4 +25,11 @@ function getStore(...args) {
   return blobs.getStore(...args);
 }
 
-module.exports = { getStore };
+// Store-name listing for the operator backup script (scripts/blob-backup.js).
+async function listStores(...args) {
+  const state = runtimeIsolationState();
+  if (!state.allowed) throw new Error('blob store listing blocked outside production runtime');
+  return blobs.listStores(...args);
+}
+
+module.exports = { getStore, listStores };
