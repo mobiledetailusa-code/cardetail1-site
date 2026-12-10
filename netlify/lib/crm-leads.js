@@ -37,6 +37,7 @@ const SYSTEM_ACTIVITY_KINDS = Object.freeze([
   // CRM Phase 2 (assisted booking), written by the server only:
   'proposal_created', 'proposal_link_reissued', 'proposal_cancelled',
   'proposal_expired', 'proposal_unavailable', 'proposal_accepted',
+  'proposal_delivered', 'assisted_booking_created',
 ]);
 const MAX_ACTIVITIES = 200;
 const MAX_TEXT = 500;

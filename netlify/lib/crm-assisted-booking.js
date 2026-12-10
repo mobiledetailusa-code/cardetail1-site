@@ -186,6 +186,25 @@ function defaultDeps() {
       if (!prisma) return { ok: false, error: 'identity_unavailable' };
       return require('./customer-account-service').linkBookingToAccount(prisma, { bookingId, customerAccountId, actor });
     },
+    // Existing notification infrastructure (no new provider): lifecycle
+    // notices with their ledger/claims/outbox dedupe, and the single staff
+    // confirmation path (confirmed-capacity protection, one notice).
+    notify: {
+      emitRequestReceived: (...a) => require('./booking-transactional-notifications').emitRequestReceived(...a),
+      persistLifecycleNotify: (...a) => require('./appointment-lifecycle-notifications').persistLifecycleNotify(...a),
+      kickLifecycleOutbox: (...a) => require('./appointment-lifecycle-notifications').kickLifecycleOutbox(...a),
+    },
+    confirm: (args) => require('./booking-confirm').confirmAppointment(args),
+    messaging: {
+      claim: (key) => require('./booking-transactional-notifications').claimChannelSend(key),
+      complete: (claimKey, status) => require('./booking-transactional-notifications').completeChannelClaim(claimKey, status),
+      emailConfigured: () => require('./booking-transactional-notifications').resendEmailConfigured(),
+      sendEmail: (msg) => require('./booking-transactional-notifications').sendResendEmail(msg),
+      smsEnabled: (env) => require('./booking-transactional-notifications').customerTransactionalSmsEnabled(env),
+      enqueueSms: (input, opts) => require('./sms-outbox').enqueueSms(input, opts),
+    },
+    prisma: undefined, // libraries resolve their own client when absent
+    notifyEnv: process.env,
     listGarageVehicles: async (phone) => require('./customer-vehicles').listVehiclesForOwner(phone),
     appendOpsAudit: async (entry) => {
       const A = require('./operations-audit');
@@ -275,6 +294,7 @@ function indexKey(bookingId) { return `crm/proposal-index/${bookingId}`; }
 const ACTIVE_PREFIX = 'crm/proposal-active/';
 const LINK_PREFIX = 'crm/proposal-link/';
 function activeKey(bookingId) { return `${ACTIVE_PREFIX}${bookingId}`; }
+function directKey(bookingId) { return `crm/direct/${bookingId}`; }
 function linkKey(bookingId) { return `${LINK_PREFIX}${bookingId}`; }
 function openKey(origin) { return `crm/proposal-open/${sha(`cd1-crm-proposal|${origin.kind}|${origin.id}`).slice(0, 40)}`; }
 
@@ -370,6 +390,7 @@ function projectForOwner(p, nowMs = Date.now()) {
     createdAt: p.createdAt,
     acceptance: p.acceptance ? { acceptedAt: p.acceptance.acceptedAt, termsVersion: p.acceptance.termsVersion } : null,
     accountLink: p.accountLink ? { status: p.accountLink.status, reason: p.accountLink.reason || null } : null,
+    delivery: p.delivery ? { email: p.delivery.email, sms: p.delivery.sms, at: p.delivery.at } : null,
     history: (p.history || []).slice(-20),
   };
 }
@@ -415,14 +436,20 @@ async function readProposal(s, bookingId) {
 
 /** CAS update with re-read on conflict; `mutate` returns the next record or null (no change). */
 async function updateProposal(s, bookingId, mutate) {
+  return updateRecordAt(s, proposalKey(bookingId), mutate);
+}
+
+/** CAS update of any CRM record keyed by bookingId; result.proposal = the record. */
+async function updateRecordAt(s, key, mutate) {
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    const { proposal, etag } = await readProposal(s, bookingId);
-    if (!proposal) return { ok: false, error: 'not_found' };
-    const next = await mutate(JSON.parse(JSON.stringify(proposal)));
-    if (!next) return { ok: true, proposal, changed: false };
-    next.version = (Number(proposal.version) || 1) + 1;
+    const { value, etag } = await Crm.readWithEtag(s, key);
+    const current = value && value.bookingId ? value : null;
+    if (!current) return { ok: false, error: 'not_found' };
+    const next = await mutate(JSON.parse(JSON.stringify(current)));
+    if (!next) return { ok: true, proposal: current, changed: false };
+    next.version = (Number(current.version) || 1) + 1;
     next.updatedAt = new Date().toISOString();
-    if (await Crm.casWrite(s, proposalKey(bookingId), next, etag)) return { ok: true, proposal: next, changed: true };
+    if (await Crm.casWrite(s, key, next, etag)) return { ok: true, proposal: next, changed: true };
   }
   return { ok: false, error: 'version_conflict' };
 }
@@ -694,9 +721,16 @@ async function createProposal(input = {}, deps) {
   await Crm.audit('crm_proposal_created', {
     bookingRef: ref(bookingId), origin: resolved.origin.kind, held: !!hold.held, totalCents: quote.totalCents,
   });
+  const url = acceptanceUrl(token.token, d.tokens);
+  const delivery = input.deliver === false
+    ? { email: { status: 'skipped', reason: 'owner_will_share' }, sms: { status: 'skipped', reason: 'owner_will_share' } }
+    : await deliverProposalLink(s, proposal, url, String(token.tokenHash).slice(0, 12), d);
+  const latest = delivery.proposal || proposal;
+  delete delivery.proposal;
   return {
-    proposal: projectForOwner(proposal, nowMs),
-    acceptanceUrl: acceptanceUrl(token.token, d.tokens),
+    proposal: projectForOwner(latest, nowMs),
+    acceptanceUrl: url,
+    delivery,
     replayed: false,
   };
 }
@@ -818,7 +852,400 @@ async function reissueLink(bookingId, expectedVersion, deps) {
     await Crm.recordLeadEvent(p.origin.id, { kind: 'proposal_link_reissued', extra: { bookingRef: ref(bookingId) } }).catch(() => null);
   }
   await Crm.audit('crm_proposal_link_reissued', { bookingRef: ref(bookingId) });
-  return { proposal: projectForOwner(res.proposal, nowMs), acceptanceUrl: acceptanceUrl(token.token, d.tokens) };
+  const url = acceptanceUrl(token.token, d.tokens);
+  const delivery = await deliverProposalLink(s, res.proposal, url, String(token.tokenHash).slice(0, 12), d);
+  const latest = delivery.proposal || res.proposal;
+  delete delivery.proposal;
+  return { proposal: projectForOwner(latest, nowMs), acceptanceUrl: url, delivery };
+}
+
+// ── proposal link delivery (existing channels, authorized only) ─────────────
+
+function usd(c) {
+  return `${(Number(c || 0) / 100).toFixed(2)}`;
+}
+
+function proposalEmail(p, url) {
+  const N = require('./booking-transactional-notifications');
+  const q = p.quote || {};
+  const service = (q.lines || []).map((l) => `${l.packageName} · ${l.tierLabel}`).join(', ');
+  const expires = new Date(p.expiresAt).toLocaleString('en-US', { timeZone: TIME_ZONE, dateStyle: 'medium', timeStyle: 'short' });
+  const when = `${q.preferredDate || ''}, arrival window starting ${q.preferredTime || ''}`;
+  const name = p.customer.firstName || 'there';
+  const text = [
+    `Hi ${name},`,
+    '',
+    `${N.customerFacingBrand()} prepared this appointment for you. Nothing is booked until you accept.`,
+    '',
+    `When: ${when}`,
+    `Service: ${service}`,
+    `Total: ${usd(q.totalCents)} (pay at the appointment)`,
+    '',
+    `Review and accept: ${url}`,
+    `This proposal is valid until ${expires} (New York time).`,
+  ].join('\n');
+  const e = N.escapeHtml;
+  const html = `<p>Hi ${e(name)},</p><p>${e(N.customerFacingBrand())} prepared this appointment for you. Nothing is booked until you accept.</p>`
+    + `<p><b>When:</b> ${e(when)}<br><b>Service:</b> ${e(service)}<br><b>Total:</b> ${e(usd(q.totalCents))} (pay at the appointment)</p>`
+    + `<p><a href="${e(url)}">Review and accept your booking proposal</a></p><p>Valid until ${e(expires)} (New York time).</p>`;
+  return { subject: `Your ${N.customerFacingBrand()} booking proposal`, text, html };
+}
+
+/**
+ * Send the acceptance link through the channels the customer authorized:
+ *   e-mail   to the proposal's e-mail (transactional, as booking notices);
+ *            one send per link (claim keyed by link), never a resend loop.
+ *   SMS      only with the customer's existing account-level consent to the
+ *            account's verified phone (outbox re-checks consent and STOP);
+ *            idempotent per link.
+ * Delivery never undoes the proposal; the owner sees what went out.
+ */
+async function deliverProposalLink(s, p, url, tokenRef, d) {
+  const out = { email: { status: 'skipped', reason: 'no_email' }, sms: { status: 'skipped', reason: 'no_account_consent' } };
+  const m = d.messaging;
+  if (p.customer.email) {
+    const key = `crm.proposal:${p.bookingId}:${tokenRef}:email`;
+    try {
+      const claim = m.emailConfigured() ? await m.claim(key) : null;
+      if (!m.emailConfigured()) out.email = { status: 'skipped', reason: 'email_not_configured' };
+      else if (!claim || !claim.claimed) out.email = { status: 'skipped', reason: claim && claim.reason === 'pending' ? 'in_progress' : 'already_sent' };
+      else {
+        const r = await m.sendEmail({ to: p.customer.email, ...proposalEmail(p, url) });
+        out.email = r && r.sent ? { status: 'sent', reason: null } : { status: r && r.skipped ? 'skipped' : 'failed', reason: (r && r.reason) || 'send_failed' };
+        await m.complete(claim.claimKey, r && r.sent ? 'sent' : (r && r.skipped ? 'suppressed' : 'failed')).catch(() => null);
+      }
+    } catch {
+      out.email = { status: 'failed', reason: 'email_unavailable' };
+    }
+  }
+  const accountId = p.origin && p.origin.customerAccountId;
+  if (accountId && p.customer.phone) {
+    if (!m.smsEnabled(d.notifyEnv)) out.sms = { status: 'skipped', reason: 'customer_sms_not_enabled' };
+    else {
+      try {
+        const q = p.quote || {};
+        const queued = await m.enqueueSms({
+          idempotencyKey: `crm-proposal-${p.bookingId}-${tokenRef}`.replace(/[^A-Za-z0-9_.:-]/g, '-'),
+          audience: 'customer',
+          customerAccountId: accountId,
+          bookingId: p.bookingId,
+          booking: null, // no booking yet: only account-level consent applies
+          toE164: `+1${digits10(p.customer.phone)}`,
+          templateKey: require('./sms-templates').TEMPLATE_KEYS.CRM_PROPOSAL,
+          templateData: {
+            date: q.preferredDate, window: q.preferredTime,
+            service: (q.lines || []).map((l) => l.packageName).join(' + '),
+            price: usd(q.totalCents), url,
+          },
+        }, { prisma: d.prisma, env: d.notifyEnv });
+        if (queued && queued.ok && queued.queued) {
+          out.sms = { status: 'queued', reason: queued.idempotent ? 'already_queued' : null };
+          if (queued.outbox && queued.outbox.id) await d.notify.kickLifecycleOutbox([queued.outbox.id], { prisma: d.prisma, env: d.notifyEnv }).catch(() => null);
+        } else out.sms = { status: queued && queued.ok ? 'skipped' : 'failed', reason: (queued && (queued.reason || queued.error)) || 'sms_not_queued' };
+      } catch {
+        out.sms = { status: 'failed', reason: 'sms_unavailable' };
+      }
+    }
+  }
+  const saved = await updateProposal(s, p.bookingId, (cur) => {
+    cur.delivery = { ...out, tokenRef, at: new Date(d.now()).toISOString() };
+    pushHistory(cur, historyEntry('link_delivered', 'system', { email: out.email.status, sms: out.sms.status }));
+    return cur;
+  }).catch(() => null);
+  out.proposal = (saved && saved.proposal) || p;
+  if (p.origin.kind === 'lead' && (out.email.status === 'sent' || out.sms.status === 'queued')) {
+    await Crm.recordLeadEvent(p.origin.id, { kind: 'proposal_delivered', extra: { bookingRef: ref(p.bookingId), email: out.email.status, sms: out.sms.status } }).catch(() => null);
+  }
+  return out;
+}
+
+// ── direct assisted booking (customer authorized by phone / SMS) ────────────
+
+const AUTH_CHANNELS = new Set(['phone', 'sms', 'in_person']);
+const AUTH_MAX_AGE_MS = 14 * 86400 * 1000;
+
+/**
+ * The owner records the customer's authorization. This is NOT a digital
+ * acceptance by the customer and is never stored as one: no
+ * acceptedBookingPolicy, no policyVersion, no SMS checkbox consent.
+ */
+function validateAuthorization(a, nowMs) {
+  if (!a || typeof a !== 'object' || a.confirmed !== true) throw new CrmError('authorization_required');
+  const channel = String(a.channel || '').trim();
+  if (!AUTH_CHANNELS.has(channel)) throw new CrmError('invalid_authorization_channel');
+  if (a.termsDisclosed !== true) throw new CrmError('terms_disclosure_required');
+  const at = a.authorizedAt ? Date.parse(a.authorizedAt) : nowMs;
+  if (!Number.isFinite(at) || at > nowMs + 5 * 60 * 1000 || at < nowMs - AUTH_MAX_AGE_MS) throw new CrmError('invalid_authorization_time');
+  return {
+    method: 'owner_recorded_customer_authorization',
+    channel,
+    authorizedAt: new Date(at).toISOString(),
+    recordedAt: new Date(nowMs).toISOString(),
+    recordedBy: 'owner',
+    priceConfirmed: true,
+    termsVersionDisclosed: TERMS_POLICY_VERSION,
+    termsUrl: TERMS_URL,
+    customerDigitalAcceptance: false,
+    note: clean(a.note, 300) || null,
+  };
+}
+
+function directFingerprint(input) {
+  const v = input.vehicle || {};
+  return sha(JSON.stringify([
+    clean(input.leadId, 48), clean(input.customerAccountId, 64),
+    clean(v.packageId, 40), clean(v.tierKey, 40), [...(Array.isArray(v.addonIds) ? v.addonIds : [])].map(String).sort(), clean(v.garageVehicleId, 64), clean(v.label, 80),
+    clean(input.preferredDate, 10), clean(input.preferredTime, 16), clean(input.zipCode, 10), clean(input.address, 200),
+    clean(input.quoteHash, 64), input.authorization && clean(input.authorization.channel, 16), input.confirmNow === true,
+  ])).slice(0, 32);
+}
+
+function directAnnotate(rec) {
+  return {
+    bookingChannel: 'crm_assisted_direct',
+    assistedBooking: {
+      mode: 'direct',
+      directRequestId: rec.requestId,
+      origin: rec.origin.kind,
+      leadId: rec.origin.kind === 'lead' ? rec.origin.id : null,
+      leadSource: rec.origin.leadSource || null,
+      customerAccountId: rec.origin.customerAccountId || null,
+      createdBy: 'owner',
+      createdAt: rec.createdAt,
+      authorization: rec.authorization,
+      quoteHash: rec.quote.quoteHash,
+      totalCents: rec.quote.totalCents,
+    },
+  };
+}
+
+function isOurDirectBooking(booking, rec) {
+  return !!(booking && booking.assistedBooking && booking.assistedBooking.mode === 'direct'
+    && booking.assistedBooking.directRequestId === rec.requestId);
+}
+
+function channelSummary(delivery) {
+  const one = (r, queuedOk) => {
+    if (!r) return { status: 'unknown', reason: null };
+    if (r.sent) return { status: r.skipped ? 'already_sent' : 'sent', reason: null };
+    if (queuedOk && r.queued) return { status: 'queued', reason: r.idempotent ? 'already_queued' : null };
+    if (r.skipped) return { status: 'skipped', reason: r.reason || null };
+    return { status: 'failed', reason: r.reason || null };
+  };
+  return { email: one(delivery && delivery.email, false), sms: one(delivery && delivery.sms, true) };
+}
+
+function bookingConfirmed(b) {
+  return require('./booking-confirm').isConfirmedBooking(b);
+}
+
+const DIRECT_ERRORS = { booking_slot_unavailable: 'slot_unavailable', booking_time_unavailable: 'slot_unavailable', capacity_conflict: 'slot_unavailable' };
+
+/** Every step is idempotent; a retry with the same key resumes where it stopped. */
+async function runDirectSteps(s, bookingId, d, { replayed }) {
+  let { value: rec } = await Crm.readWithEtag(s, directKey(bookingId));
+  if (!rec) throw new CrmError('storage_unavailable', 503);
+  const bookings = await d.bookingsStore();
+  const readBooking = async () => bookings.get(bookingId, { type: 'json', consistency: 'strong' });
+
+  // 1. The booking: existing administrative path (server pricing, service
+  //    area, duration plan, atomic capacity), create-only on the fixed id.
+  let booking = await readBooking().catch(() => { throw new CrmError('storage_unavailable', 503); });
+  if (booking && !isOurDirectBooking(booking, rec)) throw new CrmError('storage_conflict', 409);
+  if (!booking) {
+    let result;
+    try {
+      result = await d.mutations.createAdminAppointment(bookings, rec.bookingBody, {
+        id: bookingId,
+        annotate: directAnnotate(rec),
+        eventAction: 'crm_assisted_booking_created',
+        eventActor: 'owner',
+        env: d.env,
+        verify: (b) => (quoteOf(b).quoteHash === rec.quote.quoteHash ? { ok: true } : { ok: false, error: 'price_changed', statusCode: 409 }),
+      });
+    } catch {
+      result = { ok: false, error: 'booking_store_failed', statusCode: 503 };
+    }
+    if (result && result.ok) booking = result.booking;
+    else if (result && result.error === 'booking_exists') {
+      booking = await readBooking().catch(() => null);
+      if (!isOurDirectBooking(booking, rec)) throw new CrmError('storage_conflict', 409);
+    } else {
+      const code = DIRECT_ERRORS[result && result.error] || (result && result.error) || 'booking_unavailable';
+      await updateRecordAt(s, directKey(bookingId), (cur) => {
+        cur.status = 'failed';
+        cur.lastError = code;
+        pushHistory(cur, historyEntry('booking_failed', 'system', { error: code }));
+        return cur;
+      }).catch(() => null);
+      throw new CrmError(code, (result && result.statusCode) || 503, (result && result.statusCode) >= 500 ? { retryable: true } : {});
+    }
+  }
+
+  // 2. Record, lead, audit (once).
+  const first = !rec.bookingCreatedAt;
+  const upd = await updateRecordAt(s, directKey(bookingId), (cur) => {
+    if (cur.bookingCreatedAt && cur.status !== 'failed') return null;
+    cur.status = 'booked';
+    cur.lastError = null;
+    cur.bookingCreatedAt = cur.bookingCreatedAt || new Date(d.now()).toISOString();
+    pushHistory(cur, historyEntry('booking_created', 'owner', { totalCents: cur.quote.totalCents }));
+    return cur;
+  });
+  rec = upd.proposal || rec;
+  if (first && upd.changed) {
+    if (rec.origin.kind === 'lead') {
+      await Crm.recordLeadEvent(rec.origin.id, {
+        kind: 'assisted_booking_created',
+        extra: { bookingRef: ref(bookingId), totalCents: rec.quote.totalCents, channel: rec.authorization.channel },
+        status: 'won',
+      }).catch(() => null);
+    }
+    await Crm.audit('crm_assisted_booking_created', { bookingRef: ref(bookingId), origin: rec.origin.kind, channel: rec.authorization.channel, totalCents: rec.quote.totalCents });
+    await d.appendOpsAudit({
+      bookingId,
+      actorType: 'owner',
+      actorId: 'crm',
+      action: 'crm_assisted_booking_created',
+      previousState: null,
+      resultingState: booking,
+      reason: `customer_authorized_by_${rec.authorization.channel}`,
+      sourcePortal: 'crm',
+    }).catch(() => null);
+  }
+
+  // 3. CustomerAccount (validated identity; retried by the sweep when down).
+  if (rec.origin.customerAccountId && !rec.accountLink) {
+    await s.setJSON(linkKey(bookingId), { bookingId, at: new Date(d.now()).toISOString() }).catch(() => null);
+    await linkAcceptedBooking(s, bookingId, d).catch(() => null);
+  }
+
+  // 4. Owner confirmation when requested: the single staff confirmation path
+  //    (confirmed-capacity protection; sends the confirmation notice once).
+  let confirmation = { requested: !!rec.confirmRequested, status: 'not_requested', error: null };
+  const current = await readBooking().catch(() => booking) || booking;
+  if (rec.confirmRequested) {
+    if (bookingConfirmed(current)) confirmation = { requested: true, status: 'confirmed', error: null };
+    else {
+      let r;
+      try {
+        r = await d.confirm({ bookingId, by: 'owner', source: 'crm_assisted', prisma: d.prisma, env: d.notifyEnv, transitionEnv: d.env });
+      } catch {
+        r = { ok: false, error: 'confirm_unavailable' };
+      }
+      confirmation = r && r.ok
+        ? { requested: true, status: 'confirmed', error: null, notice: r.notification || null }
+        : { requested: true, status: 'pending_review', error: (r && r.error) || 'confirm_failed' };
+    }
+  }
+
+  // 5. Notice for the persisted status. Confirmed → the confirmation notice
+  //    (sent by the confirmation path). Otherwise "request received". The
+  //    notification ledger, channel claims and SMS outbox keys make a retry
+  //    resend only a channel that failed, never a delivered one.
+  const latest = await readBooking().catch(() => current) || current;
+  let notification;
+  if (bookingConfirmed(latest)) {
+    notification = { event: 'booking.confirmed', ...(confirmation.notice ? { status: confirmation.notice.status, channels: confirmation.notice.channels } : { status: 'already_handled' }) };
+  } else {
+    let txn = null;
+    try {
+      txn = await d.notify.emitRequestReceived(latest, { source: 'crm_assisted', prisma: d.prisma, env: d.notifyEnv });
+    } catch {
+      txn = null;
+    }
+    if (txn && txn.booking && !txn.skipped) {
+      await d.notify.persistLifecycleNotify(bookings, bookingId, txn.booking, txn.delivery).catch(() => null);
+      const outboxId = txn.delivery && txn.delivery.sms && txn.delivery.sms.outboxId;
+      if (outboxId) await d.notify.kickLifecycleOutbox([outboxId], { prisma: d.prisma, env: d.notifyEnv }).catch(() => null);
+    }
+    notification = !txn || txn.ok === false
+      ? { event: 'booking.request_received', status: 'failed', channels: { email: { status: 'failed', reason: (txn && txn.error) || 'notify_failed' }, sms: { status: 'failed', reason: (txn && txn.error) || 'notify_failed' } } }
+      : { event: 'booking.request_received', status: txn.skipped ? (txn.reason || 'skipped') : 'attempted', channels: channelSummary(txn.delivery) };
+  }
+
+  const fin = await updateRecordAt(s, directKey(bookingId), (cur) => {
+    cur.confirmation = { requested: confirmation.requested, status: confirmation.status, error: confirmation.error };
+    cur.notification = { ...notification, at: new Date(d.now()).toISOString() };
+    pushHistory(cur, historyEntry(replayed ? 'retried' : 'completed', 'owner', { appointmentStatus: latest && latest.appointmentStatus, notice: notification.status }));
+    return cur;
+  }).catch(() => ({}));
+  const final = fin.proposal || rec;
+  return {
+    bookingId,
+    appointmentStatus: (latest && latest.appointmentStatus) || null,
+    confirmed: bookingConfirmed(latest),
+    totalCents: rec.quote.totalCents,
+    confirmation: { requested: confirmation.requested, status: confirmation.status, error: confirmation.error },
+    notification,
+    accountLink: final.accountLink ? { status: final.accountLink.status, reason: final.accountLink.reason || null } : null,
+    authorization: { channel: rec.authorization.channel, authorizedAt: rec.authorization.authorizedAt, termsVersionDisclosed: rec.authorization.termsVersionDisclosed },
+    replayed: !!replayed,
+  };
+}
+
+async function createDirectBooking(input = {}, deps) {
+  const d = withDeps(deps);
+  requireEnabled(d.env);
+  const idem = clean(input.idempotencyKey, 80);
+  if (!idem || !/^[A-Za-z0-9_.:-]{8,80}$/.test(idem)) throw new CrmError('invalid_idempotency_key');
+  const s = await store();
+  const fingerprint = directFingerprint(input);
+  const idemKey = `crm/direct-idem/${idem}`;
+  const prior = await Crm.readJson(s, idemKey);
+  if (prior && prior.bookingId) {
+    if (prior.fingerprint !== fingerprint) throw new CrmError('idempotency_conflict', 409);
+    return runDirectSteps(s, prior.bookingId, d, { replayed: true });
+  }
+
+  const nowMs = d.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const authorization = validateAuthorization(input.authorization, nowMs);
+  const resolved = await resolveOrigin(input, d);
+  const body = await buildBookingBody(input, resolved, d, nowMs);
+  const draft = await priceBody(body, d);
+  const quote = quoteOf(draft);
+  // The customer authorized a price: book only that exact server price.
+  if (String(input.quoteHash || '') !== quote.quoteHash) throw new CrmError('price_changed', 409);
+
+  const bookings = await d.bookingsStore();
+  let bookingId = null;
+  for (let i = 0; i < 5 && !bookingId; i += 1) {
+    const candidate = newBookingId();
+    const existing = await bookings.get(candidate, { type: 'json' }).catch(() => null);
+    if (!existing) bookingId = candidate;
+  }
+  if (!bookingId) throw new CrmError('storage_unavailable', 503);
+
+  const rec = {
+    bookingId,
+    kind: 'crm_direct_booking',
+    requestId: idem,
+    status: 'creating',
+    version: 1,
+    origin: resolved.origin,
+    customer: { firstName: body.firstName, lastName: body.lastName, phone: body.phone, email: body.email },
+    bookingBody: body,
+    quote,
+    authorization,
+    confirmRequested: input.confirmNow === true,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    createdBy: 'owner',
+    history: [historyEntry('requested', 'owner', { channel: authorization.channel, confirmNow: input.confirmNow === true })],
+    retentionExpiresAt: require('./revenue-store').retentionExpiresAt('leads'),
+  };
+  if (!(await Crm.createOnly(s, directKey(bookingId), rec))) throw new CrmError('storage_conflict', 409);
+  if (!(await Crm.createOnly(s, idemKey, { bookingId, fingerprint, at: nowIso }))) {
+    // A concurrent request with the same key won: drop ours, follow theirs.
+    await s.delete(directKey(bookingId)).catch(() => {});
+    const winner = await Crm.readJson(s, idemKey);
+    if (!winner || winner.fingerprint !== fingerprint) throw new CrmError('idempotency_conflict', 409);
+    const { value } = await Crm.readWithEtag(s, directKey(winner.bookingId));
+    if (!value) throw new CrmError('request_in_progress', 409, { retryable: true });
+    return runDirectSteps(s, winner.bookingId, d, { replayed: true });
+  }
+  return runDirectSteps(s, bookingId, d, { replayed: false });
 }
 
 // ── customer: view / accept ─────────────────────────────────────────────────
@@ -964,10 +1391,19 @@ async function attemptLink(p, accountId, d) {
   return { status: 'linked', reason: null };
 }
 
+/** The CRM record behind a booking: an accepted proposal or a direct booking. */
+async function readLinkSubject(s, bookingId) {
+  const { proposal } = await readProposal(s, bookingId);
+  if (proposal) return { key: proposalKey(bookingId), p: proposal, ready: proposal.status === STATUS.ACCEPTED };
+  const { value } = await Crm.readWithEtag(s, directKey(bookingId));
+  if (value && value.bookingId) return { key: directKey(bookingId), p: value, ready: !!value.bookingCreatedAt };
+  return { key: null, p: null, ready: false };
+}
+
 async function linkAcceptedBooking(s, bookingId, d) {
-  const { proposal: p } = await readProposal(s, bookingId);
+  const { key: recKey, p, ready } = await readLinkSubject(s, bookingId);
   const accountId = p && p.origin && p.origin.customerAccountId;
-  if (!p || p.status !== STATUS.ACCEPTED || !accountId) {
+  if (!p || !ready || !accountId) {
     await s.delete(linkKey(bookingId)).catch(() => {});
     return { status: 'not_applicable' };
   }
@@ -977,7 +1413,7 @@ async function linkAcceptedBooking(s, bookingId, d) {
   }
   const outcome = await attemptLink(p, accountId, d);
   let recorded = null;
-  const res = await updateProposal(s, bookingId, (cur) => {
+  const res = await updateRecordAt(s, recKey, (cur) => {
     const attempts = ((cur.accountLink && cur.accountLink.attempts) || 0) + 1;
     let status = outcome.status;
     if (status === 'pending' && attempts >= MAX_LINK_ATTEMPTS) status = 'failed';
@@ -1245,6 +1681,8 @@ module.exports = {
   viewProposal,
   acceptProposal,
   sweepProposals,
+  createDirectBooking,
+  validateAuthorization,
   loadAccountIdentityWithPrisma,
   appointmentStartMs,
   proposalExpiry,

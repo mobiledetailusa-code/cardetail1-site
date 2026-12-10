@@ -716,11 +716,12 @@ describe('assisted booking: endpoints, privacy and scope', () => {
     for (const s of [PHONE, 'Sample Caller', '10 Sample Street', token, '203.0.113.9']) assert.ok(!text.includes(s), s);
   });
 
-  it('no migrations, external CRM, messaging or parallel booking store', () => {
+  it('no migrations, external CRM, new messaging provider or parallel booking store', () => {
     const files = ['netlify/lib/crm-assisted-booking.js', 'netlify/functions/crm-proposal.js', 'netlify/functions/admin-crm.js'];
     for (const f of files) {
       const src = fs.readFileSync(path.join(ROOT, f), 'utf8').toLowerCase();
-      for (const bad of ['hubspot', 'new prismaclient', 'fetch(', 'axios', 'twilio', 'sendsms', 'sendemail', 'emitbookingnotification', 'resend.']) {
+      // Messaging only through the existing notification modules (no provider here).
+      for (const bad of ['hubspot', 'new prismaclient', 'fetch(', 'axios', 'twilio', 'api.resend.com', 'nodemailer', 'sendgrid', 'mailgun']) {
         assert.ok(!src.includes(bad), `${f}: ${bad}`);
       }
     }
@@ -1008,5 +1009,417 @@ describe('integration: production capacity gates (atomic + duration enforcement)
     const b = await storedBooking(id);
     assert.ok(b.durationSnapshot, 'booking carries the enforced duration snapshot');
     assert.equal(b.appointmentStatus, 'pending_review');
+  });
+});
+
+/* ------------------------------------------- direct assisted booking */
+// The owner books for a customer who authorized it by phone/SMS/in person.
+// Delivery is mocked at the provider edge (Resend fetch, SMS outbox rows);
+// the notification ledger, claims, templates and consent checks are the real
+// modules. Synthetic data only; nothing leaves the process.
+
+const Notify = require('../netlify/lib/booking-transactional-notifications');
+const BookingConfirm = require('../netlify/lib/booking-confirm');
+const Suppression = require('../netlify/lib/sms-suppression');
+
+const SMS_ENV = {
+  TWILIO_OUTBOX_ENABLED: 'true', TWILIO_ENABLED: 'true', CUSTOMER_TRANSACTIONAL_SMS_ENABLED: 'true',
+  CONTEXT: 'production', BRANCH: 'master', URL: 'https://cardetail1.com',
+};
+
+function fakePrisma({ consent = 'granted', verifiedPhone = '+12015550177', status = 'active' } = {}) {
+  const rows = new Map();
+  return {
+    rows,
+    customerAccount: {
+      findUnique: async ({ where }) => (where.id === 'acct_c1' ? {
+        id: 'acct_c1', status, profile: { normalizedPhone: verifiedPhone, phone: verifiedPhone },
+        consents: consent ? [{ channel: 'sms_transactional', status: consent, consentTextVersion: 'acct-v1' }] : [],
+      } : null),
+    },
+    smsOutbox: {
+      findUnique: async ({ where }) => rows.get(where.idempotencyKey) || null,
+      create: async ({ data }) => { const row = { id: `sms_${rows.size + 1}`, ...data }; rows.set(data.idempotencyKey, row); return row; },
+    },
+  };
+}
+
+/** Lifecycle notifier with the production ledger contract: once a channel is
+ *  recorded as sent/queued for this event, it is never sent again. */
+function ledgerNotifier({ failEmail = false, throwOnce = false } = {}) {
+  const sent = { email: 0, sms: 0, calls: 0 };
+  let thrown = false;
+  return {
+    sent,
+    emitRequestReceived: async (booking) => {
+      sent.calls += 1;
+      if (throwOnce && !thrown) { thrown = true; throw new Error('provider timeout'); }
+      const led = { ...(booking.transactionalNotifications || {}) };
+      const delivery = {};
+      if (led.rr_email && led.rr_email.status === 'sent') delivery.email = { sent: true, skipped: true, reason: 'already_sent' };
+      else if (failEmail) { delivery.email = { sent: false, reason: 'resend_503' }; led.rr_email = { status: 'failed' }; }
+      else { sent.email += 1; delivery.email = { sent: true }; led.rr_email = { status: 'sent' }; }
+      delivery.sms = { sent: false, skipped: true, reason: 'customer_sms_not_enabled' };
+      return { ok: true, delivery, booking: { ...booking, transactionalNotifications: led } };
+    },
+    persistLifecycleNotify: (...a) => require('../netlify/lib/appointment-lifecycle-notifications').persistLifecycleNotify(...a),
+    kickLifecycleOutbox: async () => null,
+  };
+}
+
+function directInput(leadId, quoteHash, extra = {}) {
+  return {
+    ...proposalInput(leadId),
+    idempotencyKey: `direct-${leadId}`,
+    quoteHash,
+    authorization: { confirmed: true, channel: 'phone', termsDisclosed: true, authorizedAt: new Date(clock - 60_000).toISOString() },
+    ...extra,
+  };
+}
+
+async function quoted(leadId, d, extra = {}) {
+  return (await assisted.quoteProposal(proposalInput(leadId, extra), d)).quote.quoteHash;
+}
+
+describe('direct assisted booking (customer authorized by phone/SMS)', () => {
+  let notifier;
+  let confirmedNotices;
+  let D;
+  beforeEach(() => {
+    notifier = ledgerNotifier();
+    confirmedNotices = 0;
+    D = (over = {}) => deps({
+      notify: notifier,
+      confirm: (args) => BookingConfirm.confirmAppointment({
+        ...args,
+        deps: { notifyConfirmed: async (b) => { confirmedNotices += 1; return { ...b, transactionalNotifications: { cf_email: { status: 'sent' } } }; } },
+      }),
+      ...over,
+    });
+  });
+
+  it('pending: books through the administrative path and sends "request received" once', async () => {
+    const leadId = await newLead();
+    const r = await assisted.createDirectBooking(directInput(leadId, await quoted(leadId, D())), D());
+    assert.equal(r.appointmentStatus, 'pending_review');
+    assert.equal(r.confirmed, false);
+    assert.equal(r.notification.event, 'booking.request_received');
+    assert.equal(r.notification.channels.email.status, 'sent');
+    assert.equal(r.notification.channels.sms.status, 'skipped');
+    assert.equal(notifier.sent.email, 1);
+    const b = await storedBooking(r.bookingId);
+    assert.equal(b.bookingChannel, 'crm_assisted_direct');
+    assert.equal(b.transactionalNotifications.rr_email.status, 'sent', 'ledger persisted on the booking');
+    // Holds capacity like any request (atomic path covered below).
+    assert.equal(b.appointmentStatus, 'pending_review');
+    const lead = await crm.getLead(leadId);
+    assert.equal(lead.crm.status, 'won');
+    assert.ok(lead.crm.activities.some((a) => a.kind === 'assisted_booking_created'));
+    assert.ok(opsAudit.some((e) => e.action === 'crm_assisted_booking_created' && e.actorType === 'owner'));
+  });
+
+  it('authorization is recorded as owner-recorded, never as customer digital acceptance', async () => {
+    const leadId = await newLead();
+    const r = await assisted.createDirectBooking(directInput(leadId, await quoted(leadId, D()), {
+      authorization: { confirmed: true, channel: 'sms', termsDisclosed: true, note: 'Customer replied YES' },
+    }), D());
+    const b = await storedBooking(r.bookingId);
+    const auth = b.assistedBooking.authorization;
+    assert.equal(b.assistedBooking.mode, 'direct');
+    assert.equal(b.assistedBooking.leadId, leadId);
+    assert.equal(auth.method, 'owner_recorded_customer_authorization');
+    assert.equal(auth.channel, 'sms');
+    assert.equal(auth.recordedBy, 'owner');
+    assert.equal(auth.customerDigitalAcceptance, false);
+    assert.equal(auth.termsVersionDisclosed, TERMS_POLICY_VERSION);
+    assert.ok(auth.authorizedAt && auth.recordedAt);
+    for (const k of ['acceptedBookingPolicy', 'policyVersion', 'transactionalSmsConsent', 'acceptance', 'termsAcceptedAt']) {
+      assert.equal(b[k], undefined, `${k} must not be fabricated`);
+    }
+  });
+
+  it('authorization is mandatory and validated', async () => {
+    const leadId = await newLead();
+    const hash = await quoted(leadId, D());
+    const bad = [
+      [{ authorization: undefined }, 'authorization_required'],
+      [{ authorization: { confirmed: true, channel: 'email', termsDisclosed: true } }, 'invalid_authorization_channel'],
+      [{ authorization: { confirmed: true, channel: 'phone', termsDisclosed: false } }, 'terms_disclosure_required'],
+      [{ authorization: { confirmed: true, channel: 'phone', termsDisclosed: true, authorizedAt: new Date(clock + 3600_000).toISOString() } }, 'invalid_authorization_time'],
+      [{ quoteHash: 'x'.repeat(32) }, 'price_changed'],
+      [{ idempotencyKey: '' }, 'invalid_idempotency_key'],
+    ];
+    for (const [over, code] of bad) {
+      await assert.rejects(assisted.createDirectBooking(directInput(leadId, hash, over), D()), (e) => e.code === code, code);
+    }
+    assert.equal(bookings._data.size, 0, 'nothing booked');
+  });
+
+  it('confirmed: explicit owner confirmation runs the single confirmation path; one confirmation notice', async () => {
+    const leadId = await newLead();
+    const hash = await quoted(leadId, D());
+    const r = await assisted.createDirectBooking(directInput(leadId, hash, { confirmNow: true }), D());
+    assert.equal(r.confirmed, true);
+    assert.equal(r.confirmation.status, 'confirmed');
+    assert.equal(r.notification.event, 'booking.confirmed');
+    assert.equal(confirmedNotices, 1);
+    assert.equal(notifier.sent.calls, 0, 'no "request received" for a booking that is already confirmed');
+    const b = await storedBooking(r.bookingId);
+    assert.ok(BookingConfirm.isConfirmedBooking(b));
+    // Retry: neither a second booking nor a second notice.
+    const again = await assisted.createDirectBooking(directInput(leadId, hash, { confirmNow: true }), D());
+    assert.equal(again.replayed, true);
+    assert.equal(again.bookingId, r.bookingId);
+    assert.equal(confirmedNotices, 1);
+  });
+
+  it('confirmation refused (capacity/coverage guard): stays pending, customer gets the accurate notice', async () => {
+    const leadId = await newLead();
+    const refuse = async () => ({ ok: false, confirmed: false, error: 'confirmed_capacity_conflict', statusCode: 409 });
+    const r = await assisted.createDirectBooking(directInput(leadId, await quoted(leadId, D()), { confirmNow: true }), D({ confirm: refuse }));
+    assert.equal(r.confirmed, false);
+    assert.equal(r.appointmentStatus, 'pending_review');
+    assert.equal(r.confirmation.status, 'pending_review');
+    assert.equal(r.confirmation.error, 'confirmed_capacity_conflict');
+    assert.equal(r.notification.event, 'booking.request_received');
+    assert.equal(notifier.sent.email, 1);
+  });
+
+  it('failed: slot unavailable books nothing and notifies nobody; out-of-area is refused', async () => {
+    const leadId = await newLead();
+    const hash = await quoted(leadId, D());
+    // Another request takes the only unit of capacity first.
+    const other = await newLead('2015550143');
+    await assisted.createDirectBooking(directInput(other, await quoted(other, D()), { idempotencyKey: 'direct-other-1' }), D({ env: ATOMIC }));
+    notifier.sent.calls = 0;
+    await assert.rejects(
+      assisted.createDirectBooking(directInput(leadId, hash), D({ env: ATOMIC })),
+      (e) => e.code === 'slot_unavailable',
+    );
+    assert.equal(notifier.sent.calls, 0);
+    const lead = await crm.getLead(leadId);
+    assert.notEqual(lead.crm.status, 'won');
+    await assert.rejects(
+      assisted.quoteProposal(proposalInput(leadId, { zipCode: '90210' }), D()),
+      (e) => ['out_of_service_area', 'invalid_zip'].includes(e.code),
+    );
+  });
+
+  it('duplicate: same key replays (one booking, one notice); same key with other data is refused; concurrent retries race safely', async () => {
+    const leadId = await newLead();
+    const hash = await quoted(leadId, D());
+    const [a, b] = await Promise.all([
+      assisted.createDirectBooking(directInput(leadId, hash), D()),
+      assisted.createDirectBooking(directInput(leadId, hash), D()),
+    ]);
+    assert.equal(a.bookingId, b.bookingId);
+    const c = await assisted.createDirectBooking(directInput(leadId, hash), D());
+    assert.equal(c.bookingId, a.bookingId);
+    assert.equal(c.replayed, true);
+    assert.equal(notifier.sent.email, 1, 'email sent exactly once across retries');
+    assert.equal(bookings._data.size, 1, 'exactly one booking');
+    await assert.rejects(
+      assisted.createDirectBooking(directInput(leadId, hash, { preferredTime: '2:00 PM' }), D()),
+      (e) => e.code === 'idempotency_conflict' || e.code === 'price_changed',
+    );
+    const directRecords = [...leads.map.keys()].filter((k) => k.startsWith('crm/direct/'));
+    assert.equal(directRecords.length, 1);
+  });
+
+  it('communication failure never undoes the booking; a retry resends only what failed', async () => {
+    notifier = ledgerNotifier({ throwOnce: true });
+    const leadId = await newLead();
+    const hash = await quoted(leadId, D());
+    const r = await assisted.createDirectBooking(directInput(leadId, hash), D());
+    assert.equal(r.appointmentStatus, 'pending_review');
+    assert.equal(r.notification.status, 'failed');
+    assert.ok(await storedBooking(r.bookingId), 'booking kept');
+    const retry = await assisted.createDirectBooking(directInput(leadId, hash), D());
+    assert.equal(retry.bookingId, r.bookingId);
+    assert.equal(retry.notification.channels.email.status, 'sent');
+    const third = await assisted.createDirectBooking(directInput(leadId, hash), D());
+    assert.equal(third.notification.channels.email.status, 'already_sent');
+    assert.equal(notifier.sent.email, 1);
+    // Provider error is reported as failed, not as sent.
+    notifier = ledgerNotifier({ failEmail: true });
+    const lead2 = await newLead('2015550144');
+    const f = await assisted.createDirectBooking(directInput(lead2, await quoted(lead2, D(), { preferredTime: '2:00 PM' }), { idempotencyKey: 'direct-fail-1', preferredTime: '2:00 PM' }), D());
+    assert.equal(f.notification.channels.email.status, 'failed');
+    assert.equal(f.notification.channels.email.reason, 'resend_503');
+  });
+
+  it('links the booking to the customer account (validated) and to the originating lead', async () => {
+    const r = await assisted.createDirectBooking({
+      customerAccountId: 'acct_c1',
+      address: '10 Sample Street', zipCode: '07601', preferredDate: DATE, preferredTime: '10:00 AM',
+      vehicle: { packageId: 'full', tierKey: 'suv2', addonIds: [], label: '2020 Honda CR-V' },
+      idempotencyKey: 'direct-acct-0001',
+      quoteHash: (await assisted.quoteProposal({ customerAccountId: 'acct_c1', address: '10 Sample Street', zipCode: '07601', preferredDate: DATE, preferredTime: '10:00 AM', vehicle: { packageId: 'full', tierKey: 'suv2', addonIds: [], label: '2020 Honda CR-V' } }, D())).quote.quoteHash,
+      authorization: { confirmed: true, channel: 'phone', termsDisclosed: true },
+    }, D());
+    assert.equal(r.accountLink.status, 'linked');
+    assert.equal(pgLinks.length, 1);
+    assert.equal(pgLinks[0].bookingId, r.bookingId);
+    const b = await storedBooking(r.bookingId);
+    assert.equal(b.assistedBooking.customerAccountId, 'acct_c1');
+  });
+
+  it('admin endpoint create_booking is gated, authenticated and returns the outcome', async () => {
+    adminCrm.__setCrmDependenciesForTests({ findAccounts: async () => [], assistedDeps: D() });
+    const leadId = await newLead();
+    const hash = await quoted(leadId, D());
+    const ok = await adminCall('POST', { body: { action: 'create_booking', ...directInput(leadId, hash) } });
+    assert.equal(ok.status, 201);
+    assert.equal(ok.body.booking.appointmentStatus, 'pending_review');
+    const replay = await adminCall('POST', { body: { action: 'create_booking', ...directInput(leadId, hash) } });
+    assert.equal(replay.status, 200);
+    delete process.env.CD1_CRM_ASSISTED_BOOKING;
+    adminCrm.__setCrmDependenciesForTests({ findAccounts: async () => [], assistedDeps: { ...D(), env: {} } });
+    const off = await adminCall('POST', { body: { action: 'create_booking', ...directInput(leadId, hash, { idempotencyKey: 'direct-off-0001' }) } });
+    assert.equal(off.status, 404);
+    const res = await adminCrm.handler({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ action: 'create_booking' }) });
+    assert.equal(res.statusCode, 401);
+  });
+});
+
+describe('assisted SMS consent: account-level only, never fabricated', () => {
+  const PH = '+12015550177';
+  const assistedBooking = (over = {}) => ({
+    id: 'bk_sms_1', bookingChannel: 'crm_assisted_direct', customerAccountId: 'acct_c1', phone: '2015550177',
+    firstName: 'Sample', preferredDate: DATE, preferredTime: '10:00 AM', appointmentStatus: 'pending_review', ...over,
+  });
+  afterEach(() => Suppression.setSuppressionReadOverride(null));
+
+  const send = (booking, prisma, extra = {}) => Notify.sendCustomerSms(PH, '', {
+    env: SMS_ENV, booking, customerAccountId: 'acct_c1', prisma, eventType: Notify.EVENT_REQUEST_RECEIVED,
+    accessUrl: 'https://cardetail1.com/a?t=synthetic', idempotencyKey: `t-${booking.id}`, ...extra,
+  });
+
+  it('granted account consent + verified phone: queued with the private portal link', async () => {
+    Suppression.setSuppressionReadOverride(async () => ({ ok: true, suppressed: false }));
+    const prisma = fakePrisma();
+    const r = await send(assistedBooking(), prisma);
+    assert.equal(r.queued, true, JSON.stringify(r));
+    const row = [...prisma.rows.values()][0];
+    assert.match(JSON.stringify(row.templateData), /a\?t=synthetic/);
+    // Same key again: the outbox dedupes (no second row).
+    await send(assistedBooking(), prisma);
+    assert.equal(prisma.rows.size, 1);
+  });
+
+  it('opted out (STOP), revoked or never granted: no SMS', async () => {
+    Suppression.setSuppressionReadOverride(async () => ({ ok: true, suppressed: true }));
+    assert.equal((await send(assistedBooking(), fakePrisma())).reason, 'sms_suppressed');
+    Suppression.setSuppressionReadOverride(async () => ({ ok: true, suppressed: false }));
+    assert.equal((await send(assistedBooking(), fakePrisma({ consent: 'revoked' }))).reason, 'sms_consent_required');
+    assert.equal((await send(assistedBooking(), fakePrisma({ consent: null }))).reason, 'sms_consent_required');
+  });
+
+  it('unverified or different phone: no SMS (and never a private link)', async () => {
+    Suppression.setSuppressionReadOverride(async () => ({ ok: true, suppressed: false }));
+    const r = await send(assistedBooking(), fakePrisma({ verifiedPhone: '+12015550199' }));
+    assert.equal(r.sent, false);
+    assert.equal(r.reason, 'verified_phone_mismatch');
+  });
+
+  it('public bookings keep requiring the checkout checkbox (default unchanged)', async () => {
+    Suppression.setSuppressionReadOverride(async () => ({ ok: true, suppressed: false }));
+    const r = await send(assistedBooking({ bookingChannel: 'web' }), fakePrisma());
+    assert.equal(r.reason, 'booking_sms_consent_required');
+    const noAcct = await Notify.sendCustomerSms(PH, '', { env: SMS_ENV, booking: assistedBooking({ customerAccountId: null }), customerAccountId: null, prisma: fakePrisma(), eventType: Notify.EVENT_REQUEST_RECEIVED });
+    assert.equal(noAcct.reason, 'booking_sms_consent_required');
+  });
+
+  it('SMS globally off: skipped before any consent lookup', async () => {
+    const r = await Notify.sendCustomerSms(PH, '', { env: {}, booking: assistedBooking(), customerAccountId: 'acct_c1', prisma: fakePrisma() });
+    assert.equal(r.reason, 'customer_sms_not_enabled');
+  });
+});
+
+describe('proposal links are delivered automatically through authorized channels', () => {
+  let emails;
+  let claims;
+  let prisma;
+  let smsOn;
+  let emailOn;
+  let failEmail;
+  beforeEach(() => {
+    emails = [];
+    claims = new Map();
+    prisma = fakePrisma();
+    smsOn = true;
+    emailOn = true;
+    failEmail = false;
+    Suppression.setSuppressionReadOverride(async () => ({ ok: true, suppressed: false }));
+  });
+  afterEach(() => Suppression.setSuppressionReadOverride(null));
+
+  const messaging = () => ({
+    claim: async (key) => {
+      const cur = claims.get(key);
+      if (cur && cur !== 'failed') return { claimed: false, reason: cur, claimKey: key };
+      claims.set(key, 'pending');
+      return { claimed: true, claimKey: key };
+    },
+    complete: async (k, st) => { claims.set(k, st); },
+    emailConfigured: () => emailOn,
+    sendEmail: async (msg) => { if (failEmail) return { sent: false, reason: 'resend_503' }; emails.push(msg); return { sent: true }; },
+    smsEnabled: () => smsOn,
+    enqueueSms: (input, opts) => require('../netlify/lib/sms-outbox').enqueueSms(input, { ...opts, env: SMS_ENV }),
+  });
+  const PD = (over = {}) => deps({ messaging: messaging(), prisma, notify: { kickLifecycleOutbox: async () => null }, ...over });
+  const acctInput = (extra = {}) => ({
+    customerAccountId: 'acct_c1', address: '10 Sample Street', zipCode: '07601', preferredDate: DATE, preferredTime: '10:00 AM',
+    vehicle: { packageId: 'full', tierKey: 'suv2', addonIds: [], label: '2020 Honda CR-V' }, ...extra,
+  });
+
+  it('e-mail and consented SMS both carry the acceptance link; nothing is "booked"', async () => {
+    const r = await assisted.createProposal(acctInput({ idempotencyKey: 'prop-deliver-1' }), PD());
+    assert.equal(r.delivery.email.status, 'sent');
+    assert.equal(r.delivery.sms.status, 'queued');
+    assert.equal(emails.length, 1);
+    assert.ok(emails[0].text.includes(r.acceptanceUrl));
+    assert.match(emails[0].text, /Nothing is booked until you accept/);
+    const row = [...prisma.rows.values()][0];
+    assert.equal(row.templateKey, 'crm.booking_proposal');
+    assert.equal(row.customerAccountId, 'acct_c1');
+    assert.equal(r.proposal.delivery.email.status, 'sent');
+    // Owner retry of the same request: no second delivery.
+    const again = await assisted.createProposal(acctInput({ idempotencyKey: 'prop-deliver-1' }), PD());
+    assert.equal(again.replayed, true);
+    assert.equal(emails.length, 1);
+    assert.equal(prisma.rows.size, 1);
+  });
+
+  it('no account consent (opted out / lead without account): e-mail only; SMS skipped with reason', async () => {
+    Suppression.setSuppressionReadOverride(async () => ({ ok: true, suppressed: true }));
+    const r = await assisted.createProposal(acctInput({ idempotencyKey: 'prop-deliver-2' }), PD());
+    assert.equal(r.delivery.sms.status, 'skipped');
+    assert.equal(r.delivery.sms.reason, 'sms_suppressed');
+    assert.equal(prisma.rows.size, 0);
+    const leadId = await newLead();
+    const l = await assisted.createProposal(proposalInput(leadId, { idempotencyKey: 'prop-deliver-3', preferredTime: '2:00 PM' }), PD());
+    assert.equal(l.delivery.sms.reason, 'no_account_consent');
+  });
+
+  it('delivery failure keeps the proposal and the manual link; reissue delivers again', async () => {
+    failEmail = true;
+    smsOn = false;
+    const r = await assisted.createProposal(acctInput({ idempotencyKey: 'prop-deliver-4' }), PD());
+    assert.equal(r.delivery.email.status, 'failed');
+    assert.equal(r.delivery.sms.reason, 'customer_sms_not_enabled');
+    assert.ok(r.acceptanceUrl, 'manual copy still available');
+    assert.equal(r.proposal.status, 'awaiting_acceptance');
+    failEmail = false;
+    const re = await assisted.reissueLink(r.proposal.bookingId, r.proposal.version, PD());
+    assert.equal(re.delivery.email.status, 'sent');
+    assert.ok(emails[0].text.includes(re.acceptanceUrl));
+  });
+
+  it('owner may choose to share the link manually (no automatic delivery)', async () => {
+    const r = await assisted.createProposal(acctInput({ idempotencyKey: 'prop-deliver-5', deliver: false }), PD());
+    assert.equal(r.delivery.email.reason, 'owner_will_share');
+    assert.equal(emails.length, 0);
+    assert.equal(prisma.rows.size, 0);
   });
 });

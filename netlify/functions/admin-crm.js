@@ -133,6 +133,11 @@ exports.handler = async (event) => {
       const result = await assisted.quoteProposal(body, assistedDeps());
       return reply(200, { ok: true, ...result });
     }
+    if (action === 'create_booking') {
+      // Direct assisted booking: the customer authorized it by phone/SMS/in person.
+      const result = await assisted.createDirectBooking(body, assistedDeps());
+      return reply(result.replayed ? 200 : 201, { ok: true, booking: result });
+    }
     if (action === 'create_proposal') {
       const result = await assisted.createProposal(body, assistedDeps());
       return reply(result.replayed ? 200 : 201, { ok: true, ...result });
