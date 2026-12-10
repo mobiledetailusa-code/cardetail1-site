@@ -129,15 +129,18 @@ Remove-Item Env:NETLIFY_AUTH_TOKEN, Env:CD1_BACKUP_PASSPHRASE
 | RPO (Postgres) | ~3 h (Starter snapshots, 7 days) + 24 h independent dump | §6.4; the daily task adds `pg-*.cd1pg` once the owner saves a backup URL |
 | RTO | 4 h | 6.3 steps take minutes of machine time; the budget is human: find the file, verify, dry run, apply, reconcile |
 | Retention | 30 days | The daily script deletes `blobs-*.cd1bak` older than 30 days. Keep one file per month only if the owner wants longer history (PII: keep as little as possible) |
-| Copies | 2 | Encrypted local drive (BitLocker, included in Windows Pro) + the owner's existing cloud folder (files are already encrypted). No new service |
+| Copies | 2 | `%USERPROFILE%\cd1-backups` on C: (BitLocker on, verified 2026-12-10) + `%OneDrive%\cd1-backups` (already-encrypted files; existing OneDrive, no new service) |
 | Drill | monthly | `verify` the newest file; quarterly, restore dry run against production (`restore` without `--apply` writes nothing) |
 
 Setup (once): `powershell -File scripts\blob-backup-daily.ps1 -Setup` stores the PAT and passphrase DPAPI-encrypted for the current Windows user. Schedule:
 ```powershell
-$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -File C:\Projects\Cardetail1\repository\dz-project\scripts\blob-backup-daily.ps1 -Dest D:\cd1-backups'
-Register-ScheduledTask -TaskName 'cd1-blob-backup' -Action $a -Trigger (New-ScheduledTaskTrigger -Daily -At 3am) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
+$r = 'C:\Projects\Cardetail1\worktrees\backup-runner'   # detached master checkout used only by the task
+$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -File $r\scripts\blob-backup-daily.ps1 -Dest $env:USERPROFILE\cd1-backups -CopyTo $env:OneDrive\cd1-backups"
+Register-ScheduledTask -TaskName 'cd1-backup-daily' -Action $a -Trigger (New-ScheduledTaskTrigger -Daily -At 3am) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
+$c = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -File $r\scripts\blob-backup-daily.ps1 -Check -Dest $env:USERPROFILE\cd1-backups"
+Register-ScheduledTask -TaskName 'cd1-backup-check' -Action $c -Trigger (New-ScheduledTaskTrigger -Daily -At 9am) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
 ```
-The PC must be on (StartWhenAvailable runs a missed backup at next boot). Check weekly that a new file exists; a missing day breaks the 24 h RPO.
+Alerts: a failed run and the 09:00 check (no verified Blob backup in 26 h) both pop up a Windows alert; every run appends one line (file names + OK/FAIL, no secrets) to `cd1-backups\backup.log`. The PC must be on; StartWhenAvailable catches up after boot. Update the runner with `git -C $r fetch; git -C $r checkout --detach origin/master` after merges that touch `scripts/`.
 
 ### 6.2 Restore drill (synthetic — done 2026-12-10)
 `node --require ./tests/support/test-isolation.cjs --test tests/blob-backup.test.js` → 7/7: byte-identical round trip with metadata, dry run writes nothing, `missing-only` never overwrites, `overwrite`, `-drill` rename, wrong passphrase / tampered body / tampered header rejected, corrupted value detected, ephemeral refused, production guards. No network, no credentials.
