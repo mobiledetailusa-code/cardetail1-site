@@ -44,6 +44,8 @@ test('internal files from the audit are not in the published artifact', () => {
     'package-lock.json',
     'BACKEND-SETUP.md',
     'README.md',
+    'AGENTS.md',
+    'CLAUDE.md',
     'netlify.toml',
     'prisma.config.ts',
     '.env.example',
