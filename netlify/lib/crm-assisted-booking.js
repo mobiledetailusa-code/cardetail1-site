@@ -245,6 +245,7 @@ function proposalOptions(env = process.env) {
     validity: proposalValidity(env),
     capacityMode: (() => { try { return require('./checkout-capacity').mode(env); } catch { return 'unknown'; } })(),
     termsVersion: TERMS_POLICY_VERSION,
+    verbalSms: verbalSmsOptions(env),
     catalog: carCatalog(),
     timeOptions: timeOptions(),
   };
@@ -990,6 +991,47 @@ function validateAuthorization(a, nowMs) {
   };
 }
 
+// ── operational SMS consent given verbally (separate, optional, gated) ─────
+
+function verbalSmsOptions(env) {
+  const P = require('./sms-program');
+  const enabled = P.verbalSmsConsentPathEnabled(env);
+  return {
+    enabled,
+    reason: enabled ? null : 'campaign_not_verified_for_verbal_opt_in',
+    script: P.VERBAL_CONSENT_SCRIPT,
+    textVersion: P.VERBAL_CONSENT_TEXT_VERSION,
+    channels: P.VERBAL_CONSENT_CHANNELS,
+  };
+}
+
+/**
+ * Optional. Never required to book; never booking authorization; never
+ * promotional; never phone verification or account consent. While the path is
+ * disabled nothing is recorded (the owner UI does not offer it).
+ */
+function validateVerbalSmsConsent(c, phone, nowMs, env) {
+  if (!c || c.granted !== true) return { status: 'not_given', record: null };
+  const P = require('./sms-program');
+  if (!P.verbalSmsConsentPathEnabled(env)) return { status: 'disabled', record: null };
+  if (c.scriptRead !== true) throw new CrmError('sms_consent_script_required');
+  const channel = String(c.channel || '').trim();
+  if (!P.VERBAL_CONSENT_CHANNELS.includes(channel)) throw new CrmError('invalid_sms_consent_channel');
+  if (!digits10(phone)) throw new CrmError('sms_consent_phone_required');
+  const at = c.consentedAt ? Date.parse(c.consentedAt) : nowMs;
+  if (!Number.isFinite(at) || at > nowMs + 5 * 60 * 1000 || at < nowMs - AUTH_MAX_AGE_MS) throw new CrmError('invalid_sms_consent_time');
+  return {
+    status: 'recorded',
+    record: P.canonicalVerbalSmsConsent({
+      channel,
+      consentedAt: new Date(at).toISOString(),
+      recordedAt: new Date(nowMs).toISOString(),
+      phoneRaw: phone,
+      note: clean(c.note, 200) || null,
+    }),
+  };
+}
+
 function directFingerprint(input) {
   const v = input.vehicle || {};
   return sha(JSON.stringify([
@@ -997,12 +1039,14 @@ function directFingerprint(input) {
     clean(v.packageId, 40), clean(v.tierKey, 40), [...(Array.isArray(v.addonIds) ? v.addonIds : [])].map(String).sort(), clean(v.garageVehicleId, 64), clean(v.label, 80),
     clean(input.preferredDate, 10), clean(input.preferredTime, 16), clean(input.zipCode, 10), clean(input.address, 200),
     clean(input.quoteHash, 64), input.authorization && clean(input.authorization.channel, 16), input.confirmNow === true,
+    !!(input.smsConsent && input.smsConsent.granted === true),
   ])).slice(0, 32);
 }
 
 function directAnnotate(rec) {
   return {
     bookingChannel: 'crm_assisted_direct',
+    ...(rec.verbalSmsConsent ? { verbalSmsConsent: rec.verbalSmsConsent } : {}),
     assistedBooking: {
       mode: 'direct',
       directRequestId: rec.requestId,
@@ -1101,7 +1145,7 @@ async function runDirectSteps(s, bookingId, d, { replayed }) {
         status: 'won',
       }).catch(() => null);
     }
-    await Crm.audit('crm_assisted_booking_created', { bookingRef: ref(bookingId), origin: rec.origin.kind, channel: rec.authorization.channel, totalCents: rec.quote.totalCents });
+    await Crm.audit('crm_assisted_booking_created', { bookingRef: ref(bookingId), origin: rec.origin.kind, channel: rec.authorization.channel, totalCents: rec.quote.totalCents, smsConsent: rec.smsConsentStatus || 'not_given' });
     await d.appendOpsAudit({
       bookingId,
       actorType: 'owner',
@@ -1180,8 +1224,71 @@ async function runDirectSteps(s, bookingId, d, { replayed }) {
     notification,
     accountLink: final.accountLink ? { status: final.accountLink.status, reason: final.accountLink.reason || null } : null,
     authorization: { channel: rec.authorization.channel, authorizedAt: rec.authorization.authorizedAt, termsVersionDisclosed: rec.authorization.termsVersionDisclosed },
+    smsConsent: { status: rec.smsConsentStatus || 'not_given', channel: rec.verbalSmsConsent ? rec.verbalSmsConsent.channel : null },
     replayed: !!replayed,
   };
+}
+
+function projectDirectForOwner(r) {
+  const n = r.notification || {};
+  return {
+    bookingId: r.bookingId,
+    createdAt: r.createdAt,
+    status: r.status,
+    lastError: r.lastError || null,
+    customer: { name: [r.customer && r.customer.firstName, r.customer && r.customer.lastName].filter(Boolean).join(' ') || null },
+    origin: r.origin ? r.origin.kind : null,
+    preferredDate: r.quote && r.quote.preferredDate,
+    preferredTime: r.quote && r.quote.preferredTime,
+    totalCents: r.quote && r.quote.totalCents,
+    authorization: r.authorization ? { channel: r.authorization.channel, authorizedAt: r.authorization.authorizedAt } : null,
+    smsConsent: { status: r.smsConsentStatus || 'not_given' },
+    confirmation: r.confirmation || null,
+    notification: { event: n.event || null, status: n.status || null, channels: n.channels || null, at: n.at || null },
+    accountLink: r.accountLink ? { status: r.accountLink.status, reason: r.accountLink.reason || null } : null,
+  };
+}
+
+/** Owner view: recent direct bookings with notice and account-link status. */
+async function listDirectBookings({ limit = 100 } = {}, deps) {
+  const d = withDeps(deps);
+  requireEnabled(d.env);
+  const s = await store();
+  const keys = [];
+  for await (const page of s.list({ prefix: 'crm/direct/', paginate: true })) {
+    for (const b of (page && page.blobs) || []) {
+      keys.push(String(b.key));
+      if (keys.length >= limit) break;
+    }
+    if (keys.length >= limit) break;
+  }
+  const out = [];
+  for (const key of keys) {
+    const { value } = await Crm.readWithEtag(s, key).catch(() => ({ value: null }));
+    if (value && value.bookingId) out.push(projectDirectForOwner(value));
+  }
+  out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const bookings = await d.bookingsStore();
+  for (const row of out) {
+    const b = await bookings.get(row.bookingId, { type: 'json' }).catch(() => null);
+    row.appointmentStatus = b ? b.appointmentStatus || null : null;
+  }
+  return { bookings: out };
+}
+
+/**
+ * Retry the notices (and account link) of a direct booking: the same
+ * idempotent steps; delivered channels are never sent again and no second
+ * booking can be created.
+ */
+async function retryDirectNotices(bookingId, deps) {
+  const d = withDeps(deps);
+  requireEnabled(d.env);
+  if (!validBookingId(bookingId)) throw new CrmError('not_found', 404);
+  const s = await store();
+  const { value } = await Crm.readWithEtag(s, directKey(bookingId));
+  if (!value || !value.bookingCreatedAt) throw new CrmError('not_found', 404);
+  return runDirectSteps(s, bookingId, d, { replayed: true });
 }
 
 async function createDirectBooking(input = {}, deps) {
@@ -1229,6 +1336,10 @@ async function createDirectBooking(input = {}, deps) {
     quote,
     authorization,
     confirmRequested: input.confirmNow === true,
+    ...(() => {
+      const sms = validateVerbalSmsConsent(input.smsConsent, body.phone, nowMs, d.env);
+      return { smsConsentStatus: sms.status, verbalSmsConsent: sms.record };
+    })(),
     createdAt: nowIso,
     updatedAt: nowIso,
     createdBy: 'owner',
@@ -1682,6 +1793,8 @@ module.exports = {
   acceptProposal,
   sweepProposals,
   createDirectBooking,
+  listDirectBookings,
+  retryDirectNotices,
   validateAuthorization,
   loadAccountIdentityWithPrisma,
   appointmentStartMs,

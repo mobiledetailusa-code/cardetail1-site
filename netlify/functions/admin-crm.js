@@ -99,6 +99,10 @@ exports.handler = async (event) => {
       if (view === 'proposal_options') {
         return reply(200, { ok: true, ...assisted.proposalOptions(process.env) });
       }
+      if (view === 'direct_bookings') {
+        const result = await assisted.listDirectBookings({}, assistedDeps());
+        return reply(200, { ok: true, ...result });
+      }
       if (view === 'proposals') {
         const result = await assisted.listProposals({}, assistedDeps());
         return reply(200, { ok: true, ...result });
@@ -137,6 +141,10 @@ exports.handler = async (event) => {
       // Direct assisted booking: the customer authorized it by phone/SMS/in person.
       const result = await assisted.createDirectBooking(body, assistedDeps());
       return reply(result.replayed ? 200 : 201, { ok: true, booking: result });
+    }
+    if (action === 'retry_booking_notices') {
+      const result = await assisted.retryDirectNotices(String(body.bookingId || ''), assistedDeps());
+      return reply(200, { ok: true, booking: result });
     }
     if (action === 'create_proposal') {
       const result = await assisted.createProposal(body, assistedDeps());

@@ -22,7 +22,7 @@ const { normalizeUsPhoneDigits, normalizeUsPhoneE164 } = require('./phone-auth')
 const { smsOutboxPolicy, enabled } = require('./twilio-runtime-policy');
 const { enqueueSms, smsSafeIdempotencyKey } = require('./sms-outbox');
 const { smsSafeEventPart, isAppointmentCancelled } = require('./appointment-lifecycle-state');
-const { bookingSmsConsentGranted } = require('./sms-program');
+const { bookingSmsConsentGranted, verbalSmsConsentGranted } = require('./sms-program');
 const { renderSmsTemplate, bookingTemplateData, TEMPLATE_KEYS } = require('./sms-templates');
 const { loadAccountVerifiedPhoneE164 } = require('./sms-consent-service');
 
@@ -945,6 +945,23 @@ function resolveCustomerBookingSmsPlan({
   if (!bookingSmsConsentGranted(booking)) {
     return { send: false, reason: 'booking_sms_consent_required' };
   }
+  return planForConsentedBooking({ booking, toE164, verifiedPhoneE164, eventType, accessUrl });
+}
+
+/**
+ * Owner-recorded verbal consent (CRM bookings, gated off by default). Same
+ * private-link rule as the checkbox: /a?t= only when the account's verified
+ * phone is the destination; otherwise a summary without the link. Verbal
+ * consent never counts as phone verification.
+ */
+function resolveVerbalConsentSmsPlan({ booking, toE164, verifiedPhoneE164, eventType, accessUrl = '', env } = {}) {
+  if (!verbalSmsConsentGranted(booking, env || process.env)) {
+    return { send: false, reason: 'booking_sms_consent_required' };
+  }
+  return planForConsentedBooking({ booking, toE164, verifiedPhoneE164, eventType, accessUrl });
+}
+
+function planForConsentedBooking({ booking, toE164, verifiedPhoneE164, eventType, accessUrl = '' }) {
   const dest = normalizeUsPhoneE164(toE164 || booking.phone || booking.customerPhone || '');
   if (!dest) {
     return { send: false, reason: 'invalid_sms_recipient' };
@@ -1040,18 +1057,28 @@ async function sendCustomerSms(toE164, _body, metadata = {}) {
   }
   if (!toE164) return { sent: false, skipped: true, reason: 'no_customer_phone' };
   const bookingConsent = bookingSmsConsentGranted(metadata.booking);
+  const verbalConsent = !bookingConsent && verbalSmsConsentGranted(metadata.booking, metadata.env || process.env);
   // CRM-assisted bookings have no checkout checkbox (the owner entered them):
   // they never get booking-checkbox consent. They may use the customer's own
   // existing account-level consent instead, which enqueueSms re-checks
   // (account active, verified phone = destination, consent granted, no STOP).
-  const accountConsentPath = !bookingConsent && assistedAccountConsentEligible(metadata.booking, metadata.customerAccountId);
-  if (!bookingConsent && !accountConsentPath) {
+  const accountConsentPath = !bookingConsent && !verbalConsent && assistedAccountConsentEligible(metadata.booking, metadata.customerAccountId);
+  if (!bookingConsent && !verbalConsent && !accountConsentPath) {
     return { sent: false, skipped: true, reason: 'booking_sms_consent_required' };
   }
   const verifiedPhoneE164 = metadata.verifiedPhoneE164 !== undefined
     ? metadata.verifiedPhoneE164
     : await loadAccountVerifiedPhoneE164(metadata.customerAccountId, { prisma: metadata.prisma });
-  const plan = accountConsentPath
+  const plan = verbalConsent
+    ? resolveVerbalConsentSmsPlan({
+      booking: metadata.booking,
+      toE164,
+      verifiedPhoneE164,
+      eventType: metadata.eventType,
+      accessUrl: metadata.accessUrl || '',
+      env: metadata.env,
+    })
+    : accountConsentPath
     ? resolveAccountConsentSmsPlan({
       booking: metadata.booking,
       toE164,
@@ -1470,6 +1497,7 @@ module.exports = {
   customerTransactionalSmsEnabled,
   resolveCustomerBookingSmsPlan,
   resolveAccountConsentSmsPlan,
+  resolveVerbalConsentSmsPlan,
   assistedAccountConsentEligible,
   sendCustomerSms,
   sendResendEmail,

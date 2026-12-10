@@ -1423,3 +1423,149 @@ describe('proposal links are delivered automatically through authorized channels
     assert.equal(prisma.rows.size, 0);
   });
 });
+
+/* ------------------------------- verbal operational SMS consent (gated) */
+// First-time customers have no checkbox and no account consent. The owner may
+// record a verbal yes to operational texts, read from a fixed script. The
+// path stays OFF until the owner confirms the A2P campaign covers verbal
+// opt-in (second gate). Mocked outbox rows only; nothing is sent.
+
+const Program = require('../netlify/lib/sms-program');
+const VERBAL_ON = { [Program.VERBAL_CONSENT_GATE_ENV]: 'true', [Program.VERBAL_CAMPAIGN_VERIFIED_ENV]: 'true' };
+
+describe('verbal SMS consent for first-time customers (gated, separate)', () => {
+  let notifier;
+  const D = (over = {}) => deps({ notify: notifier, ...over });
+  const smsYes = (extra = {}) => ({ smsConsent: { granted: true, scriptRead: true, channel: 'phone', ...extra } });
+  beforeEach(() => { notifier = ledgerNotifier(); });
+  afterEach(() => Suppression.setSuppressionReadOverride(null));
+
+  it('is disabled by default and with only one gate; booking still completes, nothing recorded', async () => {
+    assert.equal(assisted.proposalOptions(GATE).verbalSms.enabled, false);
+    assert.equal(assisted.proposalOptions({ ...GATE, [Program.VERBAL_CONSENT_GATE_ENV]: 'true' }).verbalSms.enabled, false, 'campaign gate required too');
+    const leadId = await newLead();
+    const r = await assisted.createDirectBooking(directInput(leadId, await quoted(leadId, D()), smsYes()), D());
+    assert.equal(r.appointmentStatus, 'pending_review');
+    assert.equal(r.smsConsent.status, 'disabled');
+    assert.equal((await storedBooking(r.bookingId)).verbalSmsConsent, undefined);
+  });
+
+  it('SMS consent is never required to book', async () => {
+    const leadId = await newLead();
+    const r = await assisted.createDirectBooking(directInput(leadId, await quoted(leadId, D())), D({ env: { ...GATE, ...VERBAL_ON } }));
+    assert.equal(r.appointmentStatus, 'pending_review');
+    assert.equal(r.smsConsent.status, 'not_given');
+  });
+
+  it('recorded separately from booking authorization, promotional consent, phone verification and account consent', async () => {
+    const leadId = await newLead();
+    const r = await assisted.createDirectBooking(directInput(leadId, await quoted(leadId, D()), smsYes({ channel: 'in_person' })), D({ env: { ...GATE, ...VERBAL_ON } }));
+    assert.equal(r.smsConsent.status, 'recorded');
+    const b = await storedBooking(r.bookingId);
+    const c = b.verbalSmsConsent;
+    assert.equal(c.method, 'verbal_owner_recorded');
+    assert.equal(c.channel, 'in_person');
+    assert.equal(c.scope, 'transactional');
+    assert.equal(c.promotional, false);
+    assert.equal(c.phoneVerified, false);
+    assert.equal(c.customerDigitalAcceptance, false);
+    assert.equal(c.textVersion, Program.VERBAL_CONSENT_TEXT_VERSION);
+    assert.equal(c.phoneE164, '+12015550142');
+    assert.notEqual(b.assistedBooking.authorization, c, 'authorization is its own record');
+    assert.equal(b.assistedBooking.authorization.method, 'owner_recorded_customer_authorization');
+    for (const k of ['transactionalSmsConsent', 'transactionalSmsConsentAccepted', 'marketingConsent', 'acceptedBookingPolicy', 'policyVersion']) assert.equal(b[k], undefined, k);
+    const audits = [...audit.map.values()].map((v) => JSON.parse(v.body));
+    assert.ok(audits.some((a) => a.action === 'crm_assisted_booking_created' && a.meta.smsConsent === 'recorded'));
+  });
+
+  it('the script states brand, purpose, frequency, rates, STOP/HELP, not a condition, no marketing', () => {
+    const s = Program.VERBAL_CONSENT_SCRIPT;
+    for (const re of [/Cardetail1/, /appointment/, /frequency varies/i, /data rates may apply/i, /STOP/, /HELP/, /not required to book/i, /not send marketing/i]) assert.match(s, re);
+  });
+
+  it('incomplete consent is refused (script not read, text channel, no phone)', async () => {
+    const leadId = await newLead();
+    const hash = await quoted(leadId, D());
+    const E = D({ env: { ...GATE, ...VERBAL_ON } });
+    await assert.rejects(assisted.createDirectBooking(directInput(leadId, hash, smsYes({ scriptRead: false })), E), (e) => e.code === 'sms_consent_script_required');
+    await assert.rejects(assisted.createDirectBooking(directInput(leadId, hash, { idempotencyKey: 'direct-sms-ch-1', ...smsYes({ channel: 'sms' }) }), E), (e) => e.code === 'invalid_sms_consent_channel');
+    assert.equal(bookings._data.size, 0);
+  });
+
+  const verbalBooking = (over = {}) => ({
+    id: 'bk_verbal_1', bookingChannel: 'crm_assisted_direct', customerAccountId: null, phone: '2015550142',
+    firstName: 'Sample', preferredDate: DATE, preferredTime: '10:00 AM', appointmentStatus: 'pending_review',
+    verbalSmsConsent: Program.canonicalVerbalSmsConsent({ channel: 'phone', consentedAt: new Date(Date.now() - 60000).toISOString(), recordedAt: new Date().toISOString(), phoneRaw: '2015550142' }),
+    ...over,
+  });
+  const ENV = { ...SMS_ENV, ...VERBAL_ON };
+  const sendVerbal = (booking, prisma, env = ENV, extra = {}) => Notify.sendCustomerSms('+12015550142', '', {
+    env, booking, customerAccountId: booking.customerAccountId, prisma, eventType: Notify.EVENT_REQUEST_RECEIVED,
+    accessUrl: 'https://cardetail1.com/a?t=synthetic', idempotencyKey: `v-${booking.id}`, ...extra,
+  });
+
+  it('first-time customer: queued without the private link (phone not verified)', async () => {
+    Suppression.setSuppressionReadOverride(async () => ({ ok: true, suppressed: false }));
+    const prisma = fakePrisma();
+    const r = await sendVerbal(verbalBooking(), prisma);
+    assert.equal(r.queued, true, JSON.stringify(r));
+    assert.equal(r.smsMode, 'safe_confirmation');
+    assert.equal(r.accessLinkIncluded, false);
+    const row = [...prisma.rows.values()][0];
+    assert.doesNotMatch(JSON.stringify(row.templateData), /a\?t=/);
+    await sendVerbal(verbalBooking(), prisma);
+    assert.equal(prisma.rows.size, 1, 'retry does not duplicate the text');
+  });
+
+  it('private link only when the account verified phone is the destination', async () => {
+    Suppression.setSuppressionReadOverride(async () => ({ ok: true, suppressed: false }));
+    const prisma = fakePrisma({ verifiedPhone: '+12015550142' });
+    const r = await sendVerbal(verbalBooking({ customerAccountId: 'acct_c1' }), prisma);
+    assert.equal(r.accessLinkIncluded, true);
+  });
+
+  it('STOP and a newer account revocation win; gates off or tampered record send nothing', async () => {
+    Suppression.setSuppressionReadOverride(async () => ({ ok: true, suppressed: true }));
+    assert.equal((await sendVerbal(verbalBooking(), fakePrisma())).reason, 'sms_suppressed');
+    Suppression.setSuppressionReadOverride(async () => ({ ok: true, suppressed: false }));
+    const revoked = fakePrisma({ consent: 'revoked' });
+    revoked.customerAccount.findUnique = async () => ({ id: 'acct_c1', status: 'active', profile: {}, consents: [{ channel: 'sms_transactional', status: 'revoked', revokedAt: new Date().toISOString() }] });
+    assert.equal((await sendVerbal(verbalBooking({ customerAccountId: 'acct_c1' }), revoked)).reason, 'sms_consent_required');
+    assert.equal((await sendVerbal(verbalBooking(), fakePrisma(), SMS_ENV)).reason, 'booking_sms_consent_required', 'gates off');
+    const wrongPhone = verbalBooking();
+    wrongPhone.verbalSmsConsent = { ...wrongPhone.verbalSmsConsent, phoneE164: '+12015550199' };
+    assert.equal((await sendVerbal(wrongPhone, fakePrisma())).reason, 'booking_sms_consent_required');
+    assert.equal((await sendVerbal(verbalBooking({ bookingChannel: 'web' }), fakePrisma())).reason, 'booking_sms_consent_required', 'public bookings cannot use verbal consent');
+    const noScript = verbalBooking();
+    noScript.verbalSmsConsent = { ...noScript.verbalSmsConsent, scriptRead: false };
+    assert.equal((await sendVerbal(noScript, fakePrisma())).reason, 'booking_sms_consent_required');
+  });
+
+  it('owner list shows booking, delivery and account-link status; retry resends only failures', async () => {
+    notifier = ledgerNotifier({ throwOnce: true });
+    const leadId = await newLead();
+    const r = await assisted.createDirectBooking(directInput(leadId, await quoted(leadId, D())), D());
+    assert.equal(r.notification.status, 'failed');
+    let list = (await assisted.listDirectBookings({}, D())).bookings;
+    assert.equal(list.length, 1);
+    assert.equal(list[0].appointmentStatus, 'pending_review');
+    assert.equal(list[0].notification.status, 'failed');
+    assert.equal(list[0].smsConsent.status, 'not_given');
+    assert.ok('accountLink' in list[0]);
+    const again = await assisted.retryDirectNotices(r.bookingId, D());
+    assert.equal(again.notification.channels.email.status, 'sent');
+    await assisted.retryDirectNotices(r.bookingId, D());
+    assert.equal(notifier.sent.email, 1);
+    assert.equal(bookings._data.size, 1);
+    list = (await assisted.listDirectBookings({}, D())).bookings;
+    assert.equal(list[0].notification.channels.email.status, 'already_sent');
+    await assert.rejects(assisted.retryDirectNotices('CD1-NOPE0000-0000AA', D()), (e) => e.code === 'not_found');
+    adminCrm.__setCrmDependenciesForTests({ findAccounts: async () => [], assistedDeps: D() });
+    const view = await adminCall('GET', { query: { view: 'direct_bookings' } });
+    assert.equal(view.status, 200);
+    assert.equal(view.body.bookings.length, 1);
+    assert.doesNotMatch(JSON.stringify(view.body), /2015550142|example\.com/, 'no contact data in the owner list');
+    const retry = await adminCall('POST', { body: { action: 'retry_booking_notices', bookingId: r.bookingId } });
+    assert.equal(retry.status, 200);
+  });
+});

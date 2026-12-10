@@ -27,6 +27,66 @@ const LEGACY_BOOKING_CONSENT_TEXT_VERSION = 'dz-txn-sms-v2-2026-08-22';
 const BOOKING_CONSENT_SOURCE = 'public_booking_checkbox';
 const BOOKING_CONSENT_COPY = `I agree to receive text messages from ${PROGRAM_NAME} about my booking request, appointment updates, reminders, and service-related notifications. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Consent is not a condition of booking.`;
 
+// Verbal (phone / in-person) consent to operational texts, recorded by the
+// owner for a CRM-assisted booking. Separate from: the public checkbox above,
+// booking authorization (assistedBooking.authorization), account-level consent
+// and any promotional consent (never implied). Disabled unless BOTH:
+//   CD1_CRM_VERBAL_SMS_CONSENT=true
+//   CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED=true  (owner confirmed the A2P
+//     campaign message flow describes this verbal opt-in and script)
+const VERBAL_CONSENT_TEXT_VERSION = 'cd1-verbal-txn-sms-v1-2026-12-10';
+const VERBAL_CONSENT_SOURCE = 'crm_owner_recorded_verbal';
+const VERBAL_CONSENT_METHOD = 'verbal_owner_recorded';
+const VERBAL_CONSENT_CHANNELS = Object.freeze(['phone', 'in_person']);
+const VERBAL_CONSENT_GATE_ENV = 'CD1_CRM_VERBAL_SMS_CONSENT';
+const VERBAL_CAMPAIGN_VERIFIED_ENV = 'CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED';
+// Read to the customer word for word before recording consent.
+const VERBAL_CONSENT_SCRIPT = `May ${PROGRAM_NAME} text you at this number about this appointment, such as confirmations, reminders, schedule changes and service updates? Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Saying yes is not required to book, and we will not send marketing texts.`;
+const ASSISTED_SMS_BOOKING_CHANNELS = Object.freeze(['crm_assisted', 'crm_assisted_direct']);
+
+function flagOn(v) {
+  return /^(1|true|yes|on)$/i.test(String(v == null ? '' : v).trim());
+}
+
+function verbalSmsConsentPathEnabled(env = process.env) {
+  return flagOn(env[VERBAL_CONSENT_GATE_ENV]) && flagOn(env[VERBAL_CAMPAIGN_VERIFIED_ENV]);
+}
+
+/** Evidence object stored on the booking as verbalSmsConsent. */
+function canonicalVerbalSmsConsent({ channel, consentedAt, recordedAt, phoneRaw, note } = {}) {
+  return {
+    granted: true,
+    method: VERBAL_CONSENT_METHOD,
+    source: VERBAL_CONSENT_SOURCE,
+    channel,
+    scope: 'transactional',
+    promotional: false,
+    textVersion: VERBAL_CONSENT_TEXT_VERSION,
+    scriptRead: true,
+    programName: PROGRAM_NAME,
+    phoneE164: normalizeUsPhoneE164(phoneRaw) || null,
+    consentedAt: String(consentedAt || ''),
+    recordedAt: String(recordedAt || ''),
+    recordedBy: 'owner',
+    customerDigitalAcceptance: false,
+    phoneVerified: false,
+    note: note || null,
+  };
+}
+
+/** True only for a complete verbal record on a CRM booking, with the path on. */
+function verbalSmsConsentGranted(booking, env = process.env) {
+  if (!verbalSmsConsentPathEnabled(env)) return false;
+  if (!booking || !ASSISTED_SMS_BOOKING_CHANNELS.includes(String(booking.bookingChannel || ''))) return false;
+  const r = booking.verbalSmsConsent;
+  if (!r || r.granted !== true || r.method !== VERBAL_CONSENT_METHOD || r.source !== VERBAL_CONSENT_SOURCE) return false;
+  if (r.textVersion !== VERBAL_CONSENT_TEXT_VERSION || r.scriptRead !== true || r.scope !== 'transactional') return false;
+  if (!VERBAL_CONSENT_CHANNELS.includes(r.channel) || !bookingProgramNameRecognized(r.programName)) return false;
+  if (!Number.isFinite(Date.parse(r.consentedAt || '')) || !Number.isFinite(Date.parse(r.recordedAt || ''))) return false;
+  const bookingPhone = normalizeUsPhoneE164(booking.phone || booking.customerPhone || '');
+  return !!(r.phoneE164 && bookingPhone && bookingPhone === normalizeUsPhoneE164(r.phoneE164));
+}
+
 function bookingProgramNameRecognized(name) {
   return name === PROGRAM_NAME || name === LEGACY_PROGRAM_NAME;
 }
@@ -90,4 +150,15 @@ module.exports = {
   bookingConsentTextVersionRecognized,
   canonicalBookingSmsConsent,
   bookingSmsConsentGranted,
+  VERBAL_CONSENT_TEXT_VERSION,
+  VERBAL_CONSENT_SOURCE,
+  VERBAL_CONSENT_METHOD,
+  VERBAL_CONSENT_CHANNELS,
+  VERBAL_CONSENT_GATE_ENV,
+  VERBAL_CAMPAIGN_VERIFIED_ENV,
+  VERBAL_CONSENT_SCRIPT,
+  ASSISTED_SMS_BOOKING_CHANNELS,
+  verbalSmsConsentPathEnabled,
+  canonicalVerbalSmsConsent,
+  verbalSmsConsentGranted,
 };

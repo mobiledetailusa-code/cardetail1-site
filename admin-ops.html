@@ -699,6 +699,9 @@ label{display:block;font-size:12px;color:var(--mu);margin-bottom:5px}
       <p class="hint"><b>Booking proposal</b> (optional): the customer reviews and accepts the Terms online through a secure link we send them by e-mail (and text, if they opted in). Nothing is booked until they accept. <span id="crmPropValidity"></span></p>
       <div id="crmPropForm"></div>
       <div class="toolbar"><button type="button" class="btn ghost sm" id="crmPropReload">Reload</button></div>
+      <h4>Bookings created here</h4>
+      <div id="crmDirectList"><div class="empty">Loading…</div></div>
+      <h4>Proposals</h4>
       <div id="crmPropList"><div class="empty">Loading…</div></div>
     </div>
   </section>
@@ -5565,6 +5568,7 @@ async function loadTechs(fetchOpts, loadOpts) {
     if (!opts.enabled) return;
     const v = opts.validity || {};
     $('#crmPropValidity').textContent = 'Links stay valid ' + v.hours + ' h, and end at the latest ' + v.minLeadHours + ' h before the appointment (' + (v.approved ? 'approved' : 'proposed defaults, not yet approved') + '). Expired proposals close automatically. Capacity: ' + (opts.capacityMode === 'off' ? 'not held in the current capacity mode' : 'the time is held until the link expires') + '.';
+    crmRenderDirect().catch(() => { $('#crmDirectList').innerHTML = '<div class="empty">Could not load bookings.</div>'; });
     const { status, data } = await crmCall('GET', { view: 'proposals' });
     const list = $('#crmPropList');
     if (status !== 200) { list.innerHTML = '<div class="empty">Could not load proposals.</div>'; return; }
@@ -5584,6 +5588,33 @@ async function loadTechs(fetchOpts, loadOpts) {
     if (!c) return '';
     return name + ': ' + (CRM_NOTICE[c.status] || c.status) + (c.reason ? ' (' + String(c.reason).replace(/_/g, ' ') + ')' : '');
   }
+  const CRM_SMS_CONSENT = { recorded: 'text consent recorded (verbal)', not_given: 'no new text consent', disabled: 'text consent not recorded (verbal opt-in disabled)' };
+  const CRM_LINK = { linked: 'linked', pending: 'link pending (retrying)', skipped: 'not linked', failed: 'link failed' };
+  function crmDirectStatusLine(b) {
+    const n = b.notification || {};
+    const ch = n.channels || {};
+    const appt = b.appointmentStatus ? String(b.appointmentStatus).replace(/_/g, ' ') : (b.status === 'failed' ? 'not booked (' + String(b.lastError || 'error').replace(/_/g, ' ') + ')' : '—');
+    return 'Booking: ' + appt
+      + ' · ' + (n.event === 'booking.confirmed' ? 'confirmation' : 'request notice') + ': '
+      + ([crmChannelText('e-mail', ch.email), crmChannelText('text', ch.sms)].filter(Boolean).join(' · ') || String(n.status || 'n/a').replace(/_/g, ' '))
+      + ' · account: ' + (b.accountLink ? (CRM_LINK[b.accountLink.status] || b.accountLink.status) + (b.accountLink.reason ? ' (' + String(b.accountLink.reason).replace(/_/g, ' ') + ')' : '') : 'no account')
+      + ' · ' + (CRM_SMS_CONSENT[(b.smsConsent || {}).status] || 'no new text consent');
+  }
+  function crmNoticeFailed(b) {
+    const n = b.notification || {};
+    const ch = n.channels || {};
+    return n.status === 'failed' || (ch.email && ch.email.status === 'failed') || (ch.sms && ch.sms.status === 'failed');
+  }
+  async function crmRenderDirect() {
+    const box = $('#crmDirectList');
+    if (!box) return;
+    const { status, data } = await crmCall('GET', { view: 'direct_bookings' });
+    if (status !== 200) { box.innerHTML = '<div class="empty">Could not load bookings.</div>'; return; }
+    box.innerHTML = (data.bookings || []).length ? data.bookings.map((b) => '<div class="crm-row"><div><b>' + esc((b.customer && b.customer.name) || 'Customer') + '</b> · ' + esc(b.preferredDate || '') + ' ' + esc(b.preferredTime || '')
+      + '<br><small>' + esc(crmDirectStatusLine(b)) + '</small></div><div style="text-align:right">' + esc(crmUsd(b.totalCents))
+      + (crmNoticeFailed(b) || (b.accountLink && b.accountLink.status === 'pending') ? '<br><button type="button" class="btn ghost sm" data-crm-direct-retry="' + esc(b.bookingId) + '">Retry notices</button>' : '')
+      + '</div></div>').join('') : '<div class="empty">No bookings created here yet.</div>';
+  }
   function crmBookingResultHtml(b) {
     const n = b.notification || {};
     const ch = n.channels || {};
@@ -5593,9 +5624,19 @@ async function loadTechs(fetchOpts, loadOpts) {
       + ([crmChannelText('e-mail', ch.email), crmChannelText('text', ch.sms)].filter(Boolean).join(' · ') || String(n.status || 'n/a').replace(/_/g, ' '));
     const failed = (ch.email && ch.email.status === 'failed') || (ch.sms && ch.sms.status === 'failed') || n.status === 'failed';
     return '<div class="notice"><p><b>' + esc(conf) + '</b> · booking ' + esc(b.bookingId) + ' · ' + esc(crmUsd(b.totalCents)) + (b.replayed ? ' (already created — nothing was duplicated)' : '') + '.' + esc(why) + '</p>'
-      + '<p><small>' + esc(notice) + (b.accountLink ? ' · customer account: ' + esc(String(b.accountLink.status).replace(/_/g, ' ')) : '') + '</small></p>'
-      + (failed ? '<p class="hint">A notice could not be delivered. Press "Retry notices" — only what failed is sent again.</p><div class="toolbar"><button type="button" class="btn sm" id="crmBRetry">Retry notices</button></div>' : '')
+      + '<p><small>' + esc(notice) + ' · customer account: ' + esc(b.accountLink ? (CRM_LINK[b.accountLink.status] || b.accountLink.status) : 'none') + ' · ' + esc(CRM_SMS_CONSENT[(b.smsConsent || {}).status] || 'no new text consent') + '</small></p>'
+      + (failed ? '<p class="hint">A notice could not be delivered. Press "Retry notices" — only what failed is sent again; the booking is never duplicated.</p><div class="toolbar"><button type="button" class="btn sm" data-crm-direct-retry="' + esc(b.bookingId) + '">Retry notices</button></div>' : '')
       + '<div class="toolbar"><button type="button" class="btn ghost sm" id="crmPClose">Close</button></div></div>';
+  }
+  function crmVerbalSmsHtml(v) {
+    if (!v || !v.enabled) {
+      return '<p class="hint">Texts: the customer gets the booking e-mail with their secure link. Texts go only to customers who already opted in. Recording a verbal text opt-in is off until the SMS campaign is approved for it.</p>';
+    }
+    return '<div class="notice"><p><b>Text messages (optional, separate from the booking)</b> Read this to the customer word for word. Booking does not depend on the answer; never for marketing.</p>'
+      + '<blockquote>' + esc(v.script) + '</blockquote>'
+      + '<div class="crm-form"><div><label for="crmBSmsChannel">Said yes by</label><select id="crmBSmsChannel"><option value="phone">Phone call</option><option value="in_person">In person</option></select></div>'
+      + '<div class="crm-wide"><label class="crm-check"><input type="checkbox" id="crmBSmsYes"> I read the script above and the customer said yes</label></div></div>'
+      + '<p class="hint"><small>Recorded as verbal consent (' + esc(v.textVersion) + '). Texts to a number that replied STOP stay blocked. The private appointment link is texted only to a verified phone.</small></p></div>';
   }
   function crmProposalForm(origin, mode) {
     mode = mode === 'proposal' ? 'proposal' : 'book';
@@ -5613,6 +5654,7 @@ async function loadTechs(fetchOpts, loadOpts) {
         + '<div class="crm-wide"><label for="crmBNote">Note (optional)</label><input id="crmBNote" maxlength="300" placeholder="e.g. replied YES to the quote"></div>'
         + '<div class="crm-wide"><label class="crm-check"><input type="checkbox" id="crmBTerms"> The customer agreed to this price and was told about the Terms (' + esc(opts.termsVersion || '') + ').</label></div>'
         + '<div class="crm-wide"><label class="crm-check"><input type="checkbox" id="crmBConfirm"> Confirm the appointment now (availability is re-checked)</label></div></div>'
+        + crmVerbalSmsHtml(opts.verbalSms)
       : '<div class="crm-form"><div class="crm-wide"><label class="crm-check"><input type="checkbox" id="crmPSend" checked> Send the link to the customer automatically (e-mail; text only if they opted in)</label></div></div>';
     const actionBtn = mode === 'book'
       ? '<button type="button" class="btn sm" id="crmBCreate">Create booking</button>'
@@ -5646,6 +5688,7 @@ async function loadTechs(fetchOpts, loadOpts) {
         idempotencyKey: crmState.propIdem,
         quoteHash: crmState.propQuoteHash,
         confirmNow: !!$('#crmBConfirm').checked,
+        ...($('#crmBSmsYes') && $('#crmBSmsYes').checked ? { smsConsent: { granted: true, scriptRead: true, channel: $('#crmBSmsChannel').value } } : {}),
         authorization: {
           confirmed: true,
           channel: $('#crmBChannel').value,
@@ -5687,14 +5730,23 @@ async function loadTechs(fetchOpts, loadOpts) {
       crmProposalForm({ customerAccountId: custBtn.getAttribute('data-crm-propose-customer'), label: custBtn.getAttribute('data-crm-label') || 'customer', zip: custBtn.getAttribute('data-crm-zip') || '' }, custBtn.getAttribute('data-crm-mode'));
       return;
     }
-    if (t.id === 'crmBCreate' || t.id === 'crmBRetry') {
-      const retry = t.id === 'crmBRetry';
-      if (!retry) {
-        if (!crmState.propQuoteHash) { toast('Preview the price first: the customer agreed to a specific price.'); return; }
-        if (!$('#crmBTerms').checked) { toast('Confirm that the customer agreed to the price and was told about the Terms.'); return; }
-        crmState.bookBody = crmProposalBody('create_booking');
-      }
-      if (!crmState.bookBody) return;
+    const retryBtn = t.closest && t.closest('[data-crm-direct-retry]');
+    if (retryBtn) {
+      retryBtn.disabled = true;
+      try {
+        const { status, data } = await crmCall('POST', null, { action: 'retry_booking_notices', bookingId: retryBtn.getAttribute('data-crm-direct-retry') });
+        if (status === 200) {
+          if (retryBtn.closest('#crmPropForm')) $('#crmPropForm').innerHTML = crmBookingResultHtml(data.booking);
+          toast(crmNoticeFailed(data.booking) ? 'Some notices still failed. Try again later.' : 'Notices updated.');
+        } else toast('Not retried: ' + String(data.error || status).replace(/_/g, ' '));
+        crmRenderDirect().catch(() => null);
+      } finally { retryBtn.disabled = false; }
+      return;
+    }
+    if (t.id === 'crmBCreate') {
+      if (!crmState.propQuoteHash) { toast('Preview the price first: the customer agreed to a specific price.'); return; }
+      if (!$('#crmBTerms').checked) { toast('Confirm that the customer agreed to the price and was told about the Terms.'); return; }
+      crmState.bookBody = crmProposalBody('create_booking');
       t.disabled = true;
       try {
         const { status, data } = await crmCall('POST', null, crmState.bookBody);
@@ -5703,7 +5755,7 @@ async function loadTechs(fetchOpts, loadOpts) {
           refreshCrmProposals(); refreshCrmTab();
           return;
         }
-        const msg = { slot_unavailable: 'That time is not available. Choose another window. Nothing was booked.', price_changed: 'The price changed since the preview. Preview again and re-confirm with the customer.', out_of_service_area: 'That ZIP is outside the service area.', customer_not_found: 'That customer account is not active.', authorization_required: 'Record how the customer agreed.', terms_disclosure_required: 'Confirm that the customer was told about the Terms.', invalid_authorization_time: 'Check when the customer agreed (not in the future, at most 14 days ago).', idempotency_conflict: 'This form was already used for a different booking. Close it and start again.', capacity_unavailable: 'Availability could not be verified. Nothing was booked.' };
+        const msg = { slot_unavailable: 'That time is not available. Choose another window. Nothing was booked.', price_changed: 'The price changed since the preview. Preview again and re-confirm with the customer.', out_of_service_area: 'That ZIP is outside the service area.', customer_not_found: 'That customer account is not active.', authorization_required: 'Record how the customer agreed.', terms_disclosure_required: 'Confirm that the customer was told about the Terms.', invalid_authorization_time: 'Check when the customer agreed (not in the future, at most 14 days ago).', sms_consent_script_required: 'Read the text-message script to the customer before recording their yes.', invalid_sms_consent_channel: 'Verbal text consent must be given by phone or in person.', sms_consent_phone_required: 'The customer has no phone number for text messages.', idempotency_conflict: 'This form was already used for a different booking. Close it and start again.', capacity_unavailable: 'Availability could not be verified. Nothing was booked.' };
         toast(msg[data.error] || ('Not booked: ' + String(data.error || status).replace(/_/g, ' ')));
       } finally { t.disabled = false; }
       return;
