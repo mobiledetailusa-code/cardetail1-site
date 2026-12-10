@@ -28,7 +28,7 @@ _Updated 2026-12-10. Start here when resuming (any agent)._
    - multi-team lanes.
 
 ## Current hand-off
-- **Last work:** PR #466 rev 3, head `fc06015b`: direct "Create booking", automatic proposal delivery, gated verbal SMS consent. **CI on `fc06015b`: see `gh pr checks 466`.** The previous head `cc6f1d06` was 6/6.
+- **Last work:** PR #466 rev 3, head `fc06015b`: direct "Create booking", automatic proposal delivery, gated verbal SMS consent. **CI on `fc06015b`: 6/6.**
 - **Branches:**
   - `feat/crm-phase1` (`5769004a`);
   - `feat/crm-phase2` (`fc06015b`, stacked on phase 1);

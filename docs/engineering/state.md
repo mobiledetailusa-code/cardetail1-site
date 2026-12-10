@@ -18,8 +18,8 @@ _Last verified: 2026-12-10. Re-verify with the commands at the end before acting
 | PR | Branch → base | Head | State | Notes |
 |---|---|---|---|---|
 | #465 | `feat/crm-phase1` → `master` | `5769004a` | implemented, draft, CI 6/6 | CRM leads + read-only customer overview. **Do not merge alone.** |
-| #466 | `feat/crm-phase2` → `feat/crm-phase1` | `fc06015b` | implemented, draft | Assisted booking. Contains Phase 1 compatibility fixes, so merge together with #465. Feature map: [features/crm.md](features/crm.md) |
-| (this PR) | `docs/engineering-kb` → `master` | — | implemented, draft | Knowledge base only |
+| #466 | `feat/crm-phase2` → `feat/crm-phase1` | `fc06015b` | implemented, draft, CI 6/6 | Assisted booking. Contains Phase 1 compatibility fixes, so merge together with #465. Feature map: [features/crm.md](features/crm.md) |
+| #467 | `docs/engineering-kb` → `master` | see PR | implemented, draft | Knowledge base only |
 
 Merge order when approved: #465 and #466 together (retarget #466 to master, or merge #466 into #465 and squash #465). Run CI on the final head, then release per `runbooks.md`. All CRM flags stay off; activation is blocked on recovery readiness (`roadmap-handoff.md`).
 
