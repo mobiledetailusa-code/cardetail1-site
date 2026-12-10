@@ -25,7 +25,9 @@ _Last verified: 2026-12-10. Re-verify with the commands at the end before acting
 |---|---|
 | Blob backup tool | merged (#468, 2026-12-10; `git log --grep '#468'`); synthetic restore drill 9/9; daily script + policy in runbooks §6.1a (proposed: RPO 24 h, RTO 4 h, retention 30 d) |
 | Production Blob backup | **not taken** (owner, runbooks §6.1) |
-| Postgres backups (Prisma Console) | **unverified** (owner, §6.4) |
+| Postgres backups (Prisma Console) | **verified 2026-12-10**: Starter $10/mo, snapshots ~3-hourly, 7 days, restore to new DB; no PITR. Kept Starter (downgrade blocked: Free has no backups and the independent dump is not yet running on production) |
+| Independent Postgres dump | implemented (`scripts/pg-backup.js`, PR #469), synthetic drill OK; **not running on production**: needs a dedicated connection string, and Console "Create connection string" is disabled (10 strings, limit) — owner, §6.4 step 1 |
+| Prisma usage | Nov 22.4K ops (11% of Free 200K), 0.05 GiB (2.5% of 2 GB); Dec 1–10 7.2K |
 | Postgres test restore + lineage | **not done** (owner, §6.4) |
 
 Merge order when approved: #465 and #466 together (retarget #466 to master, or merge #466 into #465 and squash #465). Run CI on the final head, then release per `runbooks.md`. All CRM flags stay off; activation is blocked on recovery readiness (`roadmap-handoff.md`).

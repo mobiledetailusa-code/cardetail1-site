@@ -1,9 +1,11 @@
-# Daily encrypted Blob backup for the owner's Windows PC (runbooks.md §6.1–6.2).
+# Daily encrypted Blob + Postgres backup for the owner's Windows PC (runbooks.md §6.1, §6.4).
 # One-time setup:  powershell -File scripts\blob-backup-daily.ps1 -Setup
-#   stores the Netlify PAT and the backup passphrase DPAPI-encrypted (this Windows user only)
+#   stores the Netlify PAT, the backup passphrase and (optional) a dedicated Postgres backup URL
+#   DPAPI-encrypted (this Windows user only)
 #   in %LOCALAPPDATA%\cd1-backup\secrets.xml. Values are never printed.
 # Daily run:       powershell -File scripts\blob-backup-daily.ps1 -Dest D:\cd1-backups
-#   export (critical,links + unclassified) -> verify -> delete *.cd1bak older than -RetentionDays.
+#   Blob export -> verify; pg_dump -> verify (if a Postgres URL was saved);
+#   delete blobs-*.cd1bak / pg-*.cd1pg older than -RetentionDays. Exit code != 0 on any failure.
 param(
   [switch]$Setup,
   [string]$Dest = 'D:\cd1-backups',
@@ -20,6 +22,7 @@ if ($Setup) {
   [pscustomobject]@{
     Token      = Read-Host -AsSecureString 'Netlify PAT'
     Passphrase = Read-Host -AsSecureString 'Backup passphrase (>= 20 chars, also in password manager)'
+    PgUrl      = Read-Host -AsSecureString 'Postgres backup URL (dedicated read credential; Enter to skip)'
   } | Export-Clixml $secretFile
   Write-Output "saved (DPAPI, current user): $secretFile"
   exit 0
@@ -31,7 +34,10 @@ function Get-Plain([securestring]$s) {
 
 $sec = Import-Clixml $secretFile
 New-Item -ItemType Directory -Force $Dest | Out-Null
-$out = Join-Path $Dest ("blobs-{0:yyyy-MM-dd-HHmm}.cd1bak" -f (Get-Date))
+$stamp = '{0:yyyy-MM-dd-HHmm}' -f (Get-Date)
+$out = Join-Path $Dest "blobs-$stamp.cd1bak"
+$pgOut = Join-Path $Dest "pg-$stamp.cd1pg"
+$pgUrl = if ($sec.PgUrl) { Get-Plain $sec.PgUrl } else { '' }
 $env:NETLIFY_AUTH_TOKEN = Get-Plain $sec.Token
 $env:CD1_BACKUP_PASSPHRASE = Get-Plain $sec.Passphrase
 try {
@@ -40,11 +46,18 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "export failed ($LASTEXITCODE)" }
   node scripts/blob-backup.js verify --in $out
   if ($LASTEXITCODE -ne 0) { throw "verify failed ($LASTEXITCODE)" }
+  if ($pgUrl) {
+    $env:CD1_PG_BACKUP_URL = $pgUrl
+    node scripts/pg-backup.js dump --out $pgOut
+    if ($LASTEXITCODE -ne 0) { throw "pg dump failed ($LASTEXITCODE)" }
+    node scripts/pg-backup.js verify --in $pgOut
+    if ($LASTEXITCODE -ne 0) { throw "pg verify failed ($LASTEXITCODE)" }
+  }
 } finally {
   Pop-Location
-  Remove-Item Env:NETLIFY_AUTH_TOKEN, Env:CD1_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue
+  Remove-Item Env:NETLIFY_AUTH_TOKEN, Env:CD1_BACKUP_PASSPHRASE, Env:CD1_PG_BACKUP_URL -ErrorAction SilentlyContinue
 }
-Get-ChildItem $Dest -Filter 'blobs-*.cd1bak' |
+Get-ChildItem $Dest -File | Where-Object { $_.Name -like 'blobs-*.cd1bak' -or $_.Name -like 'pg-*.cd1pg' } |
   Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$RetentionDays) } |
   Remove-Item -Confirm:$false
-Write-Output "ok: $out"
+Write-Output "ok: $out$(if ($pgUrl) { " + $pgOut" })"

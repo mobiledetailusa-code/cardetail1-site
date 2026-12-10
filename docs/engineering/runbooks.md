@@ -126,7 +126,7 @@ Remove-Item Env:NETLIFY_AUTH_TOKEN, Env:CD1_BACKUP_PASSPHRASE
 | Target | Proposal | How |
 |---|---|---|
 | RPO (Blobs) | 24 h | Daily 03:00 ET run of `scripts/blob-backup-daily.ps1` via Windows Task Scheduler on the owner's PC (setup below). Extra run before every release and rotation window |
-| RPO (Postgres) | provider's backup interval | Recorded in 6.4 step 1; if > 24 h, add a weekly owner `pg_dump` (6.4 step 5) |
+| RPO (Postgres) | ~3 h (Starter snapshots, 7 days) + 24 h independent dump | §6.4; the daily task adds `pg-*.cd1pg` once the owner saves a backup URL |
 | RTO | 4 h | 6.3 steps take minutes of machine time; the budget is human: find the file, verify, dry run, apply, reconcile |
 | Retention | 30 days | The daily script deletes `blobs-*.cd1bak` older than 30 days. Keep one file per month only if the owner wants longer history (PII: keep as little as possible) |
 | Copies | 2 | Encrypted local drive (BitLocker, included in Windows Pro) + the owner's existing cloud folder (files are already encrypted). No new service |
@@ -158,20 +158,34 @@ After the first real export the owner runs `verify` on the file (decrypt + every
 - Notification claims/outbox restored from an older backup can mark already-sent messages as unsent; keep `cd1-notification-claims` and `cd1-sms-suppression` in `missing-only` mode so nothing is re-sent and STOP is never lost.
 - Etags change on restore; open CAS writers simply retry.
 
-### 6.4 Postgres backup verification (owner, Prisma Console; agents have no access)
-Database `db_cmsgnjgwj0ddixjdy09ixk9lz` (Prisma Postgres, `db.prisma.io`).
-1. console.prisma.io → workspace → project holding that database → database → **Backups**. Record plan, frequency, retention, newest backup timestamp. No Backups tab or no backups on the plan = blocker; options are a plan upgrade (expenditure, owner decision) or step 5.
-2. Restore the newest backup **into a new database** (never onto the live one). Record the new database id and the date.
-3. Against the restored copy only (connection string from its Console page, session variable only):
-   ```powershell
-   $env:CD1_PREFLIGHT_DATABASE_URL = '<restored copy URL>'; $env:DATABASE_URL = $env:CD1_PREFLIGHT_DATABASE_URL
-   npx prisma migrate status            # read-only; record applied/unapplied names (lineage)
-   node scripts/financial-preflight.mjs # read-only
-   Remove-Item Env:CD1_PREFLIGHT_DATABASE_URL, Env:DATABASE_URL
-   ```
-   If the lineage differs from `prisma/migrations`, baseline later with `prisma migrate resolve --applied <name>`, only inside a planned schema change.
-4. Delete the restored copy (PII, cost). Record steps 1–3 in `state.md`.
-5. Fallback / extra copy (owner-run export): `pg_dump --format=custom --no-owner --file D:\cd1-backups\pg-YYYY-MM-DD.dump "<DIRECT_URL>"` (client major ≥ server major), then encrypt it (e.g. 7-Zip AES-256 with the backup passphrase).
+### 6.4 Postgres: provider backups, independent encrypted dump, plan (audited 2026-12-10)
+**Provider facts (Prisma Console, read 2026-12-10):** one workspace "Personal workspace" (`cmrpx7dwj1viy1adzlxmtq9s4`), **Starter plan $10/month**, renews on the 1st (next Jan 1); extra usage $0. Production = project **`cardetail1`** (`cmrpx7vib1vjn1adz2xmucqag`), branch `master`, "Primary database" (`cmrpx7vib1vjl1adz2nsbl5tm`; the `db_…` id in older notes is the API id of the same database — confirm on its Connect page). It carries 100% of operations; the other 6 projects (incl. `cardetail1-staging`) show 0 operations.
+| Metric | Nov (full cycle) | Dec 1–10 | Free limit | % of Free (Nov) |
+|---|---|---|---|---|
+| Operations | 22.4K (747/day) | 7.2K (724/day) | 200K/month | 11% |
+| Storage | 0.05 GiB | 0.04 GiB | 2 GB | 2.5% |
+| Compute (Prisma apps) | 0 | 0 | — | not used (functions run on Netlify) |
+Only two billing periods are shown, so 60/90-day data is not available. Scheduled Netlify functions are already inside these totals. CRM adds at most a few hundred operations/day (lead views, `linkBookingToAccount`): projected < 20% of Free.
+
+**Provider backups (Starter):** automatic snapshots about every 3 h, about 7 days retained (oldest seen Dec 3), size < 1 MiB, all "Completed"; restore to a new or existing database from the Backups page. No point-in-time recovery on Starter. **Free has no backups and no PITR.**
+
+**Plan decision (2026-12-10): stay on Starter.** The owner's downgrade conditions are not all met: consumption passes (11% / 2.5%), but downgrading removes the only operational Postgres backup, and the independent dump below is not yet running against production (it needs a dedicated credential that only the owner can create). Saving if downgraded later: $10/month ($120/year).
+
+**Independent encrypted dump (`scripts/pg-backup.js`, same container as Blob backups):**
+- `dump` (env `CD1_PG_BACKUP_URL`, never an argument) → `pg_dump` custom format in memory → AES-256-GCM file, 0600, outside the repo; `verify` → decrypt + `pg_restore --list` object counts; `restore-test --target <localhost URL>` → `pg_restore` into an isolated local database only.
+- Synthetic drill 2026-12-10 (local PostgreSQL 16, port 55433, throwaway): 2 tables / 500 rows / FK / sequence dumped, encrypted, verified and restored; row counts and sums identical; wrong passphrase, tampered file and wrong backup kind rejected. Unit tests: `tests/pg-backup.test.js`.
+- Client version: `pg_dump` major must be ≥ the server's. If `dump` reports a version mismatch, install the matching free PostgreSQL client and set `CD1_PG_BIN`.
+
+**Owner steps to make it operational (then the downgrade can be re-evaluated):**
+1. Prisma Console → project `cardetail1` → Primary database → **Connection strings**. On 2026-12-10 it held 10 strings (`cid-prod-smoke-…`, `db_cmrtdv6l602j303f8kah1zzgu`, `cid-prod-cleanup-…`, `cid-fk-clean-…`, `cid-prod-migrate-…`, `cursor-cardetail1-local`, two `cli-202607…`, `Prisma Postgres API Key`, `test concurrency`) and **"Create connection string" was disabled** (limit reached). Production uses one of them (unknown which; Netlify shows only a masked value). Owner decision: delete one string that is certainly unused (e.g. `test concurrency`) — deleting the one production uses takes the site down — then create `backup-owner-pc` and copy it straight into the password manager. Cleaning up the other stale strings belongs to the Phase B rotation window (§6.5).
+2. On the owner PC: `powershell -File scripts\blob-backup-daily.ps1 -Setup` and paste that URL at the "Postgres backup URL" prompt (stored DPAPI-encrypted). The daily task (§6.1a) then writes `pg-*.cd1pg` next to `blobs-*.cd1bak` and verifies both.
+3. First run by hand: `powershell -File scripts\blob-backup-daily.ps1 -Dest D:\cd1-backups`; it must end `ok: … + …pg-….cd1pg`.
+4. Restore drill on the owner PC (isolated, no cost): install PostgreSQL locally (already present at `C:\Program Files\PostgreSQL\16`), create an empty local database, then `node scripts/pg-backup.js restore-test --in <pg file> --target postgresql://<user>@localhost:<port>/<db>`; then `npx prisma migrate status` and `node scripts/financial-preflight.mjs` against that local URL (both read-only) to record the migration lineage. Drop the local database afterwards (PII).
+5. Record date, file sha256 and object counts (no data) in `state.md`.
+
+**Downgrade to Free — only after all of:** steps 1–5 done and ≥ 7 consecutive daily `pg-*.cd1pg` files verified; Free limits still ≥ 2× projected use; Console confirms the downgrade keeps the database and connection strings. Then Console → Billing → Manage subscription → Free; afterwards check `db-health`, availability and a protected route (§6.6 smoke). Do not delete databases or the workspace.
+**Upgrade thresholds (back to/stay on paid):** operations > 100K/month (50% of Free) or storage > 1 GB, any month; need for PITR (Pro, $49); a schema change while only the independent dump exists (take a fresh dump first).
+**Provider restore (incident):** Backups page → choose snapshot → Restore **into a new database**; check it read-only with `CD1_PREFLIGHT_DATABASE_URL=<new URL> node scripts/financial-preflight.mjs` (previews cannot reach Postgres by design); switching production means changing `DATABASE_URL` (owner, release per §3). Restoring onto the existing database overwrites live data: last resort, owner decision.
 
 ### 6.5 Recovery prerequisites and rotation dependencies
 | Needed to recover | Where | Rotation effect |
@@ -187,7 +201,7 @@ Order for every rotation window (Phase B, `roadmap-handoff.md`): Blob backup + `
 
 ### 6.6 Minimum to activate CRM in production
 1. Owner: one production Blob backup (6.1) with `verify: OK`, recorded.
-2. Owner: Postgres backups confirmed (6.4 step 1). CRM runs no migrations and writes Postgres only through the existing `linkBookingToAccount`, so the test restore (6.4 steps 2–4) is required before any schema change and recommended, not required, before CRM. The owner accepts or rejects this.
+2. Postgres provider backups: **confirmed 2026-12-10** (Starter, ~3-hourly, 7 days; §6.4). CRM runs no migrations and writes Postgres only through the existing `linkBookingToAccount`, so the test restore (6.4 steps 2–4) is required before any schema change and recommended, not required, before CRM. The owner accepts or rejects this.
 3. Owner approves #465 + #466. Combined merge (one squash, #466 carries #465's commits):
    ```bash
    gh pr edit 466 --base master                 # diff now = #465 + #466
