@@ -7,19 +7,26 @@ _Last verified: 2026-12-10. Re-verify with the commands at the end before acting
 |---|---|
 | Published deploy | `6b19eba2` (env-only change on master `859f907a`: some variables made production-only, "Phase A partial") |
 | Rollback target | `6b19e402` (same code, previous env). Older: `6b1918c5` (before #464) |
-| Code in production | master `859f907a`, PR #464 runtime isolation |
+| Code in production | `859f907a` (PR #464 runtime isolation). master is ahead by docs/operator tooling only (#467, #468); nothing to deploy |
 | Netlify site | `cardetail1`, `stop_builds=true` (no Git auto-deploys; CLI releases only) |
 | Non-production deploys | visitor access Private (team login); anonymous → 401 |
 
 ## master
-`859f907a` — "Runtime isolation: fail closed outside production for Blobs, Postgres and egress (#464)".
+`332cf935` — "Engineering knowledge base shared by all agents (#467)" (docs only; merged 2026-12-10, no deploy needed). Previous: `859f907a` (#464).
 
 ## Active PRs (release candidates, in order)
 | PR | Branch → base | Head | State | Notes |
 |---|---|---|---|---|
-| #465 | `feat/crm-phase1` → `master` | `5769004a` | implemented, draft, CI 6/6 | CRM leads + read-only customer overview. **Do not merge alone.** |
-| #466 | `feat/crm-phase2` → `feat/crm-phase1` | `fc06015b` | implemented, draft, CI 6/6 | Assisted booking. Contains Phase 1 compatibility fixes, so merge together with #465. Feature map: [features/crm.md](features/crm.md) |
-| #467 | `docs/engineering-kb` → `master` | see PR | implemented, draft | Knowledge base only |
+| #465 | `feat/crm-phase1` → `master` | `e930187a` (rebased on `332cf935`) | implemented, draft, CI 6/6 | CRM leads + read-only customer overview. **Do not merge alone.** |
+| #466 | `feat/crm-phase2` → `feat/crm-phase1` | `ec59a1cd` (rebased) | implemented, draft, CI 6/6 | Assisted booking. Contains Phase 1 compatibility fixes, so merge together with #465. Feature map: [features/crm.md](features/crm.md) |
+
+## Recovery readiness
+| Item | State |
+|---|---|
+| Blob backup tool | merged (#468, 2026-12-10; `git log --grep '#468'`); synthetic restore drill 9/9; daily script + policy in runbooks §6.1a (proposed: RPO 24 h, RTO 4 h, retention 30 d) |
+| Production Blob backup | **not taken** (owner, runbooks §6.1) |
+| Postgres backups (Prisma Console) | **unverified** (owner, §6.4) |
+| Postgres test restore + lineage | **not done** (owner, §6.4) |
 
 Merge order when approved: #465 and #466 together (retarget #466 to master, or merge #466 into #465 and squash #465). Run CI on the final head, then release per `runbooks.md`. All CRM flags stay off; activation is blocked on recovery readiness (`roadmap-handoff.md`).
 

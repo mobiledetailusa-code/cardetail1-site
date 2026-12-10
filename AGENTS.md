@@ -12,7 +12,7 @@ Repository: `mobiledetailusa-code/cardetail1-site`, default branch `master`.
 
 ## 2. Security and privacy (never negotiable)
 - Never write secrets, tokens, passwords, connection strings, customer names, phones, e-mails or addresses. That covers code, tests, docs, commits, PR text and logs. Use synthetic data only (phones `201555-01xx`, e-mails `@example.com`).
-- Never read or print production secrets. Never copy production data to a local or test environment.
+- Never read or print production secrets. Never copy production data to a local or test environment. Production backups/exports and restores are owner-run only (`docs/engineering/runbooks.md` §6); backup files never live inside a repository.
 - Never run tests in a checkout whose `.env` points at production (see `docs/engineering/runbooks.md` → Test isolation).
 - Do not weaken: admin authentication, runtime isolation (`netlify/lib/runtime-isolation.js`), `guarded-blobs.js`, STOP suppression, consent checks, or the financial and capacity safeguards.
 

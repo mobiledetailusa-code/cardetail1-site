@@ -1,8 +1,8 @@
 # Feature map: CRM (leads, customer overview, assisted booking)
 
 **State:** implemented, not merged.
-- Phase 1: PR #465, head `5769004a`, CI 6/6.
-- Phase 2: PR #466, head `fc06015b`, stacked on #465. It contains Phase 1 compatibility fixes, so the two must merge together.
+- Phase 1: PR #465, head `e930187a` (rebased on master `332cf935` 2026-12-10; was `5769004a`).
+- Phase 2: PR #466, head `ec59a1cd` (rebased; was `fc06015b`), stacked on #465. It contains Phase 1 compatibility fixes, so the two must merge together.
 - Not deployed. Every flag is absent (off). Activation is blocked on recovery readiness.
 
 | Section | Content |
@@ -46,7 +46,7 @@
 - Customer portal access by SMS needs a verified phone.
 
 **Next steps:**
-1. Recovery readiness (`runbooks.md` §6).
+1. Recovery readiness, then activation: exact steps and commands in `runbooks.md` §6.6.
 2. Owner review, then merge #465 + #466 together, CI 6/6.
 3. Release with flags off.
 4. Owner approves proposal validity, then sets `CD1_CRM_ASSISTED_BOOKING=true`.
