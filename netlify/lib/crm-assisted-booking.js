@@ -859,7 +859,9 @@ async function acceptProposal(rawToken, input = {}, ctx = {}, deps) {
       bookingChannel: 'crm_assisted',
       acceptedBookingPolicy: true,
       acceptedBookingPolicyAt: acceptedAt,
-      policyVersion: TERMS_POLICY_VERSION,
+      // The version the customer accepted (checked above to equal the current one);
+      // stamped only here, at customer acceptance, like submit-booking draft/finalize.
+      policyVersion: evidence.termsVersion,
       assistedBooking: {
         proposalBookingId: bookingId,
         origin: p.origin.kind,
