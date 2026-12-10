@@ -22,6 +22,7 @@ Disallow: /authorize.html
 Disallow: /receipt.html
 Disallow: /bid.html
 Disallow: /resume.html
+Disallow: /booking-proposal
 Disallow: /customer.html
 # Booking deep links open the booking flow by themselves; book= may follow
 # other query parameters (utm_*, gclid, zip), so both forms are covered.

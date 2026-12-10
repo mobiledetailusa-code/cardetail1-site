@@ -37,6 +37,9 @@ const TEMPLATE_KEYS = Object.freeze({
   OWNER_FOLLOWUP: 'booking.owner_followup',
   // CUSTOMER_BOOKING_SMS_SAFE_CONFIRMATION — consent true, phone mismatch: no private link
   SAFE_CONFIRMATION: 'booking.safe_confirmation',
+  // CRM assisted booking: a proposal the customer reviews and accepts. Sent
+  // only with account-level consent to the verified phone (private link).
+  CRM_PROPOSAL: 'crm.booking_proposal',
   TECH_AUCTION: 'auction.tech_invite',
   TECH_JOB_LINK: 'ops.tech_job_link',
   ADMIN_BOOKING: 'ops.booking_alert',
@@ -298,6 +301,19 @@ function renderSmsTemplate(templateKey, data = {}) {
       // Customer appointment link is included when authorized (/a?t=).
       body = requestSummary(data) + viewLink(url);
       break;
+    case TEMPLATE_KEYS.CRM_PROPOSAL: {
+      const date = smsDateLabel(data.date || data.when);
+      const window = smsWindowLabel(data.window);
+      const when = [date, window].filter(Boolean).join(' ');
+      const service = asciiSms(data.service).slice(0, 40);
+      const price = asciiSms(data.price || data.total).slice(0, 12);
+      const bits = joinSmsBits([when, service, price]);
+      body = `${smsPrefix(templateKey)} Booking proposal`
+        + (bits ? ` - ${bits}` : '')
+        + '. Nothing is booked until you accept.'
+        + (url ? ` Review: ${url}` : '');
+      break;
+    }
     case TEMPLATE_KEYS.SAFE_CONFIRMATION:
       // No url/token — SMS consent alone must not deliver private account access.
       body = requestSummary(data);

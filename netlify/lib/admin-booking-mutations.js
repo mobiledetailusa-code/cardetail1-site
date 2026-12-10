@@ -33,17 +33,17 @@ function isQaFixture(body) {
   return body.qaFixture === true || String(body.id || '').startsWith('QA-OPSCORE');
 }
 
-async function createAdminAppointment(store, body, opts = {}) {
+/**
+ * Server-authoritative priced draft for an administrative appointment
+ * (customer, vehicles, travel fee, offers). Shared by createAdminAppointment
+ * and the CRM assisted-booking quote, so both always price identically.
+ */
+async function priceAdminDraft(body) {
   const firstName = sanitizeText(body.firstName, 80);
   const phone = normalizePhone(body.phone || '');
   const zipCode = String(body.zipCode || body.zip || '').replace(/\D/g, '').slice(0, 5);
   if (!firstName || phone.length < 7) return { ok: false, error: 'customer_required' };
   if (zipCode.length < 5) return { ok: false, error: 'zip_required' };
-
-  const now = new Date().toISOString();
-  const id = body.qaFixture === true && body.id
-    ? sanitizeText(body.id, 48)
-    : await newUniqueId(store);
 
   const draft = {
     firstName,
@@ -75,6 +75,27 @@ async function createAdminAppointment(store, body, opts = {}) {
     travelFee: draft.travelFeeAmount || 0,
     sourceTrigger: 'admin_create',
   }).catch(() => null);
+  return { ok: true, draft, serviceSubtotal: travel.serviceSubtotal };
+}
+
+/**
+ * opts (server callers only, never request input):
+ *   id           pre-generated booking id (CRM assisted booking); the record
+ *                is then written create-only, so a replay never overwrites it
+ *   verify       (booking) => { ok } | { ok: false, error, statusCode },
+ *                checked after server pricing, before any capacity/record write
+ *   annotate     extra fields merged into the record (attribution, acceptance)
+ *   eventAction / eventActor  first event-log entry (default admin create)
+ */
+async function createAdminAppointment(store, body, opts = {}) {
+  const priced = await priceAdminDraft(body);
+  if (!priced.ok) return priced;
+  const draft = priced.draft;
+
+  const now = new Date().toISOString();
+  const id = opts.id
+    ? String(opts.id)
+    : (body.qaFixture === true && body.id ? sanitizeText(body.id, 48) : await newUniqueId(store));
 
   const booking = syncLegacyFields({
     ...draft,
@@ -97,10 +118,22 @@ async function createAdminAppointment(store, body, opts = {}) {
     adminCreated: true,
     bookingVersion: Math.max(1, Math.round(Number(draft.bookingVersion) || 1)),
     schemaVersion: 1,
-    eventLog: [{ action: 'admin_create_appointment', by: 'admin', at: now }],
+    ...(opts.annotate && typeof opts.annotate === 'object' ? opts.annotate : {}),
+    eventLog: [{ action: opts.eventAction || 'admin_create_appointment', by: opts.eventActor || 'admin', at: now }],
   });
 
+  if (typeof opts.verify === 'function') {
+    const v = await opts.verify(booking);
+    if (!v || v.ok !== true) return { ok: false, error: (v && v.error) || 'verification_failed', statusCode: (v && v.statusCode) || 409 };
+  }
+
   const write = async () => {
+    if (opts.id) {
+      // Pre-generated id: create-only, a replay can never overwrite a record.
+      const res = await store.setJSON(id, booking, { onlyIfNew: true });
+      if (res && typeof res === 'object' && res.modified === false) return { ok: false, error: 'booking_exists', statusCode: 409 };
+      return { ok: true, bookingId: id, booking };
+    }
     await store.setJSON(id, booking);
     return { ok: true, bookingId: id, booking };
   };
@@ -637,6 +670,7 @@ module.exports = {
   newUniqueId,
   isQaFixture,
   createAdminAppointment,
+  priceAdminDraft,
   updateCustomerContact,
   mutateVehicles,
   updateServicePackage,

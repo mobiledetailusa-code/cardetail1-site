@@ -14,6 +14,9 @@ const {
   BOOKING_CONSENT_SOURCE,
   bookingSmsConsentGranted,
   bookingConsentTextVersionRecognized,
+  verbalSmsConsentGranted,
+  VERBAL_CONSENT_TEXT_VERSION,
+  VERBAL_CONSENT_SOURCE,
 } = require('./sms-program');
 
 const CHANNEL = 'sms_transactional';
@@ -36,7 +39,12 @@ async function assertCustomerSmsConsent({ customerAccountId, toE164, booking } =
   if (suppression.suppressed) return { ok: false, reason: 'sms_suppressed' };
 
   const bookingPhone = normalizeUsPhoneE164(booking?.phone || booking?.customerPhone || '');
-  const bookingConsentApplies = bookingSmsConsentGranted(booking) && !!bookingPhone && bookingPhone === dest;
+  const checkboxConsentApplies = bookingSmsConsentGranted(booking) && !!bookingPhone && bookingPhone === dest;
+  // Owner-recorded verbal consent (CRM bookings, gated): same rules as the
+  // checkbox — bound to the booking phone, STOP above and newer revocation win.
+  const verbalConsentApplies = !checkboxConsentApplies
+    && verbalSmsConsentGranted(booking, opts.env || process.env) && !!bookingPhone && bookingPhone === dest;
+  const bookingConsentApplies = checkboxConsentApplies || verbalConsentApplies;
 
   const prisma = prismaClient(opts.prisma);
   let account = null;
@@ -73,7 +81,7 @@ async function assertCustomerSmsConsent({ customerAccountId, toE164, booking } =
   // accessAuthorized is separate: only verified-phone match may include /a?t=.
   if (bookingConsentApplies) {
     const revokedAtMs = consent?.revokedAt ? new Date(consent.revokedAt).getTime() : Number.NaN;
-    const consentAtMs = Date.parse(booking.transactionalSmsConsent?.recordedAt || '');
+    const consentAtMs = Date.parse((verbalConsentApplies ? booking.verbalSmsConsent?.consentedAt : booking.transactionalSmsConsent?.recordedAt) || '');
     if (
       consent?.status === 'revoked'
       && Number.isFinite(revokedAtMs)
@@ -84,8 +92,8 @@ async function assertCustomerSmsConsent({ customerAccountId, toE164, booking } =
     }
     return {
       ok: true,
-      consentTextVersion: BOOKING_CONSENT_TEXT_VERSION,
-      source: BOOKING_CONSENT_SOURCE,
+      consentTextVersion: verbalConsentApplies ? VERBAL_CONSENT_TEXT_VERSION : BOOKING_CONSENT_TEXT_VERSION,
+      source: verbalConsentApplies ? VERBAL_CONSENT_SOURCE : BOOKING_CONSENT_SOURCE,
       accessAuthorized: !!(verifiedPhone && verifiedPhone === dest),
     };
   }

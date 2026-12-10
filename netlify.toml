@@ -35,8 +35,9 @@
 [functions."confirm-analytics-recovery"]
   schedule = "*/15 * * * *"
 
-# Pending-request expiry sweep. Inert unless CD1_REQUEST_EXPIRY is set (off by
-# default): it then returns at once without reading anything.
+# Pending-request expiry sweep. Inert unless CD1_REQUEST_EXPIRY or
+# CD1_CRM_ASSISTED_BOOKING is set (both off by default): it then returns at once
+# without reading anything. The CRM gate closes expired booking proposals.
 [functions."request-expiry-sweep"]
   schedule = "*/15 * * * *"
 
@@ -163,6 +164,10 @@
 [[redirects]]
   from = "/resume"
   to = "/resume.html"
+  status = 200
+[[redirects]]
+  from = "/booking-proposal"
+  to = "/booking-proposal.html"
   status = 200
 
 # Public HTML duplicates. Extensionless is the canonical URL already served

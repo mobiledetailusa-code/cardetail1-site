@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Your Booking Proposal | Cardetail1</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0a1628;color:#e8eef5;margin:0;padding:20px;display:flex;justify-content:center}
+.box{max-width:480px;width:100%;padding:24px;border:1px solid rgba(77,163,255,.35);border-radius:16px;background:#020a16}
+h1{font-size:20px;margin:0 0 12px}
+a{color:#4da3ff}
+.muted{color:#8a9bb0;font-size:14px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:15px}
+.total{font-weight:700;font-size:17px;border-bottom:none}
+label{display:flex;gap:10px;align-items:flex-start;margin:16px 0;font-size:14px;line-height:1.4}
+button{width:100%;padding:14px;border:0;border-radius:10px;background:#4da3ff;color:#020a16;font-size:16px;font-weight:700;cursor:pointer}
+button[disabled]{opacity:.5;cursor:not-allowed}
+.notice{padding:12px;border-radius:10px;background:rgba(77,163,255,.12);margin-top:12px;font-size:14px}
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>Your booking proposal</h1>
+  <div id="content"><p class="muted">Checking your secure link…</p></div>
+  <p class="muted" style="margin-top:20px"><a href="/">Cardetail1 home</a></p>
+</div>
+<script>
+(function () {
+  'use strict';
+  // The token is read from the URL fragment (never sent to the server as part
+  // of the page request), then removed from the address bar.
+  var token = '';
+  try { token = new URLSearchParams(String(location.hash || '').replace(/^#/, '')).get('t') || ''; } catch (e) { token = ''; }
+  // Kept for this tab only, so a reload still works after the address bar is cleaned.
+  try {
+    if (token) sessionStorage.setItem('cd1_proposal_link', token);
+    else token = sessionStorage.getItem('cd1_proposal_link') || '';
+  } catch (e) { /* storage blocked: reload shows the invalid-link notice */ }
+  if (token && history.replaceState) history.replaceState(null, '', location.pathname);
+  var el = document.getElementById('content');
+  var state = null;
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function usd(c) { return '$' + (Number(c || 0) / 100).toFixed(2); }
+  function dateLabel(iso) {
+    var d = new Date(iso + 'T12:00:00Z');
+    return isNaN(d) ? iso : d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  }
+  function call(body) {
+    return fetch('/.netlify/functions/crm-proposal', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body)
+    }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'unavailable' }; }); });
+  }
+  var CLOSED = {
+    expired: 'This proposal has expired. Please contact Cardetail1 if you would still like to book.',
+    cancelled: 'This proposal was withdrawn. Please contact Cardetail1 if you have questions.',
+    slot_unavailable: 'This time is no longer available, so nothing was booked. Cardetail1 can send you a new proposal.',
+    price_changed: 'Our prices changed since this proposal was prepared, so nothing was booked. Cardetail1 can send you an updated proposal.'
+  };
+  var ERRORS = {
+    invalid_link: 'This link is not valid. Please use the most recent link Cardetail1 sent you.',
+    terms_not_accepted: 'Please confirm that you agree to the Terms to continue.',
+    terms_changed: 'Our Terms were updated. Please reload this page and review them.',
+    quote_mismatch: 'This proposal changed. Please reload the page.',
+    proposal_expired: CLOSED.expired, proposal_cancelled: CLOSED.cancelled,
+    proposal_slot_unavailable: CLOSED.slot_unavailable, proposal_price_changed: CLOSED.price_changed,
+    slot_unavailable: CLOSED.slot_unavailable, price_changed: CLOSED.price_changed,
+    acceptance_in_progress: 'Your acceptance is being processed. Please wait a moment and reload.',
+    booking_unavailable: 'We could not complete your request right now. Nothing was booked; please try again.',
+    rate_limited: 'Too many attempts. Please wait a few minutes and try again.'
+  };
+
+  function render(p) {
+    state = p;
+    var q = p.quote;
+    if (p.status === 'accepted') {
+      el.innerHTML = '<div class="notice"><b>Thank you' + (p.firstName ? ', ' + esc(p.firstName) : '') + '!</b> Your booking request was received' +
+        (p.bookingRef ? ' (reference ' + esc(p.bookingRef) + ')' : '') + '. Cardetail1 will confirm your appointment.</div>' +
+        '<p class="muted">' + esc(dateLabel(q.preferredDate)) + ', arrival from ' + esc(q.preferredTime) + ' · ' + usd(q.totalCents) + '</p>';
+      return;
+    }
+    if (CLOSED[p.status]) { el.innerHTML = '<div class="notice">' + esc(CLOSED[p.status]) + '</div>'; return; }
+    var lines = q.lines.map(function (l) {
+      var out = '<div class="row"><span>' + esc(l.packageName) + ' · ' + esc(l.tierLabel) + (l.vehicleLabel ? '<br><span class="muted">' + esc(l.vehicleLabel) + '</span>' : '') + '</span><span>' + usd(l.baseCents) + '</span></div>';
+      l.addons.forEach(function (a) { out += '<div class="row"><span>+ ' + esc(a.name) + '</span><span>' + usd(a.priceCents) + '</span></div>'; });
+      return out;
+    }).join('');
+    el.innerHTML =
+      '<p>' + (p.firstName ? 'Hi ' + esc(p.firstName) + ', here' : 'Here') + ' is the appointment Cardetail1 prepared for you. Nothing is booked until you accept.</p>' +
+      '<p><b>' + esc(dateLabel(q.preferredDate)) + '</b><br>Arrival window starting ' + esc(q.preferredTime) + '<br><span class="muted">' + esc(q.address) + ', ' + esc(q.zipCode) + '</span></p>' +
+      lines +
+      (q.travelFeeCents ? '<div class="row"><span>Travel fee</span><span>' + usd(q.travelFeeCents) + '</span></div>' : '') +
+      (q.discountCents ? '<div class="row"><span>Discount</span><span>−' + usd(q.discountCents) + '</span></div>' : '') +
+      '<div class="row total"><span>Total</span><span>' + usd(q.totalCents) + '</span></div>' +
+      '<p class="muted">' + esc(p.paymentMethod) + '. This proposal is valid until ' + esc(new Date(p.expiresAt).toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'medium', timeStyle: 'short' })) + ' (New York time).</p>' +
+      '<label><input type="checkbox" id="agree"> <span>I agree to the <a href="' + esc(p.terms.url) + '" target="_blank" rel="noopener noreferrer">Cardetail1 Terms &amp; Conditions</a> (version ' + esc(p.terms.version) + ') and request this appointment at this price.</span></label>' +
+      '<button id="accept" disabled>Accept and request this appointment</button><p id="err" class="muted" role="alert"></p>';
+    var agree = document.getElementById('agree');
+    var btn = document.getElementById('accept');
+    agree.onchange = function () { btn.disabled = !agree.checked; };
+    btn.onclick = function () {
+      btn.disabled = true; btn.textContent = 'Sending…';
+      call({ action: 'accept', token: token, agreeTerms: agree.checked === true, termsVersion: p.terms.version, quoteHash: p.quoteHash })
+        .then(function (d) {
+          if (d.ok) { render(d.proposal); return; }
+          document.getElementById('err').textContent = ERRORS[d.error] || 'Something went wrong. Nothing was booked; please try again.';
+          btn.textContent = 'Accept and request this appointment'; btn.disabled = !agree.checked;
+        })
+        .catch(function () {
+          document.getElementById('err').textContent = 'Connection problem. Please try again.';
+          btn.textContent = 'Accept and request this appointment'; btn.disabled = !agree.checked;
+        });
+    };
+  }
+
+  if (!token) { el.innerHTML = '<div class="notice">' + ERRORS.invalid_link + '</div>'; return; }
+  call({ action: 'view', token: token }).then(function (d) {
+    if (d.ok) render(d.proposal);
+    else el.innerHTML = '<div class="notice">' + esc(ERRORS[d.error] || 'This link could not be opened right now. Please try again later.') + '</div>';
+  }).catch(function () { el.innerHTML = '<div class="notice">Connection problem. Please reload the page.</div>'; });
+})();
+</script>
+</body>
+</html>

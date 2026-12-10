@@ -74,7 +74,7 @@ async function enqueueSms(input = {}, opts = {}) {
       customerAccountId: input.customerAccountId,
       toE164,
       booking: input.booking || null,
-    }, { prisma });
+    }, { prisma, env });
     if (!consent.ok) {
       return { ok: true, queued: false, skipped: true, reason: consent.reason };
     }

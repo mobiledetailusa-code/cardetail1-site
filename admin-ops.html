@@ -176,6 +176,25 @@ label{display:block;font-size:12px;color:var(--mu);margin-bottom:5px}
 .toast{position:fixed;bottom:20px;right:20px;background:var(--card);border:1px solid var(--line);padding:12px 16px;border-radius:10px;font-size:13px;z-index:100;opacity:0;pointer-events:none;transition:.2s}
 .toast.show{opacity:1}
 .empty{color:var(--mu);font-size:13px;padding:24px;text-align:center}
+.crm-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
+.crm-kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px}
+.crm-kpi b{display:block;font-size:20px}
+.crm-kpi span{font-size:12px;color:var(--mu)}
+.crm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:14px}
+.crm-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:10px}
+.crm-wide{grid-column:1/-1}
+.crm-row{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+.crm-row:first-child{border-top:0}
+.crm-row small{color:var(--mu)}
+.crm-matches{font-size:13px;margin-bottom:10px}
+.crm-matches label{display:flex;gap:8px;align-items:center;color:var(--fg);font-size:13px}
+.crm-matches input[type=radio]{width:auto}
+.crm-hist{list-style:none;margin:10px 0 0;padding:0;font-size:13px}
+.crm-hist li{padding:6px 0;border-top:1px solid var(--line)}
+.crm-check{display:inline-flex;gap:4px;align-items:center;margin:2px 10px 2px 0;font-weight:400}
+#crmPropForm .notice{padding:10px;border:1px solid var(--line);border-radius:8px;margin-bottom:10px}
+.crm-hist small{color:var(--mu)}
+.crm-overdue{color:var(--err);font-weight:700}
 .job-chevron{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--fg);cursor:pointer;font-size:12px;line-height:1;padding:0}
 .job-chevron:focus-visible,.job-row:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .job-chevron[aria-expanded="true"]{transform:rotate(90deg)}
@@ -259,6 +278,7 @@ label{display:block;font-size:12px;color:var(--mu);margin-bottom:5px}
     <button type="button" class="tab" data-tab="settings" role="tab" aria-selected="false">Settings</button>
     <button type="button" class="tab-more" id="tabsMoreToggle" aria-expanded="false" aria-controls="tabsMore">More</button>
     <div class="tabs-more" id="tabsMore" hidden>
+      <button type="button" class="tab" data-tab="crm" role="tab" aria-selected="false">Leads &amp; follow-ups</button>
       <button type="button" class="tab" data-tab="overview" role="tab" aria-selected="false">Overview</button>
       <button type="button" class="tab" data-tab="techs" role="tab" aria-selected="false">Technician Management</button>
       <button type="button" class="tab" data-tab="assign" role="tab" aria-selected="false">Assignments</button>
@@ -646,6 +666,44 @@ label{display:block;font-size:12px;color:var(--mu);margin-bottom:5px}
       <button type="button" class="btn ghost sm" id="inquiriesRefresh">Reload</button>
     </div>
     <div class="card" id="inquiriesList"><div class="empty">Loading…</div></div>
+  </section>
+
+  <section class="panel" id="p-crm">
+    <p class="hint">Leads you take by phone, text, referral or in person. Search by phone or email before saving so existing customers and open leads are not duplicated. Nothing here contacts the customer.</p>
+    <div class="crm-kpis" id="crmKpis"></div>
+    <div class="crm-grid">
+      <div class="card">
+        <h3>New lead</h3>
+        <div class="crm-form">
+          <div><label for="crmSource">Source</label><select id="crmSource"><option value="phone">Phone call</option><option value="sms">Text message</option><option value="referral">Referral</option><option value="gbp">Google Business Profile</option><option value="walk_in">In person</option><option value="other">Other</option></select></div>
+          <div><label for="crmName">Name</label><input id="crmName" maxlength="120" autocomplete="off"></div>
+          <div><label for="crmPhone">Phone</label><input id="crmPhone" inputmode="tel" autocomplete="off"></div>
+          <div><label for="crmEmail">Email</label><input id="crmEmail" type="email" autocomplete="off"></div>
+          <div><label for="crmZip">ZIP</label><input id="crmZip" inputmode="numeric" maxlength="10"></div>
+          <div><label for="crmVehicle">Vehicle</label><input id="crmVehicle" maxlength="160" placeholder="2019 Honda CR-V"></div>
+          <div><label for="crmValue">Estimated value ($)</label><input id="crmValue" inputmode="decimal" placeholder="0"></div>
+          <div><label for="crmFollow">Follow up on</label><input id="crmFollow" type="date"></div>
+          <div class="crm-wide"><label for="crmNote">What they asked</label><textarea id="crmNote" rows="2" maxlength="500"></textarea></div>
+        </div>
+        <div id="crmMatches" class="crm-matches"></div>
+        <div class="toolbar"><button type="button" class="btn ghost sm" id="crmCheck">Check for existing customer</button><button type="button" class="btn sm" id="crmSave">Save lead</button></div>
+      </div>
+      <div class="card" id="crmDetail"><h3>Lead</h3><div class="empty">Select a lead to see its history.</div></div>
+    </div>
+    <div class="card"><h3>Follow-ups due</h3><div id="crmDue"><div class="empty">Loading…</div></div></div>
+    <div class="card"><h3>Open opportunities</h3><div class="toolbar"><button type="button" class="btn ghost sm" id="crmRefresh">Reload</button></div><div id="crmOpen"><div class="empty">Loading…</div></div></div>
+    <div class="card" id="crmCustomer" hidden></div>
+    <div class="card" id="crmProposals" hidden>
+      <h3>Assisted booking</h3>
+      <p class="hint"><b>Create booking</b> when the customer already agreed by phone, text or in person: the server prices it, checks the service area, duration and availability, books it, and sends the customer the usual notice with their secure appointment link (e-mail; text only if they already opted in). Confirm it now or later in Jobs. You record how and when the customer agreed; it is never stored as an online acceptance by the customer.</p>
+      <p class="hint"><b>Booking proposal</b> (optional): the customer reviews and accepts the Terms online through a secure link we send them by e-mail (and text, if they opted in). Nothing is booked until they accept. <span id="crmPropValidity"></span></p>
+      <div id="crmPropForm"></div>
+      <div class="toolbar"><button type="button" class="btn ghost sm" id="crmPropReload">Reload</button></div>
+      <h4>Bookings created here</h4>
+      <div id="crmDirectList"><div class="empty">Loading…</div></div>
+      <h4>Proposals</h4>
+      <div id="crmPropList"><div class="empty">Loading…</div></div>
+    </div>
   </section>
 
   <section class="panel" id="p-events">
@@ -5355,6 +5413,493 @@ async function loadTechs(fetchOpts, loadOpts) {
       (q.message ? '<p class="hint" style="margin:0;white-space:pre-wrap">' + esc(q.message) + '</p>' : '') +
       '</div>';
   }
+  // ── CRM (Phase 1): owner-entered leads, follow-ups, customer overview ──
+  const CRM_API = '/.netlify/functions/admin-crm';
+  const CRM_STATUS_LABEL = { new: 'New', contacted: 'Contacted', quoted: 'Quoted', follow_up: 'Follow up', won: 'Won', lost: 'Lost' };
+  const CRM_SOURCE_LABEL = { phone: 'Phone', sms: 'Text', referral: 'Referral', gbp: 'Google', walk_in: 'In person', other: 'Other' };
+  const CRM_LOST = ['price', 'distance', 'date_unavailable', 'no_response', 'payment_friction', 'service_unavailable', 'unsafe_access', 'selected_competitor', 'out_of_service_area', 'research_only', 'duplicate', 'cancelled', 'other'];
+  const crmState = { leads: {}, lookup: null, detail: null };
+
+  function crmUsd(cents) {
+    if (cents == null) return '—';
+    return '$' + (Number(cents) / 100).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+  function crmCentsFromInput(v) {
+    const s = String(v || '').replace(/[$,\s]/g, '');
+    if (!s) return null;
+    const n = Number(s);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : NaN;
+  }
+  async function crmCall(method, query, body) {
+    const url = CRM_API + (query ? '?' + new URLSearchParams(query).toString() : '');
+    // Plain fetch (not api()) so 409 bodies with duplicate/conflict details reach the UI.
+    const opts = { method, headers: { 'x-admin-key': CD1AdminSession.getToken() } };
+    if (body) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    const res = await fetch(url, opts);
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data };
+  }
+  function crmLeadRow(l) {
+    crmState.leads[l.leadId] = l;
+    const due = l.nextFollowUpDate ? '<span class="' + (l.followUpOverdue ? 'crm-overdue' : '') + '">' + esc(l.nextFollowUpDate) + '</span>' : '<small>no follow-up</small>';
+    return '<div class="crm-row" data-crm-lead="' + esc(l.leadId) + '"><div><b>' + esc(l.name || l.phone || l.email || 'Lead') + '</b><br><small>'
+      + esc(CRM_SOURCE_LABEL[l.source] || l.source) + ' · ' + esc(CRM_STATUS_LABEL[l.status] || l.status)
+      + (l.vehicleSummary ? ' · ' + esc(l.vehicleSummary) : '') + '</small></div><div style="text-align:right">'
+      + esc(crmUsd(l.estimatedValueCents)) + '<br>' + due + '</div></div>';
+  }
+  async function refreshCrmTab() {
+    const due = $('#crmDue'); const open = $('#crmOpen'); const kpis = $('#crmKpis');
+    if (!due) return;
+    try {
+      const { status, data } = await crmCall('GET', { view: 'dashboard' });
+      if (status !== 200) throw new Error(data.error || 'failed');
+      const t = data.totals || {};
+      kpis.innerHTML = [
+        ['Open leads', t.open], ['Open value', crmUsd(t.openValueCents)],
+        ['Follow-ups due', t.followUpsDue], ['Overdue', t.followUpsOverdue],
+        ['No follow-up set', t.openWithoutFollowUp], ['Won / Lost', (t.won || 0) + ' / ' + (t.lost || 0)],
+      ].map(([k, v]) => '<div class="crm-kpi"><b>' + esc(v == null ? 0 : v) + '</b><span>' + esc(k) + '</span></div>').join('');
+      due.innerHTML = (data.followUpsDue || []).length ? data.followUpsDue.map(crmLeadRow).join('') : '<div class="empty">Nothing due today (' + esc(data.today) + ').</div>';
+      open.innerHTML = (data.opportunities || []).length ? data.opportunities.map(crmLeadRow).join('') : '<div class="empty">No open leads.</div>';
+      refreshCrmProposals().catch(() => {});
+    } catch (e) {
+      due.innerHTML = '<div class="empty">Could not load leads.</div>';
+      open.innerHTML = '';
+    }
+  }
+  function crmFormInput() {
+    return {
+      source: $('#crmSource').value,
+      name: $('#crmName').value,
+      phone: $('#crmPhone').value,
+      email: $('#crmEmail').value,
+      zip: $('#crmZip').value,
+      vehicleSummary: $('#crmVehicle').value,
+      estimatedValueCents: crmCentsFromInput($('#crmValue').value),
+      nextFollowUpDate: $('#crmFollow').value || null,
+      note: $('#crmNote').value,
+    };
+  }
+  function crmRenderMatches(r) {
+    const el = $('#crmMatches');
+    crmState.lookup = r;
+    const parts = [];
+    (r.openLeads || []).forEach((l) => parts.push('<p><b>Already an open lead:</b> <a href="#" data-crm-lead="' + esc(l.leadId) + '">' + esc(l.name || l.phone || l.leadId) + '</a> (' + esc(CRM_STATUS_LABEL[l.status] || l.status) + ')</p>'));
+    const acc = r.accounts || {};
+    if (acc.status === 'unavailable') parts.push('<p><small>Customer accounts could not be checked right now.</small></p>');
+    if ((acc.matches || []).length) {
+      parts.push('<p><b>Existing customer' + (acc.matches.length > 1 ? 's' : '') + ' — choose one:</b></p>');
+      acc.matches.forEach((m, i) => parts.push('<label><input type="radio" name="crmAccount" value="' + esc(m.customerAccountId) + '"' + (i === 0 && acc.matches.length === 1 ? ' checked' : '') + '> ' + esc(m.name || 'Customer') + ' · ' + esc(m.phone || m.email || '') + ' <small>(matched ' + esc((m.matchedOn || []).join(' + ')) + ')</small> · <a href="#" data-crm-customer="' + esc(m.customerAccountId) + '">view</a></label>'));
+      parts.push('<label><input type="radio" name="crmAccount" value=""> Different person — save as a separate lead</label>');
+    } else if (acc.status === 'none') {
+      parts.push('<p><small>No existing customer with this contact.</small></p>');
+    }
+    if (r.websiteLead) parts.push('<p><small>This contact also came in through the website.</small></p>');
+    el.innerHTML = parts.join('');
+  }
+  async function crmCheck() {
+    const f = crmFormInput();
+    if (!f.phone && !f.email) { toast('Enter a phone or email first.'); return null; }
+    const q = { view: 'lookup' };
+    if (f.phone) q.phone = f.phone;
+    if (f.email) q.email = f.email;
+    const { status, data } = await crmCall('GET', q);
+    if (status !== 200) { toast('Check failed: ' + (data.error || status)); return null; }
+    crmRenderMatches(data);
+    return data;
+  }
+  async function crmSave() {
+    const btn = $('#crmSave');
+    const body = Object.assign({ action: 'create_lead' }, crmFormInput());
+    if (Number.isNaN(body.estimatedValueCents)) { toast('Estimated value must be a number.'); return; }
+    if (!crmState.lookup) { if (!(await crmCheck())) return; }
+    const chosen = document.querySelector('input[name="crmAccount"]:checked');
+    const matches = (crmState.lookup && crmState.lookup.accounts && crmState.lookup.accounts.matches) || [];
+    if (matches.length) {
+      if (!chosen) { toast('Choose the existing customer or "Different person".'); return; }
+      if (chosen.value) body.customerAccountId = chosen.value; else body.confirmNoAccountLink = true;
+    }
+    body.idempotencyKey = crmState.idem || (crmState.idem = 'crm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10));
+    btn.disabled = true;
+    try {
+      const { status, data } = await crmCall('POST', null, body);
+      if (status === 201 || status === 200) {
+        toast('Lead saved.');
+        ['#crmName', '#crmPhone', '#crmEmail', '#crmZip', '#crmVehicle', '#crmValue', '#crmFollow', '#crmNote'].forEach((s) => { $(s).value = ''; });
+        $('#crmMatches').innerHTML = '';
+        crmState.lookup = null; crmState.idem = null;
+        await refreshCrmTab();
+        crmShowLead(data.lead.leadId);
+      } else if (data.error === 'customer_lookup_unavailable' && !body.confirmNoAccountLink && !body.customerAccountId) {
+        // Identity could not be checked: the owner decides explicitly.
+        if (confirm('Customer records could not be checked right now. Save this as an unlinked lead anyway? You can link the customer later.')) {
+          body.confirmNoAccountLink = true;
+          const again = await crmCall('POST', null, body);
+          if (again.status === 201 || again.status === 200) {
+            toast('Lead saved (not linked to a customer).');
+            crmState.lookup = null; crmState.idem = null;
+            await refreshCrmTab();
+            crmShowLead(again.data.lead.leadId);
+          } else { crmState.idem = null; toast('Not saved: ' + (again.data.error || again.status)); }
+        }
+      } else if (data.error === 'duplicate_open_lead' || data.error === 'existing_customer_match' || data.error === 'customer_account_not_matched') {
+        crmState.idem = null;
+        await crmCheck();
+        toast(data.error === 'duplicate_open_lead' ? 'This contact already has an open lead.' : 'Choose the matching customer first.');
+      } else {
+        crmState.idem = null;
+        toast('Not saved: ' + (data.error || status));
+      }
+    } finally { btn.disabled = false; }
+  }
+  // ── CRM Phase 2: assisted booking proposals (gate CD1_CRM_ASSISTED_BOOKING) ──
+  const CRM_PROP_STATUS = { awaiting_acceptance: 'Waiting for customer', accepting: 'Accepting…', accepted: 'Accepted — confirm in Jobs', cancelled: 'Cancelled', expired: 'Expired', slot_unavailable: 'Time no longer available', price_changed: 'Price changed' };
+  async function crmLoadProposalOptions() {
+    if (crmState.propOpts) return crmState.propOpts;
+    const { status, data } = await crmCall('GET', { view: 'proposal_options' });
+    crmState.propOpts = status === 200 ? data : { enabled: false };
+    return crmState.propOpts;
+  }
+  async function refreshCrmProposals() {
+    const opts = await crmLoadProposalOptions().catch(() => ({ enabled: false }));
+    const card = $('#crmProposals');
+    if (!card) return;
+    card.hidden = !opts.enabled;
+    if (!opts.enabled) return;
+    const v = opts.validity || {};
+    $('#crmPropValidity').textContent = 'Links stay valid ' + v.hours + ' h, and end at the latest ' + v.minLeadHours + ' h before the appointment (' + (v.approved ? 'approved' : 'proposed defaults, not yet approved') + '). Expired proposals close automatically. Capacity: ' + (opts.capacityMode === 'off' ? 'not held in the current capacity mode' : 'the time is held until the link expires') + '.';
+    crmRenderDirect().catch(() => { $('#crmDirectList').innerHTML = '<div class="empty">Could not load bookings.</div>'; });
+    const { status, data } = await crmCall('GET', { view: 'proposals' });
+    const list = $('#crmPropList');
+    if (status !== 200) { list.innerHTML = '<div class="empty">Could not load proposals.</div>'; return; }
+    crmState.proposals = {};
+    list.innerHTML = (data.proposals || []).length ? data.proposals.map((p) => {
+      crmState.proposals[p.bookingId] = p;
+      const q = p.quote || {};
+      const open = p.status === 'awaiting_acceptance';
+      return '<div class="crm-row"><div><b>' + esc(p.customer.name || p.customer.phone || 'Customer') + '</b> · ' + esc(CRM_PROP_STATUS[p.status] || p.status)
+        + '<br><small>' + esc(q.preferredDate || '') + ' ' + esc(q.preferredTime || '') + ' · ' + esc((q.lines || []).map((l) => l.packageName).join(', '))
+        + ' · expires ' + esc(new Date(p.expiresAt).toLocaleString()) + (p.status === 'accepted' ? ' · booking ' + esc(p.bookingId) : '') + (p.delivery ? ' · delivery: ' + esc(crmDeliveryText(p.delivery)) : '') + (p.accountLink ? ' · customer account: ' + esc(({ linked: 'linked', pending: 'link pending', skipped: 'not linked (' + String(p.accountLink.reason || '').replace(/_/g, ' ') + ')', failed: 'link failed' })[p.accountLink.status] || p.accountLink.status) : '') + '</small></div>'
+        + '<div style="text-align:right">' + esc(crmUsd(q.totalCents)) + (open ? '<br><button type="button" class="btn ghost sm" data-crm-prop-link="' + esc(p.bookingId) + '">New link</button> <button type="button" class="btn ghost sm" data-crm-prop-cancel="' + esc(p.bookingId) + '">Cancel</button>' : '') + '</div></div>';
+    }).join('') : '<div class="empty">No proposals yet.</div>';
+  }
+  const CRM_NOTICE = { sent: 'sent', already_sent: 'already sent', queued: 'queued', skipped: 'not sent', failed: 'FAILED', unknown: 'unknown' };
+  function crmChannelText(name, c) {
+    if (!c) return '';
+    return name + ': ' + (CRM_NOTICE[c.status] || c.status) + (c.reason ? ' (' + String(c.reason).replace(/_/g, ' ') + ')' : '');
+  }
+  const CRM_SMS_CONSENT = { recorded: 'text consent recorded (verbal)', not_given: 'no new text consent', disabled: 'text consent not recorded (verbal opt-in disabled)' };
+  const CRM_LINK = { linked: 'linked', pending: 'link pending (retrying)', skipped: 'not linked', failed: 'link failed' };
+  function crmDirectStatusLine(b) {
+    const n = b.notification || {};
+    const ch = n.channels || {};
+    const appt = b.appointmentStatus ? String(b.appointmentStatus).replace(/_/g, ' ') : (b.status === 'failed' ? 'not booked (' + String(b.lastError || 'error').replace(/_/g, ' ') + ')' : '—');
+    return 'Booking: ' + appt
+      + ' · ' + (n.event === 'booking.confirmed' ? 'confirmation' : 'request notice') + ': '
+      + ([crmChannelText('e-mail', ch.email), crmChannelText('text', ch.sms)].filter(Boolean).join(' · ') || String(n.status || 'n/a').replace(/_/g, ' '))
+      + ' · account: ' + (b.accountLink ? (CRM_LINK[b.accountLink.status] || b.accountLink.status) + (b.accountLink.reason ? ' (' + String(b.accountLink.reason).replace(/_/g, ' ') + ')' : '') : 'no account')
+      + ' · ' + (CRM_SMS_CONSENT[(b.smsConsent || {}).status] || 'no new text consent');
+  }
+  function crmNoticeFailed(b) {
+    const n = b.notification || {};
+    const ch = n.channels || {};
+    return n.status === 'failed' || (ch.email && ch.email.status === 'failed') || (ch.sms && ch.sms.status === 'failed');
+  }
+  async function crmRenderDirect() {
+    const box = $('#crmDirectList');
+    if (!box) return;
+    const { status, data } = await crmCall('GET', { view: 'direct_bookings' });
+    if (status !== 200) { box.innerHTML = '<div class="empty">Could not load bookings.</div>'; return; }
+    box.innerHTML = (data.bookings || []).length ? data.bookings.map((b) => '<div class="crm-row"><div><b>' + esc((b.customer && b.customer.name) || 'Customer') + '</b> · ' + esc(b.preferredDate || '') + ' ' + esc(b.preferredTime || '')
+      + '<br><small>' + esc(crmDirectStatusLine(b)) + '</small></div><div style="text-align:right">' + esc(crmUsd(b.totalCents))
+      + (crmNoticeFailed(b) || (b.accountLink && b.accountLink.status === 'pending') ? '<br><button type="button" class="btn ghost sm" data-crm-direct-retry="' + esc(b.bookingId) + '">Retry notices</button>' : '')
+      + '</div></div>').join('') : '<div class="empty">No bookings created here yet.</div>';
+  }
+  function crmBookingResultHtml(b) {
+    const n = b.notification || {};
+    const ch = n.channels || {};
+    const conf = b.confirmed ? 'Confirmed' : 'Booked — pending your confirmation';
+    const why = b.confirmation && b.confirmation.error ? ' Confirmation was not possible (' + String(b.confirmation.error).replace(/_/g, ' ') + '); confirm it in Jobs once resolved.' : '';
+    const notice = (n.event === 'booking.confirmed' ? 'Confirmation notice' : 'Request-received notice') + ': '
+      + ([crmChannelText('e-mail', ch.email), crmChannelText('text', ch.sms)].filter(Boolean).join(' · ') || String(n.status || 'n/a').replace(/_/g, ' '));
+    const failed = (ch.email && ch.email.status === 'failed') || (ch.sms && ch.sms.status === 'failed') || n.status === 'failed';
+    return '<div class="notice"><p><b>' + esc(conf) + '</b> · booking ' + esc(b.bookingId) + ' · ' + esc(crmUsd(b.totalCents)) + (b.replayed ? ' (already created — nothing was duplicated)' : '') + '.' + esc(why) + '</p>'
+      + '<p><small>' + esc(notice) + ' · customer account: ' + esc(b.accountLink ? (CRM_LINK[b.accountLink.status] || b.accountLink.status) : 'none') + ' · ' + esc(CRM_SMS_CONSENT[(b.smsConsent || {}).status] || 'no new text consent') + '</small></p>'
+      + (failed ? '<p class="hint">A notice could not be delivered. Press "Retry notices" — only what failed is sent again; the booking is never duplicated.</p><div class="toolbar"><button type="button" class="btn sm" data-crm-direct-retry="' + esc(b.bookingId) + '">Retry notices</button></div>' : '')
+      + '<div class="toolbar"><button type="button" class="btn ghost sm" id="crmPClose">Close</button></div></div>';
+  }
+  function crmVerbalSmsHtml(v) {
+    if (!v || !v.enabled) {
+      return '<p class="hint">Texts: the customer gets the booking e-mail with their secure link. Texts go only to customers who already opted in. Recording a verbal text opt-in is off until the SMS campaign is approved for it.</p>';
+    }
+    return '<div class="notice"><p><b>Text messages (optional, separate from the booking)</b> Read this to the customer word for word. Booking does not depend on the answer; never for marketing.</p>'
+      + '<blockquote>' + esc(v.script) + '</blockquote>'
+      + '<div class="crm-form"><div><label for="crmBSmsChannel">Said yes by</label><select id="crmBSmsChannel"><option value="phone">Phone call</option><option value="in_person">In person</option></select></div>'
+      + '<div class="crm-wide"><label class="crm-check"><input type="checkbox" id="crmBSmsYes"> I read the script above and the customer said yes</label></div></div>'
+      + '<p class="hint"><small>Recorded as verbal consent (' + esc(v.textVersion) + '). Texts to a number that replied STOP stay blocked. The private appointment link is texted only to a verified phone.</small></p></div>';
+  }
+  function crmProposalForm(origin, mode) {
+    mode = mode === 'proposal' ? 'proposal' : 'book';
+    const opts = crmState.propOpts || {};
+    const c = opts.catalog || { packages: [], tiers: [], addons: [] };
+    crmState.propOrigin = origin;
+    crmState.propMode = mode;
+    crmState.propQuoteHash = null;
+    crmState.propIdem = (mode === 'book' ? 'book_' : 'prop_') + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+    $('#crmProposals').hidden = false;
+    const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    const authHtml = mode === 'book'
+      ? '<div class="crm-form"><div><label for="crmBChannel">Customer agreed by</label><select id="crmBChannel"><option value="phone">Phone call</option><option value="sms">Text message</option><option value="in_person">In person</option></select></div>'
+        + '<div><label for="crmBAt">When</label><input id="crmBAt" type="datetime-local" value="' + esc(nowLocal) + '"></div>'
+        + '<div class="crm-wide"><label for="crmBNote">Note (optional)</label><input id="crmBNote" maxlength="300" placeholder="e.g. replied YES to the quote"></div>'
+        + '<div class="crm-wide"><label class="crm-check"><input type="checkbox" id="crmBTerms"> The customer agreed to this price and was told about the Terms (' + esc(opts.termsVersion || '') + ').</label></div>'
+        + '<div class="crm-wide"><label class="crm-check"><input type="checkbox" id="crmBConfirm"> Confirm the appointment now (availability is re-checked)</label></div></div>'
+        + crmVerbalSmsHtml(opts.verbalSms)
+      : '<div class="crm-form"><div class="crm-wide"><label class="crm-check"><input type="checkbox" id="crmPSend" checked> Send the link to the customer automatically (e-mail; text only if they opted in)</label></div></div>';
+    const actionBtn = mode === 'book'
+      ? '<button type="button" class="btn sm" id="crmBCreate">Create booking</button>'
+      : '<button type="button" class="btn sm" id="crmPCreate">Create and send proposal</button>';
+    $('#crmPropForm').innerHTML = '<p><b>' + (mode === 'book' ? 'New booking for ' : 'New proposal for ') + esc(origin.label) + '</b></p><div class="crm-form">'
+      + '<div><label for="crmPPkg">Package</label><select id="crmPPkg">' + c.packages.map((p) => '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>').join('') + '</select></div>'
+      + '<div><label for="crmPTier">Vehicle size</label><select id="crmPTier">' + c.tiers.map((t) => '<option value="' + esc(t.id) + '">' + esc(t.label) + '</option>').join('') + '</select></div>'
+      + '<div><label for="crmPVehicle">Vehicle</label><input id="crmPVehicle" maxlength="80" value="' + esc(origin.vehicle || '') + '" placeholder="2019 Honda CR-V"></div>'
+      + '<div><label for="crmPDate">Date</label><input id="crmPDate" type="date"></div>'
+      + '<div><label for="crmPTime">Arrival window</label><select id="crmPTime">' + (opts.timeOptions || []).map((t) => '<option>' + esc(t) + '</option>').join('') + '</select></div>'
+      + '<div><label for="crmPZip">ZIP</label><input id="crmPZip" inputmode="numeric" maxlength="5" value="' + esc(origin.zip || '') + '"></div>'
+      + '<div class="crm-wide"><label for="crmPAddr">Service address</label><input id="crmPAddr" maxlength="200" placeholder="Street and number, town"></div>'
+      + '<div class="crm-wide"><label>Add-ons</label>' + c.addons.map((a) => '<label class="crm-check"><input type="checkbox" data-crm-paddon="' + esc(a.id) + '"> ' + esc(a.name) + ' (' + esc(crmUsd(a.priceCents)) + ')</label>').join(' ') + '</div>'
+      + '</div><div id="crmPQuote" class="hint"></div>' + authHtml
+      + '<div class="toolbar"><button type="button" class="btn ghost sm" id="crmPPreview">Preview price</button>' + actionBtn + '<button type="button" class="btn ghost sm" id="crmPClose">Close</button></div>';
+    $('#crmPropForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function crmProposalBody(action) {
+    const o = crmState.propOrigin || {};
+    return {
+      action,
+      ...(o.leadId ? { leadId: o.leadId } : { customerAccountId: o.customerAccountId }),
+      vehicle: {
+        packageId: $('#crmPPkg').value, tierKey: $('#crmPTier').value, label: $('#crmPVehicle').value,
+        addonIds: [...document.querySelectorAll('[data-crm-paddon]')].filter((x) => x.checked).map((x) => x.getAttribute('data-crm-paddon')),
+      },
+      preferredDate: $('#crmPDate').value, preferredTime: $('#crmPTime').value,
+      zipCode: $('#crmPZip').value, address: $('#crmPAddr').value,
+      ...(action === 'create_proposal' ? { idempotencyKey: crmState.propIdem, deliver: !!($('#crmPSend') && $('#crmPSend').checked) } : {}),
+      ...(action === 'create_booking' ? {
+        idempotencyKey: crmState.propIdem,
+        quoteHash: crmState.propQuoteHash,
+        confirmNow: !!$('#crmBConfirm').checked,
+        ...($('#crmBSmsYes') && $('#crmBSmsYes').checked ? { smsConsent: { granted: true, scriptRead: true, channel: $('#crmBSmsChannel').value } } : {}),
+        authorization: {
+          confirmed: true,
+          channel: $('#crmBChannel').value,
+          authorizedAt: $('#crmBAt').value ? new Date($('#crmBAt').value).toISOString() : undefined,
+          termsDisclosed: !!$('#crmBTerms').checked,
+          note: $('#crmBNote').value,
+        },
+      } : {}),
+    };
+  }
+  function crmQuoteHtml(q) {
+    return (q.lines || []).map((l) => esc(l.packageName + ' · ' + l.tierLabel) + ' ' + esc(crmUsd(l.baseCents)) + (l.addons || []).map((a) => ' + ' + esc(a.name) + ' ' + esc(crmUsd(a.priceCents))).join('')).join('<br>')
+      + (q.travelFeeCents ? '<br>Travel ' + esc(crmUsd(q.travelFeeCents)) : '') + (q.discountCents ? '<br>Discount −' + esc(crmUsd(q.discountCents)) : '')
+      + '<br><b>Total ' + esc(crmUsd(q.totalCents)) + '</b> (server price)';
+  }
+  function crmDeliveryText(d) {
+    if (!d) return '';
+    return [crmChannelText('e-mail', d.email), crmChannelText('text', d.sms)].filter(Boolean).join(' · ');
+  }
+  function crmShowLink(url, note, delivery) {
+    const sent = delivery && ((delivery.email && delivery.email.status === 'sent') || (delivery.sms && delivery.sms.status === 'queued'));
+    $('#crmPropForm').innerHTML = '<div class="notice"><p><b>' + esc(note) + '</b> '
+      + (delivery ? 'Delivery: ' + esc(crmDeliveryText(delivery)) + '. ' : '')
+      + (sent ? 'You can also copy the link below.' : 'Copy this link and send it to the customer yourself.') + ' It is shown only now; use "New link" later if you lose it.</p>'
+      + '<input id="crmPLink" readonly value="' + esc(url) + '" style="width:100%"><div class="toolbar"><button type="button" class="btn sm" id="crmPCopy">Copy link</button><button type="button" class="btn ghost sm" id="crmPClose">Close</button></div></div>';
+  }
+  async function crmProposalAction(ev) {
+    const t = ev.target;
+    const leadBtn = t.closest && t.closest('[data-crm-propose-lead]');
+    if (leadBtn) {
+      const l = crmState.detail || {};
+      await crmLoadProposalOptions();
+      crmProposalForm({ leadId: leadBtn.getAttribute('data-crm-propose-lead'), label: l.name || l.phone || 'lead', zip: l.zip, vehicle: l.vehicleSummary }, leadBtn.getAttribute('data-crm-mode'));
+      return;
+    }
+    const custBtn = t.closest && t.closest('[data-crm-propose-customer]');
+    if (custBtn) {
+      await crmLoadProposalOptions();
+      crmProposalForm({ customerAccountId: custBtn.getAttribute('data-crm-propose-customer'), label: custBtn.getAttribute('data-crm-label') || 'customer', zip: custBtn.getAttribute('data-crm-zip') || '' }, custBtn.getAttribute('data-crm-mode'));
+      return;
+    }
+    const retryBtn = t.closest && t.closest('[data-crm-direct-retry]');
+    if (retryBtn) {
+      retryBtn.disabled = true;
+      try {
+        const { status, data } = await crmCall('POST', null, { action: 'retry_booking_notices', bookingId: retryBtn.getAttribute('data-crm-direct-retry') });
+        if (status === 200) {
+          if (retryBtn.closest('#crmPropForm')) $('#crmPropForm').innerHTML = crmBookingResultHtml(data.booking);
+          toast(crmNoticeFailed(data.booking) ? 'Some notices still failed. Try again later.' : 'Notices updated.');
+        } else toast('Not retried: ' + String(data.error || status).replace(/_/g, ' '));
+        crmRenderDirect().catch(() => null);
+      } finally { retryBtn.disabled = false; }
+      return;
+    }
+    if (t.id === 'crmBCreate') {
+      if (!crmState.propQuoteHash) { toast('Preview the price first: the customer agreed to a specific price.'); return; }
+      if (!$('#crmBTerms').checked) { toast('Confirm that the customer agreed to the price and was told about the Terms.'); return; }
+      crmState.bookBody = crmProposalBody('create_booking');
+      t.disabled = true;
+      try {
+        const { status, data } = await crmCall('POST', null, crmState.bookBody);
+        if (status === 201 || status === 200) {
+          $('#crmPropForm').innerHTML = crmBookingResultHtml(data.booking);
+          refreshCrmProposals(); refreshCrmTab();
+          return;
+        }
+        const msg = { slot_unavailable: 'That time is not available. Choose another window. Nothing was booked.', price_changed: 'The price changed since the preview. Preview again and re-confirm with the customer.', out_of_service_area: 'That ZIP is outside the service area.', customer_not_found: 'That customer account is not active.', authorization_required: 'Record how the customer agreed.', terms_disclosure_required: 'Confirm that the customer was told about the Terms.', invalid_authorization_time: 'Check when the customer agreed (not in the future, at most 14 days ago).', sms_consent_script_required: 'Read the text-message script to the customer before recording their yes.', invalid_sms_consent_channel: 'Verbal text consent must be given by phone or in person.', sms_consent_phone_required: 'The customer has no phone number for text messages.', idempotency_conflict: 'This form was already used for a different booking. Close it and start again.', capacity_unavailable: 'Availability could not be verified. Nothing was booked.' };
+        toast(msg[data.error] || ('Not booked: ' + String(data.error || status).replace(/_/g, ' ')));
+      } finally { t.disabled = false; }
+      return;
+    }
+    if (t.id === 'crmPClose') { $('#crmPropForm').innerHTML = ''; return; }
+    if (t.id === 'crmPropReload') { refreshCrmProposals(); return; }
+    if (t.id === 'crmPCopy') {
+      const inp = $('#crmPLink');
+      try { await navigator.clipboard.writeText(inp.value); toast('Link copied.'); } catch (_) { inp.select(); toast('Select and copy the link.'); }
+      return;
+    }
+    if (t.id === 'crmPPreview' || t.id === 'crmPCreate') {
+      const create = t.id === 'crmPCreate';
+      t.disabled = true;
+      try {
+        const { status, data } = await crmCall('POST', null, crmProposalBody(create ? 'create_proposal' : 'quote_proposal'));
+        if (status === 200 && !create) { crmState.propQuoteHash = data.quote.quoteHash; $('#crmPQuote').innerHTML = crmQuoteHtml(data.quote); return; }
+        if (create && (status === 201 || status === 200)) {
+          if (data.acceptanceUrl) crmShowLink(data.acceptanceUrl, 'Proposal created (' + crmUsd(data.proposal.quote.totalCents) + ').', data.delivery);
+          else { toast('Proposal already created.'); $('#crmPropForm').innerHTML = ''; }
+          refreshCrmProposals(); refreshCrmTab();
+          return;
+        }
+        const msg = { slot_unavailable: 'That time is not available. Choose another window.', appointment_too_soon: 'That appointment is too soon for a proposal. Book it directly instead.', customer_not_found: 'That customer account is not active.', open_proposal_exists: 'This customer already has an open proposal. Cancel it first.', out_of_service_area: 'That ZIP is outside the service area.', customer_lookup_unavailable: 'Customer records are unavailable right now.', capacity_unavailable: 'Availability could not be verified. Nothing was created.' };
+        toast(msg[data.error] || ('Not saved: ' + String(data.error || status).replace(/_/g, ' ')));
+      } finally { t.disabled = false; }
+      return;
+    }
+    const linkBtn = t.closest && t.closest('[data-crm-prop-link]');
+    const cancelBtn = t.closest && t.closest('[data-crm-prop-cancel]');
+    if (linkBtn || cancelBtn) {
+      const id = (linkBtn || cancelBtn).getAttribute(linkBtn ? 'data-crm-prop-link' : 'data-crm-prop-cancel');
+      const p = (crmState.proposals || {})[id];
+      if (!p) return;
+      if (cancelBtn && !confirm('Cancel this proposal? The customer will no longer be able to accept it.')) return;
+      if (linkBtn && !confirm('Create a new link? The previous link stops working. The expiry stays the same.')) return;
+      const { status, data } = await crmCall('POST', null, { action: linkBtn ? 'reissue_proposal_link' : 'cancel_proposal', bookingId: id, expectedVersion: p.version });
+      if (status === 200 && linkBtn) crmShowLink(data.acceptanceUrl, 'New link created.', data.delivery);
+      else if (status === 200) toast('Proposal cancelled.');
+      else toast('Not saved: ' + String(data.error || status).replace(/_/g, ' '));
+      refreshCrmProposals();
+    }
+  }
+  document.addEventListener('click', (ev) => { crmProposalAction(ev).catch(() => toast('Action failed. Nothing was duplicated; you can retry.')); });
+  document.addEventListener('change', (ev) => {
+    const t = ev.target;
+    if (t && t.closest && t.closest('#crmPropForm') && (/^crmP(Pkg|Tier|Vehicle|Date|Time|Zip|Addr)$/.test(t.id || '') || t.hasAttribute('data-crm-paddon'))) {
+      crmState.propQuoteHash = null;
+      const q = $('#crmPQuote');
+      if (q) q.textContent = 'Details changed: preview the price again.';
+    }
+  });
+
+  function crmDetailHtml(l) {
+    const statusOpts = Object.keys(CRM_STATUS_LABEL).map((s) => '<option value="' + s + '"' + (s === l.status ? ' selected' : '') + '>' + CRM_STATUS_LABEL[s] + '</option>').join('');
+    const lostOpts = '<option value="">Reason…</option>' + CRM_LOST.map((r) => '<option value="' + r + '"' + (r === l.lostReason ? ' selected' : '') + '>' + r.replace(/_/g, ' ') + '</option>').join('');
+    const hist = (l.activities || []).map((a) => '<li><small>' + esc(new Date(a.at).toLocaleString()) + ' · ' + esc(a.kind.replace(/_/g, ' '))
+      + (a.from !== undefined || a.to !== undefined ? ' · ' + esc(String(a.kind === 'value_change' ? crmUsd(a.from) : (a.from == null ? '—' : a.from))) + ' → ' + esc(String(a.kind === 'value_change' ? crmUsd(a.to) : (a.to == null ? '—' : a.to))) : '')
+      + '</small>' + (a.body ? '<br>' + esc(a.body) : '') + '</li>').join('');
+    return '<h3>Lead</h3><p><b>' + esc(l.name || 'Unnamed') + '</b> · ' + esc(l.phone || '') + ' ' + esc(l.email || '') + '<br><small>'
+      + esc(CRM_SOURCE_LABEL[l.source] || l.source) + (l.zip ? ' · ' + esc(l.zip) : '') + (l.vehicleSummary ? ' · ' + esc(l.vehicleSummary) : '')
+      + (l.customerAccountId ? ' · linked customer' : '') + '</small></p>'
+      + '<div class="crm-form"><div><label>Status</label><select id="crmDStatus">' + statusOpts + '</select></div>'
+      + '<div><label>Lost reason</label><select id="crmDLost">' + lostOpts + '</select></div>'
+      + '<div><label>Estimated value ($)</label><input id="crmDValue" inputmode="decimal" value="' + (l.estimatedValueCents == null ? '' : esc(l.estimatedValueCents / 100)) + '"></div>'
+      + '<div><label>Follow up on</label><input id="crmDFollow" type="date" value="' + esc(l.nextFollowUpDate || '') + '"></div></div>'
+      + '<div class="toolbar"><button type="button" class="btn sm" id="crmDSave">Save changes</button>'
+      + '<button type="button" class="btn ghost sm" data-crm-customer="' + esc(l.customerAccountId || '') + '" data-crm-phone="' + esc(l.phone || '') + '">Customer overview</button>'
+      + (crmState.propOpts && crmState.propOpts.enabled && !['won', 'lost'].includes(l.status) ? '<button type="button" class="btn sm" data-crm-propose-lead="' + esc(l.leadId) + '" data-crm-mode="book">Create booking</button><button type="button" class="btn ghost sm" data-crm-propose-lead="' + esc(l.leadId) + '" data-crm-mode="proposal">Send booking proposal</button>' : '')
+      + '</div>'
+      + '<div class="crm-form"><div><label>Contact note</label><select id="crmDKind"><option value="call_note">Call</option><option value="sms_note">Text</option><option value="note">Note</option></select></div>'
+      + '<div class="crm-wide"><textarea id="crmDNote" rows="2" maxlength="500" placeholder="What was said"></textarea></div></div>'
+      + '<div class="toolbar"><button type="button" class="btn ghost sm" id="crmDAdd">Add to history</button></div>'
+      + '<ul class="crm-hist">' + hist + '</ul>';
+  }
+  async function crmShowLead(leadId) {
+    const el = $('#crmDetail');
+    const { status, data } = await crmCall('GET', { view: 'lead', leadId });
+    if (status !== 200) { el.innerHTML = '<h3>Lead</h3><div class="empty">Could not load this lead.</div>'; return; }
+    crmState.detail = data.lead;
+    el.innerHTML = crmDetailHtml(data.lead);
+  }
+  async function crmUpdate(patch) {
+    const l = crmState.detail;
+    if (!l) return;
+    const { status, data } = await crmCall('POST', null, Object.assign({ action: 'update_lead', leadId: l.leadId, expectedVersion: l.version }, patch));
+    if (status === 200) {
+      crmState.detail = data.lead;
+      $('#crmDetail').innerHTML = crmDetailHtml(data.lead);
+      toast(data.changed && data.changed.length ? 'Saved.' : 'No changes.');
+      refreshCrmTab();
+    } else if (data.error === 'version_conflict') {
+      toast('This lead changed elsewhere — reloaded.');
+      crmShowLead(l.leadId);
+    } else {
+      toast('Not saved: ' + (data.error || status).toString().replace(/_/g, ' '));
+    }
+  }
+  async function crmShowCustomer(accountId, phone) {
+    const el = $('#crmCustomer');
+    el.hidden = false;
+    el.innerHTML = '<h3>Customer overview</h3><div class="empty">Loading…</div>';
+    const q = { view: 'customer' };
+    if (accountId) q.customerAccountId = accountId; else if (phone) q.phone = phone;
+    const { status, data } = await crmCall('GET', q);
+    if (status !== 200) { el.innerHTML = '<h3>Customer overview</h3><div class="empty">' + esc(data.error === 'identity_unavailable' ? 'Customer accounts are unavailable right now.' : 'Not found.') + '</div>'; return; }
+    const a = data.account;
+    const c = (data.consent && data.consent.account) || {};
+    const parts = ['<h3>Customer overview <small>(read-only)</small></h3>'];
+    if (a) parts.push('<p><b>' + esc(a.name || 'Customer') + '</b> · ' + esc(a.phone || '') + ' · ' + esc(a.email || '') + '<br><small>' + esc([a.defaultAddressCity, a.defaultAddressZip].filter(Boolean).join(' ')) + ' · ' + esc(a.linkedBookingCount) + ' bookings</small></p>');
+    if (a && crmState.propOpts && crmState.propOpts.enabled) parts.push('<div class="toolbar"><button type="button" class="btn sm" data-crm-mode="book" data-crm-propose-customer="' + esc(a.customerAccountId) + '" data-crm-label="' + esc(a.name || 'customer') + '" data-crm-zip="' + esc(a.defaultAddressZip || '') + '">Create booking</button><button type="button" class="btn ghost sm" data-crm-mode="proposal" data-crm-propose-customer="' + esc(a.customerAccountId) + '" data-crm-label="' + esc(a.name || 'customer') + '" data-crm-zip="' + esc(a.defaultAddressZip || '') + '">Send booking proposal</button></div>');
+    else if ((data.accountCandidates || []).length) parts.push('<p>Several customers share this phone: ' + data.accountCandidates.map((m) => '<a href="#" data-crm-customer="' + esc(m.customerAccountId) + '">' + esc(m.name || m.customerAccountId) + '</a>').join(', ') + '</p>');
+    else parts.push('<p><small>No customer account for this contact.</small></p>');
+    const t = data.financialTotals || {};
+    parts.push('<p>Paid ' + esc(crmUsd(t.settledCents)) + ' · Refunded ' + esc(crmUsd(t.refundedCents)) + ' · Outstanding ' + esc(crmUsd(t.outstandingCents)) + (t.complete === false ? '<br><small><b>Incomplete:</b> some payment records could not be read right now. Totals cover only what was read.</small>' : '') + '</p>');
+    parts.push('<p><small>Texts (transactional): ' + esc(c.smsTransactional || '—') + ' · Email (transactional): ' + esc(c.emailTransactional || '—') + ' · Marketing: ' + esc(c.smsMarketing || '—') + '/' + esc(c.emailMarketing || '—') + (data.consent && data.consent.smsStopReceived ? ' · <b>replied STOP</b>' : '') + '</small></p>');
+    parts.push('<p><b>Bookings</b></p>' + ((data.bookings || []).length ? data.bookings.map((b) => '<div class="crm-row"><div>' + esc(b.confirmedDate || b.preferredDate || '') + ' · ' + esc(b.package || '') + '<br><small>' + esc(b.vehicleLabel || '') + ' · ' + esc(b.customerStatus || b.status || (b.missing ? 'record missing' : '')) + '</small></div><div style="text-align:right">' + (b.unavailable ? '<small>record unavailable</small>' : (b.money && b.money.authority === 'unavailable' ? '<small>payments unavailable</small>' : (b.money ? esc(crmUsd(b.money.approvedCents)) + '<br><small>' + esc(b.money.paymentStatus || '') + '</small>' : ''))) + '</div></div>').join('') : '<div class="empty">No bookings.</div>'));
+    const srcs = data.sources || {};
+    parts.push('<p><b>Vehicles</b></p>' + (srcs.vehicles === 'unavailable' ? '<div class="empty">Vehicles could not be read right now.</div>' : '') + ((data.vehicles || []).length ? '<p>' + data.vehicles.map((v) => esc([v.label, v.year, v.make, v.model].filter(Boolean).join(' '))).join('<br>') + '</p>' : '<div class="empty">No saved vehicles.</div>'));
+    parts.push('<p><b>Leads</b></p>' + ((data.leads || []).length ? data.leads.map(crmLeadRow).join('') : '<div class="empty">No leads.</div>'));
+    el.innerHTML = parts.join('');
+  }
+  document.addEventListener('click', (ev) => {
+    const leadEl = ev.target.closest('[data-crm-lead]');
+    if (leadEl) { ev.preventDefault(); crmShowLead(leadEl.getAttribute('data-crm-lead')); return; }
+    const custEl = ev.target.closest('[data-crm-customer]');
+    if (custEl) { ev.preventDefault(); crmShowCustomer(custEl.getAttribute('data-crm-customer'), custEl.getAttribute('data-crm-phone')); return; }
+    if (ev.target.id === 'crmCheck') crmCheck();
+    else if (ev.target.id === 'crmSave') crmSave();
+    else if (ev.target.id === 'crmRefresh') refreshCrmTab();
+    else if (ev.target.id === 'crmDSave') {
+      const value = crmCentsFromInput($('#crmDValue').value);
+      if (Number.isNaN(value)) { toast('Estimated value must be a number.'); return; }
+      const patch = { status: $('#crmDStatus').value, estimatedValueCents: value, nextFollowUpDate: $('#crmDFollow').value || null };
+      if (patch.status === 'lost') patch.lostReason = $('#crmDLost').value;
+      crmUpdate(patch);
+    } else if (ev.target.id === 'crmDAdd') {
+      const body = $('#crmDNote').value.trim();
+      if (!body) { toast('Write the note first.'); return; }
+      crmUpdate({ activity: { kind: $('#crmDKind').value, body } });
+    }
+  });
+  ['#crmPhone', '#crmEmail'].forEach((sel) => document.addEventListener('input', (ev) => { if (ev.target.matches(sel)) { crmState.lookup = null; crmState.idem = null; $('#crmMatches').innerHTML = ''; } }));
+
   async function refreshInquiriesTab() {
     const el = $('#inquiriesList');
     if (!el) return;
@@ -5459,6 +6004,7 @@ async function loadTechs(fetchOpts, loadOpts) {
     if (b.dataset.tab === 'revops') refreshRevopsTab();
     if (b.dataset.tab === 'reviews') refreshHomepageReviews();
     if (b.dataset.tab === 'inquiries') refreshInquiriesTab();
+    if (b.dataset.tab === 'crm') refreshCrmTab();
     if (b.dataset.tab === 'techs') {
       ensureTechsForManagement()
         .then(() => { renderTechs(); renderOverview(); })

@@ -306,7 +306,7 @@ test('robots.txt blocks booking deep links, wherever book= sits, for every crawl
 
 test('robots.txt blocks private paths for every crawler, including the AI groups', () => {
   const urls = ['/admin/', '/admin/x', '/customer/', '/tech/jobs', '/admin.html', '/admin-ops.html',
-    '/technician.html', '/template-city.html', '/resume.html', '/customer.html', '/receipt.html'];
+    '/technician.html', '/template-city.html', '/resume.html', '/customer.html', '/receipt.html', '/booking-proposal', '/booking-proposal.html'];
   for (const agent of AGENTS) {
     for (const url of urls) assert.equal(isAllowed(robotsGroups, agent, url), false, `${agent} ${url}`);
   }

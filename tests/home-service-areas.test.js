@@ -188,6 +188,9 @@ test('no Netlify Function files changed in this scope', () => {
     'netlify/functions/request-expiry-sweep.js',
     // Runtime isolation: enforceRuntimeIsolation() at the top of every Function.
     'netlify/functions/admin-inquiries.js',
+    'netlify/functions/admin-crm.js',
+
+    'netlify/functions/crm-proposal.js',
     'netlify/functions/booking-availability.js',
     'netlify/functions/confirm-analytics-recovery.js',
     'netlify/functions/create-payment.js',

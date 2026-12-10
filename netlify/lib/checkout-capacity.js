@@ -709,6 +709,118 @@ function bookingDates(...bookings) {
   return datesOf(...bookings);
 }
 
+/* ------------------------------------------------------------------------
+ * CRM assisted-booking proposal hold (temporary capacity).
+ *
+ * A proposal sent to a customer for acceptance holds its start-window span
+ * with ordinary draft keys whose expiry is written in the key itself, under
+ * the same day lock and capacity rule as a checkout draft. Every reader
+ * already ignores an expired draft key, so the capacity comes back at the
+ * expiry instant even if nothing else runs; the request-expiry sweep deletes
+ * dead draft keys. Acceptance creates the booking through createWithCapacity
+ * with the same id: its own hold is excluded from the count and replaced by
+ * booked keys, every other holder is counted — no bypass.
+ *
+ *   off     nothing is held (exactly like an administrative appointment
+ *           today, which reserves nothing in this mode): { held: false }.
+ *   atomic  check every cell, then write the draft keys; fail closed.
+ * ------------------------------------------------------------------------ */
+async function holdProposal(booking, { expiresAtMs, config = null, env = process.env, nowMs = Date.now(), deps = {} } = {}) {
+  if (mode(env) === 'off') return { ok: true, held: false, reason: 'capacity_mode_off' };
+  const schedule = require('./booking-schedule');
+  const parts = availability.isoDateParts(booking && booking.preferredDate);
+  const time = schedule.normalizePreferredTime(booking && booking.preferredTime);
+  if (!parts || !time) return { ok: false, error: 'schedule_incomplete', statusCode: 400 };
+  const id = String((booking && (booking.id || booking.bookingId)) || '').trim();
+  if (!id) return { ok: false, error: 'missing_booking_id', statusCode: 400 };
+  if (!(Number(expiresAtMs) > nowMs)) return { ok: false, error: 'invalid_hold_expiry', statusCode: 400 };
+  const loadedCfg = await availabilityConfig(config, deps);
+  if (!loadedCfg.ok) return UNAVAILABLE;
+  // Same occupancy as acceptance (createWithCapacity): under duration
+  // enforcement the hold covers the approved occupied interval, checked with
+  // the enforcement capacity configuration; otherwise the legacy span.
+  let asBooking = { ...booking, isDraft: false, kind: 'booking' };
+  let capCfg = loadedCfg.config;
+  const DE = require('./duration-enforcement');
+  const resolved = await DE.resolvePlan({ booking: asBooking, date: parts.iso, startTime: time, config: loadedCfg.config, reason: 'admin_create', env });
+  if (!resolved.ok) return UNAVAILABLE;
+  if (resolved.plan) {
+    if (!resolved.plan.ok) return { ok: false, error: resolved.plan.error, statusCode: resolved.plan.statusCode || 409 };
+    asBooking = { ...asBooking, ...DE.planFields(resolved.plan) };
+    capCfg = DE.capacityConfig(loadedCfg.config);
+  } else {
+    const span = schedule.spannedSlotTimes(parts.iso, time, booking.appointmentDurationMinutes, loadedCfg.config);
+    if (!span.ok) return { ok: false, error: span.error || 'booking_time_unavailable', statusCode: 409 };
+  }
+  const dates = datesOf(asBooking);
+  return normalizeFailure(await lockedOnce(dates, async () => {
+    const { writes } = SlotIndex.spanWritesFor(asBooking);
+    if (!writes.length) return { ok: false, error: 'booking_time_unavailable', statusCode: 409 };
+    try {
+      // Conservative: every other active holder counts in full (no flexible
+      // sharing for a hold), so a hold never claims room acceptance lacks.
+      for (const slot of writes) {
+        const holds = await SlotIndex.readSlotHolds(slot.slotDate, slot.slotTime, { excludeId: id, nowMs });
+        if (holds.length >= capacityForSlot(slot.slotDate, slot.slotTime, capCfg, new Date(nowMs))) {
+          return { ok: false, error: 'booking_slot_unavailable', statusCode: 409, cell: `${slot.slotDate} ${slot.slotTime}` };
+        }
+      }
+    } catch {
+      return UNAVAILABLE;
+    }
+    const store = await SlotIndex.slotIndexStore();
+    const written = [];
+    try {
+      for (const slot of writes) {
+        const key = SlotIndex.slotIndexKey({
+          slotDate: slot.slotDate, slotTime: slot.slotTime, state: SlotIndex.STATE_DRAFT, expiresAtMs, bookingId: id,
+        });
+        await store.setJSON(key, 1);
+        written.push(key);
+      }
+    } catch {
+      for (const key of written) await store.delete(key).catch(() => {});
+      return UNAVAILABLE;
+    }
+    return {
+      ok: true,
+      held: true,
+      cells: written.length,
+      expiresAtMs,
+      dates,
+      planned: !!resolved.plan,
+      appointmentSchedule: asBooking.appointmentSchedule || null,
+    };
+  }));
+}
+
+/**
+ * Release a proposal hold early (cancelled, expired, superseded). Deletes only
+ * this id's DRAFT keys: booked keys (the proposal was accepted) are never
+ * touched, nor any other booking's keys. Off mode holds nothing.
+ */
+async function releaseProposalHold(booking, { env = process.env } = {}) {
+  if (mode(env) === 'off') return { ok: true, released: 0 };
+  const id = String((booking && (booking.id || booking.bookingId)) || '').trim();
+  const dates = datesOf(booking);
+  if (!id || !dates.length) return { ok: true, released: 0 };
+  return normalizeFailure(await lockedOnce(dates, async () => {
+    try {
+      const store = await SlotIndex.slotIndexStore();
+      let released = 0;
+      for (const key of await ownKeys(id, dates)) {
+        const e = SlotIndex.parseSlotIndexKey(key);
+        if (!e || e.state !== SlotIndex.STATE_DRAFT) continue;
+        await store.delete(key);
+        released += 1;
+      }
+      return { ok: true, released };
+    } catch {
+      return UNAVAILABLE;
+    }
+  }));
+}
+
 /** Delete every key this booking owns on `dates`. Call inside withCapacityLock. */
 async function releaseOwnKeys(bookingId, dates) {
   const store = await SlotIndex.slotIndexStore();
@@ -761,6 +873,8 @@ module.exports = {
   confirmedCapacityActive,
   protectConfirmation,
   createWithCapacity,
+  holdProposal,
+  releaseProposalHold,
   holdDraft,
   reserveFinal,
   finalReady,

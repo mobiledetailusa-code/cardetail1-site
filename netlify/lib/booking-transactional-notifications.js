@@ -22,7 +22,7 @@ const { normalizeUsPhoneDigits, normalizeUsPhoneE164 } = require('./phone-auth')
 const { smsOutboxPolicy, enabled } = require('./twilio-runtime-policy');
 const { enqueueSms, smsSafeIdempotencyKey } = require('./sms-outbox');
 const { smsSafeEventPart, isAppointmentCancelled } = require('./appointment-lifecycle-state');
-const { bookingSmsConsentGranted } = require('./sms-program');
+const { bookingSmsConsentGranted, verbalSmsConsentGranted } = require('./sms-program');
 const { renderSmsTemplate, bookingTemplateData, TEMPLATE_KEYS } = require('./sms-templates');
 const { loadAccountVerifiedPhoneE164 } = require('./sms-consent-service');
 
@@ -945,6 +945,23 @@ function resolveCustomerBookingSmsPlan({
   if (!bookingSmsConsentGranted(booking)) {
     return { send: false, reason: 'booking_sms_consent_required' };
   }
+  return planForConsentedBooking({ booking, toE164, verifiedPhoneE164, eventType, accessUrl });
+}
+
+/**
+ * Owner-recorded verbal consent (CRM bookings, gated off by default). Same
+ * private-link rule as the checkbox: /a?t= only when the account's verified
+ * phone is the destination; otherwise a summary without the link. Verbal
+ * consent never counts as phone verification.
+ */
+function resolveVerbalConsentSmsPlan({ booking, toE164, verifiedPhoneE164, eventType, accessUrl = '', env } = {}) {
+  if (!verbalSmsConsentGranted(booking, env || process.env)) {
+    return { send: false, reason: 'booking_sms_consent_required' };
+  }
+  return planForConsentedBooking({ booking, toE164, verifiedPhoneE164, eventType, accessUrl });
+}
+
+function planForConsentedBooking({ booking, toE164, verifiedPhoneE164, eventType, accessUrl = '' }) {
   const dest = normalizeUsPhoneE164(toE164 || booking.phone || booking.customerPhone || '');
   if (!dest) {
     return { send: false, reason: 'invalid_sms_recipient' };
@@ -985,6 +1002,44 @@ function resolveCustomerBookingSmsPlan({
   };
 }
 
+const ASSISTED_BOOKING_CHANNELS = new Set(['crm_assisted', 'crm_assisted_direct']);
+
+/** Owner-entered (CRM) booking linked to a CustomerAccount. */
+function assistedAccountConsentEligible(booking, customerAccountId) {
+  return !!(booking
+    && ASSISTED_BOOKING_CHANNELS.has(String(booking.bookingChannel || ''))
+    && (customerAccountId || booking.customerAccountId));
+}
+
+/**
+ * Account-consent SMS plan (CRM-assisted bookings only). The destination must
+ * be the account's verified phone and the booking phone; the private link is
+ * included only then (it always is here, unless cancelled). Consent itself is
+ * decided by enqueueSms → assertCustomerSmsConsent.
+ */
+function resolveAccountConsentSmsPlan({ booking, toE164, verifiedPhoneE164, eventType, accessUrl = '' } = {}) {
+  const dest = normalizeUsPhoneE164(toE164 || booking.phone || booking.customerPhone || '');
+  if (!dest) return { send: false, reason: 'invalid_sms_recipient' };
+  const bookingPhone = normalizeUsPhoneE164(booking.phone || booking.customerPhone || '');
+  if (!bookingPhone || bookingPhone !== dest) return { send: false, reason: 'consent_phone_mismatch' };
+  const verified = normalizeUsPhoneE164(verifiedPhoneE164 || '');
+  if (!verified || verified !== dest) return { send: false, reason: 'verified_phone_mismatch' };
+  const templateKey = smsTemplateKeyForEvent(eventType);
+  const includeAccessUrl = !isAppointmentCancelled(booking)
+    && eventType !== EVENT_CANCELLED
+    && eventType !== EVENT_CANCELLED_CUSTOMER
+    && eventType !== EVENT_CANCELLED_ADMIN;
+  return {
+    send: true,
+    mode: includeAccessUrl ? 'with_access' : 'lifecycle_no_link',
+    includeAccessUrl,
+    accessAuthorized: true,
+    templateKey,
+    templateData: bookingTemplateData(templateKey, booking, includeAccessUrl ? (accessUrl || '') : ''),
+    toE164: dest,
+  };
+}
+
 function smsTemplateKeyForEvent(eventType) {
   if (
     eventType === EVENT_CANCELLED
@@ -1001,19 +1056,43 @@ async function sendCustomerSms(toE164, _body, metadata = {}) {
     return { sent: false, skipped: true, reason: 'customer_sms_not_enabled' };
   }
   if (!toE164) return { sent: false, skipped: true, reason: 'no_customer_phone' };
-  if (!bookingSmsConsentGranted(metadata.booking)) {
+  const bookingConsent = bookingSmsConsentGranted(metadata.booking);
+  const verbalConsent = !bookingConsent && verbalSmsConsentGranted(metadata.booking, metadata.env || process.env);
+  // CRM-assisted bookings have no checkout checkbox (the owner entered them):
+  // they never get booking-checkbox consent. They may use the customer's own
+  // existing account-level consent instead, which enqueueSms re-checks
+  // (account active, verified phone = destination, consent granted, no STOP).
+  const accountConsentPath = !bookingConsent && !verbalConsent && assistedAccountConsentEligible(metadata.booking, metadata.customerAccountId);
+  if (!bookingConsent && !verbalConsent && !accountConsentPath) {
     return { sent: false, skipped: true, reason: 'booking_sms_consent_required' };
   }
   const verifiedPhoneE164 = metadata.verifiedPhoneE164 !== undefined
     ? metadata.verifiedPhoneE164
     : await loadAccountVerifiedPhoneE164(metadata.customerAccountId, { prisma: metadata.prisma });
-  const plan = resolveCustomerBookingSmsPlan({
-    booking: metadata.booking,
-    toE164,
-    verifiedPhoneE164,
-    eventType: metadata.eventType,
-    accessUrl: metadata.accessUrl || '',
-  });
+  const plan = verbalConsent
+    ? resolveVerbalConsentSmsPlan({
+      booking: metadata.booking,
+      toE164,
+      verifiedPhoneE164,
+      eventType: metadata.eventType,
+      accessUrl: metadata.accessUrl || '',
+      env: metadata.env,
+    })
+    : accountConsentPath
+    ? resolveAccountConsentSmsPlan({
+      booking: metadata.booking,
+      toE164,
+      verifiedPhoneE164,
+      eventType: metadata.eventType,
+      accessUrl: metadata.accessUrl || '',
+    })
+    : resolveCustomerBookingSmsPlan({
+      booking: metadata.booking,
+      toE164,
+      verifiedPhoneE164,
+      eventType: metadata.eventType,
+      accessUrl: metadata.accessUrl || '',
+    });
   if (!plan.send) {
     return { sent: false, skipped: true, reason: plan.reason };
   }
@@ -1417,7 +1496,12 @@ module.exports = {
   buildSmsBody,
   customerTransactionalSmsEnabled,
   resolveCustomerBookingSmsPlan,
+  resolveAccountConsentSmsPlan,
+  resolveVerbalConsentSmsPlan,
+  assistedAccountConsentEligible,
   sendCustomerSms,
+  sendResendEmail,
+  resendEmailConfigured,
   emitBookingNotification,
   emitRequestReceived,
   emitConfirmed,
@@ -1434,4 +1518,5 @@ module.exports = {
   setNotificationClaimStoreFactory,
   resetNotificationClaimStoreFactory,
   claimChannelSend,
+  completeChannelClaim,
 };

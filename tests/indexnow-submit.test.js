@@ -39,7 +39,7 @@ test('root pages map to the pretty URLs the sitemap uses', () => {
 test('private and non-indexable pages are never submitted', () => {
   const changedFiles = [
     'admin.html', 'admin-ops.html', 'customer.html', 'technician.html', 'template-city.html',
-    'receipt.html', 'authorize.html', 'bid.html', 'resume.html', 'my-garage.html',
+    'receipt.html', 'authorize.html', 'bid.html', 'resume.html', 'my-garage.html', 'booking-proposal.html',
     'franklin-lakes-mobile-detailing.html', 'netlify/functions/submit-booking.js',
   ];
   const plan = buildPlan({ sitemapUrls, disallow, changedFiles });
