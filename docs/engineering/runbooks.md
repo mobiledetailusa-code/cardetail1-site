@@ -211,18 +211,34 @@ Only two billing periods are shown, so 60/90-day data is not available. Schedule
 
 Order for every rotation window (Phase B, `roadmap-handoff.md`): Blob backup + `verify` → Postgres backup confirmed → new value (production scope) → release → verify (`db-health`, smoke) → revoke old value → record the new rollback target. Masked `all`-context values that need re-entry: `DATABASE_URL`, `DIRECT_URL`, `ADMIN_SESSION_SECRET`, `CUSTOMER_SESSION_SECRET`, `DRAFT_TOKEN_SECRET`. Rotation order: `DATABASE_URL`, `NETLIFY_AUTH_TOKEN`, `RESEND_API_KEY`, `STRIPE_WEBHOOK_SECRET`, admin password + session secret, `CUSTOMER_SESSION_SECRET` (low traffic), `DRAFT_TOKEN_SECRET` + `BID_SECRET`.
 
-### 6.6 Minimum to activate CRM in production
-1. Owner: one production Blob backup (6.1) with `verify: OK`, recorded.
-2. Postgres provider backups: **confirmed 2026-12-10** (Starter, ~3-hourly, 7 days; §6.4). CRM runs no migrations and writes Postgres only through the existing `linkBookingToAccount`, so the test restore (6.4 steps 2–4) is required before any schema change and recommended, not required, before CRM. The owner accepts or rejects this.
-3. Owner approves #465 + #466. Combined merge (one squash, #466 carries #465's commits):
+### 6.6 CRM: single guarded release procedure (gates OFF first)
+**Readiness (2026-12-10):** Blob recovery operational (verified backup + restore drill, daily task); Postgres = provider snapshots only (Starter, ~3-hourly, 7 days). **Remaining risk:** no independent, tested Postgres restore. CRM's only Postgres write is the existing `linkBookingToAccount`, so a provider-side loss is recoverable from Starter snapshots (≤ ~3 h data loss) but not from our own copy; owner accepts this or first completes §6.4 (paste `DIRECT_URL` at `-Setup`).
+
+**Proposed commercial parameters (pending owner approval; no code change, env only):**
+| Parameter | Proposal | How |
+|---|---|---|
+| Proposal validity | **4 h** | `CD1_CRM_PROPOSAL_VALIDITY_HOURS=4` (code default 24) |
+| Minimum lead before appointment | **2 h** | `CD1_CRM_PROPOSAL_MIN_LEAD_HOURS=2` (= code default) |
+| Primary workflow | Direct assisted booking ("Create booking"); proposals are the fallback when the customer must accept online | UI already offers both; staff guidance only |
+| Notifications | Automatic operational e-mail/SMS only with valid existing consent (checkbox / account); verbal SMS consent gates stay **OFF** | existing behaviour |
+
+**Procedure (each step needs the owner's go; stop on any failure):**
+0. Preconditions: newest `cd1-backups\backup.log` line is `OK` and < 26 h old; run one extra backup now (`Start-ScheduledTask cd1-backup-daily`, wait for a new `OK`).
+1. Combined candidate = #466 head (contains #465). Verify it is based on current master and green:
    ```bash
-   gh pr edit 466 --base master                 # diff now = #465 + #466
-   gh pr checks 466                             # 6/6 on the exact head, else stop
-   gh pr ready 466 && gh pr merge 466 --squash --match-head-commit <verified head>
-   gh pr close 465 --comment "Merged as part of #466"
+   git fetch origin && git merge-base --is-ancestor origin/master origin/feat/crm-phase2 && echo based-on-master
+   gh pr checks 466                              # 6/6 on the exact head, else stop
    ```
-4. Release per §3 with every CRM flag absent; standard smoke; record deploy + rollback target in `state.md`.
-5. Owner approves proposal validity (24 h / 2 h; absent env = those defaults).
-6. `.github/netlify-build/node_modules/.bin/netlify env:set CD1_CRM_ASSISTED_BOOKING true --context production`, republish per §3, then smoke: Owner Studio → More → "Leads & follow-ups", create a synthetic lead, quote, create and cancel a proposal; no real customer contact. Rollback: `env:unset` + republish (or restore the previous deploy).
+2. Merge (owner approval): `gh pr edit 466 --base master`, re-check 6/6, `gh pr ready 466 && gh pr merge 466 --squash --match-head-commit <verified head>`, `gh pr close 465 --comment "Merged as part of #466"`.
+3. Release per §3 with **every CRM flag absent** (`CD1_CRM_ASSISTED_BOOKING`, `CD1_CRM_VERBAL_SMS_CONSENT`, `CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED`). Smoke: home 200, `db-health` `configured+reachable`, `booking-availability` 200 `available`, `admin-ops-jobs` 401 unauthenticated, `admin-crm` 404 (gate off). Record deploy id and rollback target in `state.md`.
+4. Owner approves the parameters above. Set them and the gate (production scope only), then republish per §3:
+   ```bash
+   N=.github/netlify-build/node_modules/.bin/netlify
+   $N env:set CD1_CRM_PROPOSAL_VALIDITY_HOURS 4 --context production
+   $N env:set CD1_CRM_PROPOSAL_MIN_LEAD_HOURS 2 --context production
+   $N env:set CD1_CRM_ASSISTED_BOOKING true --context production
+   ```
+5. Smoke with synthetic data only: Owner Studio → More → "Leads & follow-ups": create a synthetic lead, quote, create and cancel a proposal; no real customer contact; `admin-crm` now 401 unauthenticated.
+6. Rollback: `env:unset CD1_CRM_ASSISTED_BOOKING --context production` + republish, or `restoreSiteDeploy` to the step-3 deploy. Data written by CRM lives in `revenue-leads` (`crm/` keys) and is in the daily Blob backup.
 
 Verbal SMS gates (`CD1_CRM_VERBAL_SMS_CONSENT`, `CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED`) stay off until the A2P campaign update is approved. Phase B rotation is independent of CRM.
