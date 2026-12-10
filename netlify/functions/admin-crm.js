@@ -27,24 +27,6 @@ async function findAccountsWithPrisma(query) {
 }
 
 // CustomerAccount contact for an assisted-booking proposal (Postgres authority).
-async function loadAccountContactWithPrisma(accountId) {
-  const { tryGetPrisma } = require('../lib/prisma');
-  const prisma = tryGetPrisma();
-  if (!prisma) throw new Error('identity_unavailable');
-  const graph = await require('../lib/customer-account-service').loadCustomerAccountGraph(accountId, { prisma });
-  if (!graph || !graph.account) return null;
-  const p = graph.profile || {};
-  const projected = require('../lib/customer-identity-projection').projectCustomerAccountForAdmin(graph, { linkedBookingIds: [] });
-  const [first, ...rest] = String(projected.name || '').trim().split(/\s+/).filter(Boolean);
-  return {
-    firstName: p.firstName || first || '',
-    lastName: p.lastName || rest.join(' '),
-    phone: p.normalizedPhone || projected.phone || '',
-    email: p.normalizedEmail || projected.email || '',
-    zip: projected.defaultAddress ? projected.defaultAddress.postalCode : '',
-  };
-}
-
 let findAccountsImpl = findAccountsWithPrisma;
 let overviewDepsImpl = null;
 let assistedDepsImpl = null;
@@ -56,7 +38,7 @@ function __setCrmDependenciesForTests({ findAccounts, overviewDeps, assistedDeps
 }
 
 function assistedDeps() {
-  return { loadAccountContact: loadAccountContactWithPrisma, ...(assistedDepsImpl || {}) };
+  return { ...(assistedDepsImpl || {}) };
 }
 
 const ERROR_FIELDS = ['existing', 'accounts', 'current', 'retryable', 'existingBookingId', 'status', 'addonId', 'termsVersion'];

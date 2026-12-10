@@ -734,18 +734,34 @@ async function holdProposal(booking, { expiresAtMs, config = null, env = process
   const id = String((booking && (booking.id || booking.bookingId)) || '').trim();
   if (!id) return { ok: false, error: 'missing_booking_id', statusCode: 400 };
   if (!(Number(expiresAtMs) > nowMs)) return { ok: false, error: 'invalid_hold_expiry', statusCode: 400 };
-  const cfg = await availabilityConfig(config, deps);
-  if (!cfg.ok) return UNAVAILABLE;
-  const span = schedule.spannedSlotTimes(parts.iso, time, booking.appointmentDurationMinutes, cfg.config);
-  if (!span.ok) return { ok: false, error: span.error || 'booking_time_unavailable', statusCode: 409 };
-  const asBooking = { ...booking, isDraft: false, kind: 'booking' };
-  return normalizeFailure(await lockedOnce(datesOf(booking), async () => {
+  const loadedCfg = await availabilityConfig(config, deps);
+  if (!loadedCfg.ok) return UNAVAILABLE;
+  // Same occupancy as acceptance (createWithCapacity): under duration
+  // enforcement the hold covers the approved occupied interval, checked with
+  // the enforcement capacity configuration; otherwise the legacy span.
+  let asBooking = { ...booking, isDraft: false, kind: 'booking' };
+  let capCfg = loadedCfg.config;
+  const DE = require('./duration-enforcement');
+  const resolved = await DE.resolvePlan({ booking: asBooking, date: parts.iso, startTime: time, config: loadedCfg.config, reason: 'admin_create', env });
+  if (!resolved.ok) return UNAVAILABLE;
+  if (resolved.plan) {
+    if (!resolved.plan.ok) return { ok: false, error: resolved.plan.error, statusCode: resolved.plan.statusCode || 409 };
+    asBooking = { ...asBooking, ...DE.planFields(resolved.plan) };
+    capCfg = DE.capacityConfig(loadedCfg.config);
+  } else {
+    const span = schedule.spannedSlotTimes(parts.iso, time, booking.appointmentDurationMinutes, loadedCfg.config);
+    if (!span.ok) return { ok: false, error: span.error || 'booking_time_unavailable', statusCode: 409 };
+  }
+  const dates = datesOf(asBooking);
+  return normalizeFailure(await lockedOnce(dates, async () => {
     const { writes } = SlotIndex.spanWritesFor(asBooking);
     if (!writes.length) return { ok: false, error: 'booking_time_unavailable', statusCode: 409 };
     try {
+      // Conservative: every other active holder counts in full (no flexible
+      // sharing for a hold), so a hold never claims room acceptance lacks.
       for (const slot of writes) {
         const holds = await SlotIndex.readSlotHolds(slot.slotDate, slot.slotTime, { excludeId: id, nowMs });
-        if (holds.length >= capacityForSlot(slot.slotDate, slot.slotTime, cfg.config, new Date(nowMs))) {
+        if (holds.length >= capacityForSlot(slot.slotDate, slot.slotTime, capCfg, new Date(nowMs))) {
           return { ok: false, error: 'booking_slot_unavailable', statusCode: 409, cell: `${slot.slotDate} ${slot.slotTime}` };
         }
       }
@@ -766,7 +782,15 @@ async function holdProposal(booking, { expiresAtMs, config = null, env = process
       for (const key of written) await store.delete(key).catch(() => {});
       return UNAVAILABLE;
     }
-    return { ok: true, held: true, cells: written.length, expiresAtMs };
+    return {
+      ok: true,
+      held: true,
+      cells: written.length,
+      expiresAtMs,
+      dates,
+      planned: !!resolved.plan,
+      appointmentSchedule: asBooking.appointmentSchedule || null,
+    };
   }));
 }
 

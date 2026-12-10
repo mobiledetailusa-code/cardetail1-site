@@ -5563,7 +5563,7 @@ async function loadTechs(fetchOpts, loadOpts) {
     card.hidden = !opts.enabled;
     if (!opts.enabled) return;
     const v = opts.validity || {};
-    $('#crmPropValidity').textContent = 'Links stay valid ' + v.hours + ' h (' + (v.approved ? 'approved' : 'proposed default, not yet approved') + '). Capacity: ' + (opts.capacityMode === 'off' ? 'not held in the current capacity mode' : 'the time is held until the link expires') + '.';
+    $('#crmPropValidity').textContent = 'Links stay valid ' + v.hours + ' h, and end at the latest ' + v.minLeadHours + ' h before the appointment (' + (v.approved ? 'approved' : 'proposed defaults, not yet approved') + '). Expired proposals close automatically. Capacity: ' + (opts.capacityMode === 'off' ? 'not held in the current capacity mode' : 'the time is held until the link expires') + '.';
     const { status, data } = await crmCall('GET', { view: 'proposals' });
     const list = $('#crmPropList');
     if (status !== 200) { list.innerHTML = '<div class="empty">Could not load proposals.</div>'; return; }
@@ -5574,7 +5574,7 @@ async function loadTechs(fetchOpts, loadOpts) {
       const open = p.status === 'awaiting_acceptance';
       return '<div class="crm-row"><div><b>' + esc(p.customer.name || p.customer.phone || 'Customer') + '</b> · ' + esc(CRM_PROP_STATUS[p.status] || p.status)
         + '<br><small>' + esc(q.preferredDate || '') + ' ' + esc(q.preferredTime || '') + ' · ' + esc((q.lines || []).map((l) => l.packageName).join(', '))
-        + ' · expires ' + esc(new Date(p.expiresAt).toLocaleString()) + (p.status === 'accepted' ? ' · booking ' + esc(p.bookingId) : '') + '</small></div>'
+        + ' · expires ' + esc(new Date(p.expiresAt).toLocaleString()) + (p.status === 'accepted' ? ' · booking ' + esc(p.bookingId) : '') + (p.accountLink ? ' · customer account: ' + esc(({ linked: 'linked', pending: 'link pending', skipped: 'not linked (' + String(p.accountLink.reason || '').replace(/_/g, ' ') + ')', failed: 'link failed' })[p.accountLink.status] || p.accountLink.status) : '') + '</small></div>'
         + '<div style="text-align:right">' + esc(crmUsd(q.totalCents)) + (open ? '<br><button type="button" class="btn ghost sm" data-crm-prop-link="' + esc(p.bookingId) + '">New link</button> <button type="button" class="btn ghost sm" data-crm-prop-cancel="' + esc(p.bookingId) + '">Cancel</button>' : '') + '</div></div>';
     }).join('') : '<div class="empty">No proposals yet.</div>';
   }
@@ -5654,7 +5654,7 @@ async function loadTechs(fetchOpts, loadOpts) {
           refreshCrmProposals(); refreshCrmTab();
           return;
         }
-        const msg = { slot_unavailable: 'That time is not available. Choose another window.', open_proposal_exists: 'This customer already has an open proposal. Cancel it first.', out_of_service_area: 'That ZIP is outside the service area.', customer_lookup_unavailable: 'Customer records are unavailable right now.', capacity_unavailable: 'Availability could not be verified. Nothing was created.' };
+        const msg = { slot_unavailable: 'That time is not available. Choose another window.', appointment_too_soon: 'That appointment is too soon for a proposal. Book it directly instead.', customer_not_found: 'That customer account is not active.', open_proposal_exists: 'This customer already has an open proposal. Cancel it first.', out_of_service_area: 'That ZIP is outside the service area.', customer_lookup_unavailable: 'Customer records are unavailable right now.', capacity_unavailable: 'Availability could not be verified. Nothing was created.' };
         toast(msg[data.error] || ('Not saved: ' + String(data.error || status).replace(/_/g, ' ')));
       } finally { t.disabled = false; }
       return;

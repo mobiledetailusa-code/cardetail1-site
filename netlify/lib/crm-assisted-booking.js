@@ -38,7 +38,12 @@ const { TERMS_POLICY_VERSION } = require('./customer-policy');
 const GATE_ENV = 'CD1_CRM_ASSISTED_BOOKING';
 const VALIDITY_ENV = 'CD1_CRM_PROPOSAL_VALIDITY_HOURS';
 const ON = new Set(['1', 'true', 'on', 'enabled']);
+const MIN_LEAD_ENV = 'CD1_CRM_PROPOSAL_MIN_LEAD_HOURS';
 const PROPOSED_VALIDITY_HOURS = 24;
+const PROPOSED_MIN_LEAD_HOURS = 2;
+const MIN_REMAINING_MS = 30 * 60 * 1000;
+const SWEEP_LIMIT = 50;
+const MAX_LINK_ATTEMPTS = 20;
 const MIN_VALIDITY_HOURS = 1;
 const MAX_VALIDITY_HOURS = 168;
 const MAX_ADVANCE_DAYS = 120;
@@ -71,14 +76,96 @@ function requireEnabled(env) {
   if (!assistedBookingEnabled(env)) throw new CrmError('assisted_booking_disabled', 404);
 }
 
-/** Proposal validity. Never "approved": a proposed default or an override. */
-function proposalValidity(env = process.env) {
-  const raw = String(env[VALIDITY_ENV] || '').trim();
+/**
+ * Proposal validity (design; no period is approved here).
+ *
+ *   hours   CD1_CRM_PROPOSAL_VALIDITY_HOURS, integer 1–168; absent or invalid
+ *           → the proposed default (24 h). Either way `approved: false`: this
+ *           code never records an owner approval, and every response says so.
+ *   cap     a proposal never outlives its appointment: it expires at the
+ *           earlier of (created + hours) and (appointment start − lead), so a
+ *           link cannot be accepted for a time already past or about to start.
+ *   lead    CD1_CRM_PROPOSAL_MIN_LEAD_HOURS, integer 0–72; default 2 h
+ *           (proposed, unapproved). A proposal whose capped validity would be
+ *           under 30 minutes is refused (`appointment_too_soon`).
+ *   effect  the same instant ends the acceptance link (token TTL), the
+ *           temporary capacity hold (draft-key expiry) and the proposal
+ *           (closed by the scheduled sweep or on the next read).
+ */
+function intEnv(env, name, min, max) {
+  const raw = String(env[name] || '').trim();
   const n = Number(raw);
-  if (raw && Number.isInteger(n) && n >= MIN_VALIDITY_HOURS && n <= MAX_VALIDITY_HOURS) {
-    return { hours: n, source: 'configured_unapproved', approved: false };
-  }
-  return { hours: PROPOSED_VALIDITY_HOURS, source: 'proposed_default_unapproved', approved: false };
+  return raw && Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+
+function proposalValidity(env = process.env) {
+  const hours = intEnv(env, VALIDITY_ENV, MIN_VALIDITY_HOURS, MAX_VALIDITY_HOURS);
+  const lead = intEnv(env, MIN_LEAD_ENV, 0, 72);
+  return {
+    hours: hours == null ? PROPOSED_VALIDITY_HOURS : hours,
+    source: hours == null ? 'proposed_default_unapproved' : 'configured_unapproved',
+    minLeadHours: lead == null ? PROPOSED_MIN_LEAD_HOURS : lead,
+    leadSource: lead == null ? 'proposed_default_unapproved' : 'configured_unapproved',
+    cappedAtAppointment: true,
+    approved: false,
+  };
+}
+
+/** Epoch ms of a business-zone wall time (America/New_York). */
+function zonedMs(isoDate, minutesOfDay) {
+  const [y, m, dd] = String(isoDate).split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, dd, Math.floor(minutesOfDay / 60), minutesOfDay % 60);
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: TIME_ZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    .formatToParts(new Date(guess)).reduce((o, p) => { o[p.type] = p.value; return o; }, {});
+  const asZone = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute));
+  return guess - (asZone - guess);
+}
+
+function appointmentStartMs(preferredDate, preferredTime) {
+  const m = String(preferredTime || '').match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m || !/^\d{4}-\d{2}-\d{2}$/.test(String(preferredDate || ''))) return null;
+  const h = (Number(m[1]) % 12) + (m[3].toUpperCase() === 'PM' ? 12 : 0);
+  return zonedMs(preferredDate, h * 60 + Number(m[2]));
+}
+
+/** Expiry instant for a proposal created at `nowMs` for this appointment. */
+function proposalExpiry(body, nowMs, env) {
+  const validity = proposalValidity(env);
+  const byValidity = nowMs + validity.hours * 3600 * 1000;
+  const start = appointmentStartMs(body.preferredDate, body.preferredTime);
+  const byAppointment = start == null ? byValidity : start - validity.minLeadHours * 3600 * 1000;
+  const expiresAtMs = Math.min(byValidity, byAppointment);
+  if (expiresAtMs - nowMs < MIN_REMAINING_MS) throw new CrmError('appointment_too_soon', 409);
+  return { validity: { ...validity, capped: byAppointment < byValidity }, expiresAtMs };
+}
+
+/**
+ * Validated identity: the CustomerAccount as Postgres holds it. Throws when
+ * identity is unavailable (never reported as "not found"); null when absent.
+ */
+async function loadAccountIdentityWithPrisma(accountId, { prisma: given = null } = {}) {
+  const prisma = given || require('./prisma').tryGetPrisma();
+  if (!prisma) throw new Error('identity_unavailable');
+  const acct = await prisma.customerAccount.findUnique({
+    where: { id: String(accountId) },
+    include: {
+      profile: true,
+      addresses: { where: { archivedAt: null }, orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }] },
+    },
+  });
+  if (!acct) return null;
+  const p = acct.profile || {};
+  const [first, ...rest] = String(p.displayName || '').trim().split(/\s+/).filter(Boolean);
+  const addr = (acct.addresses || [])[0] || null;
+  return {
+    id: acct.id,
+    status: acct.status || null,
+    firstName: p.firstName || first || '',
+    lastName: p.lastName || rest.join(' '),
+    phone: p.normalizedPhone || p.phone || '',
+    email: p.normalizedEmail || p.email || '',
+    zip: addr && addr.postalCode ? String(addr.postalCode) : '',
+  };
 }
 
 // ── dependencies (injectable for tests) ─────────────────────────────────────
@@ -89,7 +176,16 @@ function defaultDeps() {
     tokens: require('./appointment-access-token'),
     capacity: require('./checkout-capacity'),
     mutations: require('./admin-booking-mutations'),
-    loadAccountContact: null, // set by admin-crm (Postgres); null = unavailable
+    // Validated identity (Postgres CustomerAccount). Throws when unavailable.
+    loadAccountContact: loadAccountIdentityWithPrisma,
+    // Existing linkage mechanisms: the booking aggregate (versioned CAS,
+    // never reassigns) and the Postgres booking row (never overwrites).
+    linkDurably: async (args) => require('./appointment-booking-linkage').linkBookingToAccountDurably(args),
+    linkPostgres: async ({ bookingId, customerAccountId, actor }) => {
+      const prisma = require('./prisma').tryGetPrisma();
+      if (!prisma) return { ok: false, error: 'identity_unavailable' };
+      return require('./customer-account-service').linkBookingToAccount(prisma, { bookingId, customerAccountId, actor });
+    },
     listGarageVehicles: async (phone) => require('./customer-vehicles').listVehiclesForOwner(phone),
     appendOpsAudit: async (entry) => {
       const A = require('./operations-audit');
@@ -174,6 +270,12 @@ function ref(id) {
 
 function proposalKey(bookingId) { return `crm/proposal/${bookingId}`; }
 function indexKey(bookingId) { return `crm/proposal-index/${bookingId}`; }
+// Small work queues for the scheduled sweep (one key per open item, deleted
+// when it is done), so each run reads only what can still change.
+const ACTIVE_PREFIX = 'crm/proposal-active/';
+const LINK_PREFIX = 'crm/proposal-link/';
+function activeKey(bookingId) { return `${ACTIVE_PREFIX}${bookingId}`; }
+function linkKey(bookingId) { return `${LINK_PREFIX}${bookingId}`; }
 function openKey(origin) { return `crm/proposal-open/${sha(`cd1-crm-proposal|${origin.kind}|${origin.id}`).slice(0, 40)}`; }
 
 function newBookingId() {
@@ -267,6 +369,7 @@ function projectForOwner(p, nowMs = Date.now()) {
     expiresAt: p.expiresAt,
     createdAt: p.createdAt,
     acceptance: p.acceptance ? { acceptedAt: p.acceptance.acceptedAt, termsVersion: p.acceptance.termsVersion } : null,
+    accountLink: p.accountLink ? { status: p.accountLink.status, reason: p.accountLink.reason || null } : null,
     history: (p.history || []).slice(-20),
   };
 }
@@ -378,7 +481,8 @@ async function resolveOrigin(input, d) {
   } catch {
     throw new CrmError('customer_lookup_unavailable', 503);
   }
-  if (!acct) throw new CrmError('customer_not_found', 404);
+  // Disabled or merged accounts answer exactly like missing ones.
+  if (!acct || acct.status !== 'active') throw new CrmError('customer_not_found', 404);
   return {
     origin: { kind: 'customer', id: accountId, leadSource: null, customerAccountId: accountId },
     contact: { firstName: clean(acct.firstName, 80), lastName: clean(acct.lastName, 80), phone: clean(acct.phone, 20).replace(/\D/g, '').slice(-10), email: clean(acct.email, 120) },
@@ -494,8 +598,7 @@ async function createProposal(input = {}, deps) {
   const body = await buildBookingBody(input, resolved, d, nowMs);
   const draft = await priceBody(body, d);
   const quote = quoteOf(draft);
-  const validity = proposalValidity(d.env);
-  const expiresAtMs = nowMs + validity.hours * 3600 * 1000;
+  const { validity, expiresAtMs } = proposalExpiry(body, nowMs, d.env);
 
   // Booking id fixed now; it must not already exist.
   const bookings = await d.bookingsStore();
@@ -514,8 +617,9 @@ async function createProposal(input = {}, deps) {
   const rollback = async () => { for (const fn of undo.reverse()) await fn().catch(() => {}); };
   undo.push(() => releaseOpenClaim(s, resolved.origin, bookingId));
 
-  // Temporary capacity (atomic mode), expiring with the proposal.
-  const holdTarget = { ...body, id: bookingId };
+  // Temporary capacity (atomic mode), expiring with the proposal. The priced
+  // draft is the record acceptance writes, so the hold plans the same span.
+  const holdTarget = { ...draft, id: bookingId };
   let hold;
   try {
     hold = await d.capacity.holdProposal(holdTarget, { expiresAtMs, env: d.env, nowMs });
@@ -526,7 +630,7 @@ async function createProposal(input = {}, deps) {
     await rollback();
     throw new CrmError(hold && hold.error === 'booking_slot_unavailable' ? 'slot_unavailable' : ((hold && hold.error) || 'capacity_unavailable'), (hold && hold.statusCode) || 503);
   }
-  if (hold.held) undo.push(() => d.capacity.releaseProposalHold(holdTarget, { env: d.env }));
+  if (hold.held) undo.push(() => d.capacity.releaseProposalHold({ ...holdTarget, appointmentSchedule: hold.appointmentSchedule || null }, { env: d.env }));
 
   let token;
   try {
@@ -553,7 +657,7 @@ async function createProposal(input = {}, deps) {
     bookingBody: body,
     quote,
     capacity: hold.held
-      ? { held: true, mode: 'atomic', cells: hold.cells, expiresAt: new Date(expiresAtMs).toISOString() }
+      ? { held: true, mode: 'atomic', cells: hold.cells, planned: !!hold.planned, appointmentSchedule: hold.appointmentSchedule || null, expiresAt: new Date(expiresAtMs).toISOString() }
       : { held: false, mode: hold.reason === 'capacity_mode_off' ? 'off' : 'unknown' },
     validity: { ...validity, expiresAt: new Date(expiresAtMs).toISOString() },
     expiresAt: new Date(expiresAtMs).toISOString(),
@@ -570,9 +674,11 @@ async function createProposal(input = {}, deps) {
   try {
     if (!(await Crm.createOnly(s, proposalKey(bookingId), proposal))) throw new CrmError('storage_conflict', 409);
     await s.setJSON(indexKey(bookingId), { bookingId, at: nowIso });
+    await s.setJSON(activeKey(bookingId), { bookingId, expiresAt: proposal.expiresAt });
     if (idem) await Crm.createOnly(s, `crm/proposal-idem/${idem}`, { bookingId, at: nowIso });
   } catch (e) {
     await rollback();
+    await s.delete(activeKey(bookingId)).catch(() => {});
     await s.delete(proposalKey(bookingId)).catch(() => {});
     throw e instanceof CrmError ? e : new CrmError('storage_unavailable', 503);
   }
@@ -597,6 +703,11 @@ async function createProposal(input = {}, deps) {
 
 // ── owner: list / cancel / reissue ──────────────────────────────────────────
 
+/** What the hold release needs: the id and every date the hold may cover. */
+function holdRef(p) {
+  return { ...p.bookingBody, id: p.bookingId, appointmentSchedule: (p.capacity && p.capacity.appointmentSchedule) || null };
+}
+
 async function closeProposal(s, p, status, by, d, { leadKind, fromAttemptId = null } = {}) {
   const res = await updateProposal(s, p.bookingId, (cur) => {
     if (TERMINAL.has(cur.status)) return null;
@@ -608,7 +719,8 @@ async function closeProposal(s, p, status, by, d, { leadKind, fromAttemptId = nu
     return cur;
   });
   if (!res.ok || !res.changed) return res;
-  try { await d.capacity.releaseProposalHold({ ...p.bookingBody, id: p.bookingId }, { env: d.env }); } catch { /* keys expire on their own */ }
+  try { await d.capacity.releaseProposalHold(holdRef(p), { env: d.env }); } catch { /* keys expire on their own */ }
+  await s.delete(activeKey(p.bookingId)).catch(() => {});
   // The link is NOT revoked: the customer opening it sees "expired" or
   // "cancelled" instead of a dead link. The closed state refuses acceptance.
   await releaseOpenClaim(s, p.origin, p.bookingId);
@@ -766,9 +878,13 @@ async function finalizeAccepted(s, bookingId, booking, evidence, d) {
     // Single use: the link stops working (the proposal state already blocks
     // a second booking even if this consumption fails).
     try {
-      const consumed = await d.tokens.consumeProposalAcceptanceToken(d._rawToken);
+      // Settled by the sweep (no raw link at hand): revoke by booking instead.
+      const consumed = d._rawToken
+        ? await d.tokens.consumeProposalAcceptanceToken(d._rawToken)
+        : await d.tokens.revokeActiveTokensForBooking(bookingId, { reason: 'proposal_accepted', purpose: d.tokens.PURPOSE_CRM_BOOKING_PROPOSAL }).then(() => ({ ok: true }));
       if (!consumed || !consumed.ok) console.warn('[crm-assisted] token consume deferred', { bookingRef: ref(bookingId) });
     } catch { /* see above */ }
+    await s.delete(activeKey(bookingId)).catch(() => {});
     await releaseOpenClaim(s, p.origin, bookingId);
     if (p.origin.kind === 'lead') {
       await Crm.recordLeadEvent(p.origin.id, {
@@ -788,8 +904,188 @@ async function finalizeAccepted(s, bookingId, booking, evidence, d) {
       reason: 'customer_accepted_proposal',
       sourcePortal: 'crm_proposal',
     }).catch(() => null);
+    if (p.origin.customerAccountId) {
+      // Queued first, so a failure here is retried by the scheduled sweep.
+      await s.setJSON(linkKey(bookingId), { bookingId, at: new Date(d.now()).toISOString() }).catch(() => null);
+      await linkAcceptedBooking(s, bookingId, d).catch(() => null);
+    }
   }
   return p;
+}
+
+// ── account linkage (validated identity, existing mechanisms) ───────────────
+
+function digits10(v) {
+  const s = String(v || '').replace(/\D/g, '');
+  return s.length >= 10 ? s.slice(-10) : '';
+}
+
+/**
+ * Link the accepted booking to the proposal's CustomerAccount, only after
+ * re-validating identity now: the account exists, is active, and still
+ * carries the phone or e-mail the proposal was made for. Then the existing
+ * mechanisms: the booking aggregate (versioned CAS + eventLog, refuses a
+ * booking owned by another account) and the Postgres booking row (never
+ * overwrites another account). Identity unavailable → pending (retried).
+ */
+async function attemptLink(p, accountId, d) {
+  let acct;
+  try {
+    acct = await d.loadAccountContact(accountId);
+  } catch {
+    return { status: 'pending', reason: 'identity_unavailable' };
+  }
+  if (!acct || acct.status !== 'active') return { status: 'skipped', reason: 'account_not_linkable' };
+  const phoneMatch = !!digits10(acct.phone) && digits10(acct.phone) === digits10(p.customer.phone);
+  const email = String(acct.email || '').trim().toLowerCase();
+  const emailMatch = !!email && email === String(p.customer.email || '').trim().toLowerCase();
+  if (!phoneMatch && !emailMatch) return { status: 'skipped', reason: 'contact_mismatch' };
+  const actor = 'system:crm-assisted-booking';
+  let blob;
+  try {
+    blob = await d.linkDurably({ bookingId: p.bookingId, customerAccountId: accountId, actor });
+  } catch {
+    return { status: 'pending', reason: 'booking_link_unavailable' };
+  }
+  if (!blob || !blob.ok) {
+    if (blob && blob.result === 'owned_by_other_account') return { status: 'skipped', reason: 'booking_owned_by_other_account' };
+    return { status: 'pending', reason: `booking_${(blob && blob.result) || 'link_failed'}` };
+  }
+  let pg;
+  try {
+    pg = await d.linkPostgres({ bookingId: p.bookingId, customerAccountId: accountId, actor });
+  } catch {
+    pg = { ok: false, error: 'identity_unavailable' };
+  }
+  if (!pg || !pg.ok) {
+    if (pg && pg.error === 'already_linked_other') return { status: 'skipped', reason: 'identity_owned_by_other_account' };
+    return { status: 'pending', reason: `identity_${(pg && pg.error) || 'link_failed'}` };
+  }
+  return { status: 'linked', reason: null };
+}
+
+async function linkAcceptedBooking(s, bookingId, d) {
+  const { proposal: p } = await readProposal(s, bookingId);
+  const accountId = p && p.origin && p.origin.customerAccountId;
+  if (!p || p.status !== STATUS.ACCEPTED || !accountId) {
+    await s.delete(linkKey(bookingId)).catch(() => {});
+    return { status: 'not_applicable' };
+  }
+  if (p.accountLink && ['linked', 'skipped', 'failed'].includes(p.accountLink.status)) {
+    await s.delete(linkKey(bookingId)).catch(() => {});
+    return p.accountLink;
+  }
+  const outcome = await attemptLink(p, accountId, d);
+  let recorded = null;
+  const res = await updateProposal(s, bookingId, (cur) => {
+    const attempts = ((cur.accountLink && cur.accountLink.attempts) || 0) + 1;
+    let status = outcome.status;
+    if (status === 'pending' && attempts >= MAX_LINK_ATTEMPTS) status = 'failed';
+    recorded = { status, reason: outcome.reason, attempts, at: new Date(d.now()).toISOString() };
+    cur.accountLink = recorded;
+    if (status !== 'pending') pushHistory(cur, historyEntry(`account_link_${status}`, 'system', outcome.reason ? { reason: outcome.reason } : {}));
+    return cur;
+  });
+  if (!res.ok) return { status: 'pending', reason: 'proposal_update_conflict' };
+  if (recorded.status !== 'pending') {
+    await s.delete(linkKey(bookingId)).catch(() => {});
+    await Crm.audit('crm_proposal_account_link', { bookingRef: ref(bookingId), status: recorded.status, reason: recorded.reason });
+  }
+  return recorded;
+}
+
+// ── scheduled sweep (rides request-expiry-sweep; gate-scoped) ───────────────
+
+async function listQueue(s, prefix, limit) {
+  const ids = [];
+  const paged = s.list({ prefix, paginate: true });
+  for await (const page of paged) {
+    for (const b of (page && page.blobs) || []) {
+      ids.push(String(b.key).slice(prefix.length));
+      if (ids.length >= limit) return ids;
+    }
+  }
+  return ids;
+}
+
+/** One open proposal: close it when due, settle a stuck acceptance. */
+async function settleProposal(s, bookingId, d) {
+  const { proposal: p, etag } = await readProposal(s, bookingId);
+  if (!p) {
+    await s.delete(activeKey(bookingId)).catch(() => {});
+    return 'removed';
+  }
+  const nowMs = d.now();
+  if (TERMINAL.has(p.status)) {
+    // Closed earlier but the queue entry (or the hold) survived: finish it.
+    if (p.status !== STATUS.ACCEPTED) await d.capacity.releaseProposalHold(holdRef(p), { env: d.env }).catch(() => null);
+    await s.delete(activeKey(bookingId)).catch(() => {});
+    return 'done';
+  }
+  if (p.status === STATUS.AWAITING) {
+    if (!isExpired(p, nowMs)) return 'open';
+    const closed = await expireIfDue(s, p, d);
+    return closed && closed.status === STATUS.EXPIRED ? 'expired' : 'deferred';
+  }
+  // Accepting: the booking decides. An unreadable booking store decides nothing.
+  let existing;
+  try {
+    const bookings = await d.bookingsStore();
+    existing = await bookings.get(bookingId, { type: 'json', consistency: 'strong' });
+  } catch {
+    return 'deferred';
+  }
+  if (isBookingOurs(existing, bookingId)) {
+    await finalizeAccepted(s, bookingId, existing, null, d);
+    return 'settled';
+  }
+  const started = Date.parse((p.acceptAttempt && p.acceptAttempt.at) || '');
+  // A function run ends long before this; an attempt this old wrote nothing.
+  if (nowMs - started < ACCEPTING_STALE_MS) return 'in_progress';
+  const back = { ...p, status: STATUS.AWAITING, version: (Number(p.version) || 1) + 1, updatedAt: new Date(nowMs).toISOString() };
+  delete back.acceptAttempt;
+  if (!(await Crm.casWrite(s, proposalKey(bookingId), back, etag))) return 'deferred';
+  if (isExpired(back, nowMs)) {
+    await expireIfDue(s, back, d);
+    return 'expired';
+  }
+  return 'settled';
+}
+
+/**
+ * Scheduled: closes proposals past their expiry even when nobody opens the CRM
+ * or the link (capacity already returned at the key's own expiry; this ends
+ * the record, releases its keys early, the open-proposal claim and the lead),
+ * settles stuck acceptances and retries pending account links. Bounded per
+ * run; reads only the open-work queues. Sends nothing.
+ */
+async function sweepProposals({ limit = SWEEP_LIMIT } = {}, deps) {
+  const d = withDeps(deps);
+  if (!assistedBookingEnabled(d.env)) return { ok: true, skipped: 'off' };
+  const s = await store();
+  const out = { ok: true, scanned: 0, expired: 0, settled: 0, linked: 0, linkPending: 0, linkClosed: 0, errors: 0 };
+  for (const id of await listQueue(s, ACTIVE_PREFIX, limit)) {
+    out.scanned += 1;
+    try {
+      const r = await settleProposal(s, id, d);
+      if (r === 'expired') out.expired += 1;
+      else if (r === 'settled') out.settled += 1;
+    } catch {
+      out.errors += 1;
+    }
+  }
+  for (const id of await listQueue(s, LINK_PREFIX, limit)) {
+    try {
+      const r = await linkAcceptedBooking(s, id, d);
+      if (r.status === 'linked') out.linked += 1;
+      else if (r.status === 'pending') out.linkPending += 1;
+      else out.linkClosed += 1;
+    } catch {
+      out.errors += 1;
+    }
+  }
+  console.log('[crm-assisted] sweep', out);
+  return out;
 }
 
 async function acceptProposal(rawToken, input = {}, ctx = {}, deps) {
@@ -934,6 +1230,8 @@ module.exports = {
   VALIDITY_ENV,
   STATUS,
   PROPOSED_VALIDITY_HOURS,
+  PROPOSED_MIN_LEAD_HOURS,
+  MIN_LEAD_ENV,
   PUBLIC_PATH,
   assistedBookingEnabled,
   proposalValidity,
@@ -946,6 +1244,10 @@ module.exports = {
   reissueLink,
   viewProposal,
   acceptProposal,
+  sweepProposals,
+  loadAccountIdentityWithPrisma,
+  appointmentStartMs,
+  proposalExpiry,
   projectForOwner,
   projectForCustomer,
 };

@@ -94,12 +94,14 @@ let config;
 let clock;
 let opsAudit;
 let adminToken;
+let pgLinks = [];
 const savedEnv = {};
 
 function deps(over = {}) {
   return {
     bookingsStore: async () => bookings,
-    loadAccountContact: async (id) => (id === 'acct_c1' ? { firstName: 'Sample', lastName: 'Owner', phone: '2015550177', email: 'sample@example.com', zip: '07601' } : null),
+    loadAccountContact: async (id) => (id === 'acct_c1' ? { id, status: 'active', firstName: 'Sample', lastName: 'Owner', phone: '2015550177', email: 'sample@example.com', zip: '07601' } : null),
+    linkPostgres: async (args) => { pgLinks.push(args); return { ok: true, linked: true }; },
     listGarageVehicles: async (phone) => (/^201555/.test(phone) ? [{ id: 'veh_1', year: 2020, make: 'Honda', model: 'CR-V', label: 'Family SUV' }] : []),
     appendOpsAudit: async (e) => { opsAudit.push(e); },
     now: () => clock,
@@ -170,6 +172,7 @@ beforeEach(() => {
   bookings = createCasMemoryStore({});
   index = indexStore();
   opsAudit = [];
+  pgLinks = [];
   config = withCapacity(1);
   crm.__setCrmStoresForTests({ leads, audit });
   Tokens.setAppointmentAccessStoreFactories({ tokenStore: () => tokenStore });
@@ -319,8 +322,9 @@ describe('assisted booking: gate and configuration', () => {
   });
 
   it('proposal validity is a proposed, unapproved default, configurable within bounds', () => {
-    assert.deepEqual(assisted.proposalValidity({}), { hours: 24, source: 'proposed_default_unapproved', approved: false });
-    assert.deepEqual(assisted.proposalValidity({ CD1_CRM_PROPOSAL_VALIDITY_HOURS: '48' }), { hours: 48, source: 'configured_unapproved', approved: false });
+    assert.deepEqual(assisted.proposalValidity({}), { hours: 24, source: 'proposed_default_unapproved', minLeadHours: 2, leadSource: 'proposed_default_unapproved', cappedAtAppointment: true, approved: false });
+    assert.deepEqual(assisted.proposalValidity({ CD1_CRM_PROPOSAL_VALIDITY_HOURS: '48', CD1_CRM_PROPOSAL_MIN_LEAD_HOURS: '0' }), { hours: 48, source: 'configured_unapproved', minLeadHours: 0, leadSource: 'configured_unapproved', cappedAtAppointment: true, approved: false });
+    assert.equal(assisted.proposalValidity({ CD1_CRM_PROPOSAL_MIN_LEAD_HOURS: '500' }).minLeadHours, 2);
     assert.equal(assisted.proposalValidity({ CD1_CRM_PROPOSAL_VALIDITY_HOURS: '999' }).hours, 24);
     assert.equal(assisted.proposalValidity({ CD1_CRM_PROPOSAL_VALIDITY_HOURS: '0' }).hours, 24);
   });
@@ -723,5 +727,276 @@ describe('assisted booking: endpoints, privacy and scope', () => {
     const src = fs.readFileSync(path.join(ROOT, 'netlify/lib/crm-assisted-booking.js'), 'utf8');
     assert.ok(!/blobsStore\('cd1-(?!bookings)/.test(src), 'only the existing booking store');
     assert.deepEqual(fs.readdirSync(path.join(ROOT, 'prisma/migrations')).filter((d) => /crm|proposal/i.test(d)), []);
+  });
+});
+
+/* ------------------------------------------ integration corrections */
+
+const DE = require('../netlify/lib/duration-enforcement');
+const sweepFn = require('../netlify/functions/request-expiry-sweep');
+const readStored = async (id) => JSON.parse(leads.map.get(`crm/proposal/${id}`).body);
+const storedBooking = async (id) => bookings.get(id, { type: 'json' });
+const queueKeys = (prefix) => [...leads.map.keys()].filter((k) => k.startsWith(prefix));
+
+describe('integration: proposal validity design (configurable, never approved)', () => {
+  it('business-zone appointment start is exact across daylight saving time', () => {
+    assert.equal(assisted.appointmentStartMs('2026-07-15', '10:00 AM'), Date.parse('2026-07-15T14:00:00Z'));
+    assert.equal(assisted.appointmentStartMs('2026-12-15', '10:00 AM'), Date.parse('2026-12-15T15:00:00Z'));
+    assert.equal(assisted.appointmentStartMs('2026-12-15', '2:00 PM'), Date.parse('2026-12-15T19:00:00Z'));
+  });
+
+  it('a proposal never outlives its appointment: capped at start minus the lead, refused when too close', () => {
+    const start = assisted.appointmentStartMs(DATE, '10:00 AM');
+    const body = { preferredDate: DATE, preferredTime: '10:00 AM' };
+    const far = assisted.proposalExpiry(body, start - 72 * 3600e3, {});
+    assert.equal(far.expiresAtMs, start - 48 * 3600e3);
+    assert.equal(far.validity.capped, false);
+    const near = assisted.proposalExpiry(body, start - 10 * 3600e3, {});
+    assert.equal(near.expiresAtMs, start - 2 * 3600e3);
+    assert.equal(near.validity.capped, true);
+    assert.equal(near.validity.approved, false);
+    assert.equal(assisted.proposalExpiry(body, start - 10 * 3600e3, { CD1_CRM_PROPOSAL_MIN_LEAD_HOURS: '0' }).expiresAtMs, start);
+    assert.throws(() => assisted.proposalExpiry(body, start - 2 * 3600e3 - 10 * 60e3, {}), (e) => e.code === 'appointment_too_soon');
+  });
+
+  it('link, hold and proposal end at the same capped instant', async () => {
+    const start = assisted.appointmentStartMs(DATE, '10:00 AM');
+    clock = start - 6 * 3600e3;
+    const leadId = await newLead();
+    const realBefore = Date.now();
+    const created = await assisted.createProposal(proposalInput(leadId), deps({ env: ATOMIC }));
+    const expiresAt = Date.parse(created.proposal.expiresAt);
+    assert.equal(expiresAt, start - 2 * 3600e3);
+    const keys = [...index.data.keys()].map(SlotIndex.parseSlotIndexKey).filter((e) => e && e.bookingId === created.proposal.bookingId);
+    assert.ok(keys.length && keys.every((e) => e.expiresAtMs === expiresAt), JSON.stringify({ keys, expiresAt, cap: created.proposal.capacity }));
+    const stored = await readStored(created.proposal.bookingId);
+    // The token library runs on the real clock: its TTL equals the remaining validity.
+    assert.ok(Math.abs((Date.parse(stored.token.expiresAt) - realBefore) - (expiresAt - clock)) < 5000);
+    assert.equal(created.proposal.validity.approved, false);
+  });
+});
+
+describe('integration: scheduled expiry (nobody opens the CRM or the link)', () => {
+  it('the sweep closes an expired proposal, releases its keys, claim and lead', async () => {
+    const leadId = await newLead();
+    const created = await assisted.createProposal(proposalInput(leadId), deps({ env: ATOMIC }));
+    const id = created.proposal.bookingId;
+    assert.deepEqual(queueKeys('crm/proposal-active/'), [`crm/proposal-active/${id}`]);
+    clock = Date.parse(created.proposal.expiresAt) + 1;
+    const out = await assisted.sweepProposals({}, deps({ env: ATOMIC }));
+    assert.equal(out.expired, 1);
+    assert.equal((await readStored(id)).status, 'expired');
+    assert.equal([...index.data.keys()].filter((k) => k.includes(id)).length, 0, 'draft keys deleted');
+    assert.deepEqual(queueKeys('crm/proposal-active/'), []);
+    const lead = await crm.getLead(leadId);
+    assert.ok(lead.crm.activities.some((a) => a.kind === 'proposal_expired'));
+    // The open-proposal claim is free: a new proposal for the same lead works.
+    const again = await assisted.createProposal(proposalInput(leadId), deps({ env: ATOMIC }));
+    assert.equal(again.proposal.status, 'awaiting_acceptance');
+    // The customer opening the old link later sees "expired", not a dead link.
+    const view = await assisted.viewProposal(tokenFrom(created.acceptanceUrl), deps({ env: ATOMIC }));
+    assert.equal(view.proposal.status, 'expired');
+  });
+
+  it('open proposals are left alone; the gate off reads nothing', async () => {
+    const leadId = await newLead();
+    const created = await assisted.createProposal(proposalInput(leadId), deps());
+    const out = await assisted.sweepProposals({}, deps());
+    assert.equal(out.expired, 0);
+    assert.equal((await readStored(created.proposal.bookingId)).status, 'awaiting_acceptance');
+    const reads = [];
+    const spy = { ...leads, list: (...a) => { reads.push(a); return leads.list(...a); } };
+    crm.__setCrmStoresForTests({ leads: spy, audit });
+    assert.deepEqual(await assisted.sweepProposals({}, deps({ env: {} })), { ok: true, skipped: 'off' });
+    assert.equal(reads.length, 0);
+  });
+
+  it('runs on the existing request-expiry schedule, independent of CD1_REQUEST_EXPIRY', async () => {
+    const savedExpiry = process.env.CD1_REQUEST_EXPIRY;
+    delete process.env.CD1_REQUEST_EXPIRY;
+    try {
+      const leadId = await newLead();
+      const past = Date.now() - 30 * 3600e3;
+      const created = await assisted.createProposal(proposalInput(leadId), deps({ now: () => past }));
+      const res = await sweepFn.handler({});
+      assert.equal(res.statusCode, 200);
+      const body = JSON.parse(res.body);
+      assert.equal(body.requests.skipped, 'off');
+      assert.equal(body.proposals.expired, 1);
+      assert.equal((await readStored(created.proposal.bookingId)).status, 'expired');
+      delete process.env.CD1_CRM_ASSISTED_BOOKING;
+      assert.equal(JSON.parse((await sweepFn.handler({})).body).skipped, 'off');
+    } finally {
+      if (savedExpiry !== undefined) process.env.CD1_REQUEST_EXPIRY = savedExpiry;
+    }
+  });
+
+  it('a crash after the booking write is finalized by the sweep; a stale attempt without booking reopens or expires', async () => {
+    const leadId = await newLead();
+    const created = await assisted.createProposal(proposalInput(leadId), deps({ env: ATOMIC }));
+    const id = created.proposal.bookingId;
+    const p = await readStored(id);
+    // Simulated process death: proposal left "accepting", booking already written.
+    const w = await Mutations.createAdminAppointment(bookings, p.bookingBody, { id, env: ATOMIC, annotate: { assistedBooking: { proposalBookingId: id } } });
+    assert.equal(w.ok, true);
+    leads.map.set(`crm/proposal/${id}`, { body: JSON.stringify({ ...p, status: 'accepting', acceptAttempt: { id: 'x', at: new Date(clock).toISOString() }, version: p.version + 1 }), etag: '"crash"' });
+    const out = await assisted.sweepProposals({}, deps({ env: ATOMIC }));
+    assert.equal(out.settled, 1);
+    assert.equal((await readStored(id)).status, 'accepted');
+    assert.equal((await crm.getLead(leadId)).crm.status, 'won');
+    assert.equal([...bookings._data.keys()].filter((k) => k === id).length, 1);
+
+    const lead2 = await newLead('2015550133');
+    const c2 = await assisted.createProposal(proposalInput(lead2, { preferredTime: '12:00 PM', vehicle: { packageId: 'interior', tierKey: 'small' } }), deps({ env: ATOMIC }));
+    const p2 = await readStored(c2.proposal.bookingId);
+    leads.map.set(`crm/proposal/${p2.bookingId}`, { body: JSON.stringify({ ...p2, status: 'accepting', acceptAttempt: { id: 'y', at: new Date(clock).toISOString() }, version: p2.version + 1 }), etag: '"stuck"' });
+    assert.equal((await assisted.sweepProposals({}, deps({ env: ATOMIC }))).settled, 0, 'a recent attempt is left to finish');
+    clock += 3 * 60e3;
+    await assisted.sweepProposals({}, deps({ env: ATOMIC }));
+    assert.equal((await readStored(p2.bookingId)).status, 'awaiting_acceptance');
+    clock = Date.parse(p2.expiresAt) + 1;
+    await assisted.sweepProposals({}, deps({ env: ATOMIC }));
+    assert.equal((await readStored(p2.bookingId)).status, 'expired');
+    assert.equal(await storedBooking(p2.bookingId), null);
+  });
+});
+
+describe('integration: CustomerAccount association (validated identity)', () => {
+  const fromAccount = (over = {}) => ({ ...proposalInput(null), leadId: undefined, customerAccountId: 'acct_c1', vehicle: { packageId: 'interior', tierKey: 'small' }, ...over });
+  const acceptAll = async (created, d) => {
+    const token = tokenFrom(created.acceptanceUrl);
+    const view = (await assisted.viewProposal(token, d)).proposal;
+    return assisted.acceptProposal(token, accept(view), {}, d);
+  };
+
+  it('links the accepted booking through the existing aggregate and Postgres mechanisms', async () => {
+    const created = await assisted.createProposal(fromAccount(), deps());
+    await acceptAll(created, deps());
+    const id = created.proposal.bookingId;
+    const b = await storedBooking(id);
+    assert.equal(b.customerAccountId, 'acct_c1');
+    assert.ok(b.customerAccountLinkedAt);
+    assert.ok((b.eventLog || []).some((e) => e.action === 'customer_account.booking_linked'));
+    assert.deepEqual(pgLinks, [{ bookingId: id, customerAccountId: 'acct_c1', actor: 'system:crm-assisted-booking' }]);
+    const stored = await readStored(id);
+    assert.equal(stored.accountLink.status, 'linked');
+    assert.deepEqual(queueKeys('crm/proposal-link/'), []);
+    const owner = (await assisted.listProposals({}, deps())).proposals.find((p) => p.bookingId === id);
+    assert.deepEqual(owner.accountLink, { status: 'linked', reason: null });
+  });
+
+  it('identity outage never blocks acceptance: the link is retried by the sweep', async () => {
+    const created = await assisted.createProposal(fromAccount(), deps());
+    const down = deps({ loadAccountContact: async () => { throw new Error('down'); } });
+    await acceptAll(created, down);
+    const id = created.proposal.bookingId;
+    assert.equal((await storedBooking(id)).customerAccountId == null, true);
+    assert.equal((await readStored(id)).accountLink.status, 'pending');
+    assert.deepEqual(queueKeys('crm/proposal-link/'), [`crm/proposal-link/${id}`]);
+    const out = await assisted.sweepProposals({}, deps());
+    assert.equal(out.linked, 1);
+    assert.equal((await storedBooking(id)).customerAccountId, 'acct_c1');
+    assert.deepEqual(queueKeys('crm/proposal-link/'), []);
+  });
+
+  it('never links on changed contact, an inactive account, or a booking owned by another account', async () => {
+    const created = await assisted.createProposal(fromAccount(), deps());
+    const moved = deps({ loadAccountContact: async (id) => ({ id, status: 'active', phone: '2015550199', email: 'other@example.com' }) });
+    await acceptAll(created, moved);
+    const id = created.proposal.bookingId;
+    assert.deepEqual((await readStored(id)).accountLink.status, 'skipped');
+    assert.equal((await readStored(id)).accountLink.reason, 'contact_mismatch');
+    assert.equal((await storedBooking(id)).customerAccountId == null, true);
+    assert.equal(pgLinks.length, 0);
+
+    const c2 = await assisted.createProposal(fromAccount({ preferredTime: '12:00 PM' }), deps());
+    await acceptAll(c2, deps({ loadAccountContact: async () => { throw new Error('down'); } }));
+    const b2 = await storedBooking(c2.proposal.bookingId);
+    await bookings.setJSON(c2.proposal.bookingId, { ...b2, customerAccountId: 'acct_other' });
+    await assisted.sweepProposals({}, deps());
+    assert.equal((await readStored(c2.proposal.bookingId)).accountLink.reason, 'booking_owned_by_other_account');
+    assert.equal((await storedBooking(c2.proposal.bookingId)).customerAccountId, 'acct_other', 'never reassigned');
+
+    const c3 = await assisted.createProposal(fromAccount({ preferredTime: '2:00 PM' }), deps());
+    await acceptAll(c3, deps({ loadAccountContact: async (id) => ({ id, status: 'disabled', phone: '2015550177' }) }));
+    assert.equal((await readStored(c3.proposal.bookingId)).accountLink.reason, 'account_not_linkable');
+  });
+
+  it('retries are bounded; a lead without a linked account queues nothing', async () => {
+    const created = await assisted.createProposal(fromAccount(), deps());
+    const down = deps({ loadAccountContact: async () => { throw new Error('down'); } });
+    await acceptAll(created, down);
+    for (let i = 0; i < 25; i += 1) await assisted.sweepProposals({}, down);
+    const stored = await readStored(created.proposal.bookingId);
+    assert.equal(stored.accountLink.status, 'failed');
+    assert.deepEqual(queueKeys('crm/proposal-link/'), []);
+
+    const leadId = await newLead('2015550133');
+    const c2 = await assisted.createProposal(proposalInput(leadId, { preferredTime: '12:00 PM' }), deps());
+    await acceptAll(c2, deps());
+    assert.equal((await readStored(c2.proposal.bookingId)).accountLink, undefined);
+    assert.deepEqual(queueKeys('crm/proposal-link/'), []);
+  });
+
+  it('the Postgres identity loader reports outages as unavailable and hides inactive accounts', async () => {
+    const row = { id: 'acct_p', status: 'active', profile: { firstName: 'Sample', lastName: 'Person', normalizedPhone: '2015550166', normalizedEmail: 'p@example.com' }, addresses: [{ postalCode: '07601' }] };
+    const prisma = (impl) => ({ customerAccount: { findUnique: impl } });
+    assert.deepEqual(await assisted.loadAccountIdentityWithPrisma('acct_p', { prisma: prisma(async () => row) }),
+      { id: 'acct_p', status: 'active', firstName: 'Sample', lastName: 'Person', phone: '2015550166', email: 'p@example.com', zip: '07601' });
+    assert.equal(await assisted.loadAccountIdentityWithPrisma('acct_x', { prisma: prisma(async () => null) }), null);
+    await assert.rejects(assisted.loadAccountIdentityWithPrisma('acct_p', { prisma: prisma(async () => { throw new Error('pg down'); }) }));
+    // Default dependency in the owner endpoint: no database here → 503, never "not found".
+    adminCrm.__setCrmDependenciesForTests({ findAccounts: async () => [], assistedDeps: { ...deps(), loadAccountContact: undefined } });
+    const { loadAccountContact, ...rest } = deps();
+    adminCrm.__setCrmDependenciesForTests({ findAccounts: async () => [], assistedDeps: rest });
+    const res = await adminCall('POST', { body: { action: 'create_proposal', ...fromAccount() } });
+    assert.equal(res.status, 503);
+    assert.equal(res.body.error, 'customer_lookup_unavailable');
+    await assert.rejects(assisted.createProposal(fromAccount(), deps({ loadAccountContact: async (id) => ({ id, status: 'merged', phone: '2015550177' }) })), (e) => e.code === 'customer_not_found');
+  });
+});
+
+describe('integration: production capacity gates (atomic + duration enforcement)', () => {
+  const ENF = { ...ATOMIC, CD1_CONFIRMED_CAPACITY_ENFORCEMENT: 'true', CD1_DURATION_ENFORCEMENT: 'enforce' };
+  const doc = {
+    version: 1,
+    approved: {
+      approvalVersion: 1,
+      packages: { full: { small: 150, suv2: 180 }, interior: { small: 90 } },
+      addons: { pethair: { mode: 'flat', minutes: 30, parallel: false, manualReview: false } },
+      capacity: {
+        simultaneousTeams: 1, teamsByWeekday: {}, workdayStart: '08:00', workdayEnd: '17:00', prepCleanupMinutes: 15, travelBufferMinutes: 30,
+        multiVehicle: 'sequential', parallelAddons: 'per_addon', maxDailyJobs: null, maxDailyServiceMinutes: null,
+        bookingAdjustmentAllowed: true, bookingAdjustmentMaxIncreaseMinutes: 240, bookingAdjustmentMaxDecreaseMinutes: 30,
+      },
+    },
+  };
+  beforeEach(() => { DE.setDurationDocumentLoader(async () => ({ ok: true, doc })); DE.resetDurationContextCache(); });
+  afterEach(() => { DE.setDurationDocumentLoader(null); DE.resetDurationContextCache(); });
+  const cells = (id, state) => [...index.data.keys()].map(SlotIndex.parseSlotIndexKey)
+    .filter((e) => e && e.bookingId === id && e.state === state).map((e) => `${e.slotDate} ${e.slotTime}`).sort();
+
+  it('the hold covers the duration-planned span acceptance will reserve; nothing can slip in between', async () => {
+    const leadId = await newLead();
+    const created = await assisted.createProposal(proposalInput(leadId), deps({ env: ENF }));
+    const id = created.proposal.bookingId;
+    const held = cells(id, SlotIndex.STATE_DRAFT);
+    assert.ok(held.length > 1, `planned span held (${held.join(', ')})`);
+    assert.equal(created.proposal.capacity.planned, true);
+    // A booking in the second cell of the span is refused while the proposal holds it.
+    const second = held[1].split(' ').slice(1).join(' ');
+    const other = await Mutations.createAdminAppointment(bookings, {
+      firstName: 'Other', phone: '2015550188', zipCode: '07601', vehicleCategory: 'cars', packageId: 'interior',
+      vehicles: [{ cat: 'cars', pkgId: 'interior', tierKey: 'small' }], preferredDate: DATE, preferredTime: second,
+    }, { env: ENF });
+    assert.equal(other.ok, false);
+    const token = tokenFrom(created.acceptanceUrl);
+    const view = (await assisted.viewProposal(token, deps({ env: ENF }))).proposal;
+    await assisted.acceptProposal(token, accept(view), {}, deps({ env: ENF }));
+    assert.deepEqual(cells(id, SlotIndex.STATE_BOOKED), held, 'acceptance converts exactly the held span');
+    assert.deepEqual(cells(id, SlotIndex.STATE_DRAFT), []);
+    const b = await storedBooking(id);
+    assert.ok(b.durationSnapshot, 'booking carries the enforced duration snapshot');
+    assert.equal(b.appointmentStatus, 'pending_review');
   });
 });
