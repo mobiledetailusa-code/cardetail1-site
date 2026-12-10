@@ -120,20 +120,29 @@ async function collect({ storeFor, stores, onProgress = () => {}, maxBytes = MAX
   return { entries, manifest };
 }
 
-function encrypt({ entries, manifest, passphrase, source = 'unknown', createdAt = new Date().toISOString() }) {
+function seal(plain, fields, passphrase) {
   assertPassphrase(passphrase);
   const salt = crypto.randomBytes(16);
   const iv = crypto.randomBytes(12);
   const header = Buffer.from(JSON.stringify({
-    v: 1, kdf: { ...KDF, salt: salt.toString('base64') }, iv: iv.toString('base64'),
-    createdAt, source, stores: Object.keys(manifest.stores),
+    v: 1, kdf: { ...KDF, salt: salt.toString('base64') }, iv: iv.toString('base64'), ...fields,
   }), 'utf8');
-  const plain = zlib.gzipSync(Buffer.from(JSON.stringify({ manifest, entries }), 'utf8'));
   const cipher = crypto.createCipheriv('aes-256-gcm', deriveKey(passphrase, salt), iv);
   cipher.setAAD(header);
   const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
   const len = Buffer.alloc(4); len.writeUInt32BE(header.length, 0);
   return Buffer.concat([MAGIC, len, header, ct, cipher.getAuthTag()]);
+}
+
+function encrypt({ entries, manifest, passphrase, source = 'unknown', createdAt = new Date().toISOString() }) {
+  const plain = zlib.gzipSync(Buffer.from(JSON.stringify({ manifest, entries }), 'utf8'));
+  return seal(plain, { createdAt, source, stores: Object.keys(manifest.stores) }, passphrase);
+}
+
+/** Encrypts an opaque file (e.g. a pg_dump custom-format archive) in the same container. */
+function encryptFile({ data, passphrase, kind, source = 'unknown', createdAt = new Date().toISOString() }) {
+  if (!/^[a-z_]{2,20}$/.test(kind || '')) throw new Error('kind required');
+  return seal(data, { kind, createdAt, source, bytes: data.length, sha256: sha256(data) }, passphrase);
 }
 
 function readHeader(file) {
@@ -146,7 +155,7 @@ function readHeader(file) {
   return { header: JSON.parse(headerBuf.toString('utf8')), headerBuf, bodyStart: hstart + hlen };
 }
 
-function decrypt(file, passphrase) {
+function open(file, passphrase) {
   const { header, headerBuf, bodyStart } = readHeader(file);
   if (header.v !== 1 || header.kdf?.name !== 'scrypt') throw new Error('unsupported backup version');
   const key = deriveKey(passphrase, Buffer.from(header.kdf.salt, 'base64'), header.kdf);
@@ -159,8 +168,21 @@ function decrypt(file, passphrase) {
   } catch {
     throw new Error('decryption failed (wrong passphrase or tampered file)');
   }
+  return { header, plain };
+}
+
+function decrypt(file, passphrase) {
+  const { header, plain } = open(file, passphrase);
+  if (header.kind) throw new Error(`this is a ${header.kind} backup, not a Blob backup`);
   const { manifest, entries } = JSON.parse(zlib.gunzipSync(plain).toString('utf8'));
   return { header, manifest, entries };
+}
+
+function decryptFile(file, passphrase, kind) {
+  const { header, plain } = open(file, passphrase);
+  if (header.kind !== kind) throw new Error(`expected a ${kind} backup`);
+  if (plain.length !== header.bytes || sha256(plain) !== header.sha256) throw new Error('content digest mismatch');
+  return { header, data: plain };
 }
 
 /** Recomputes per-value hashes and per-store digests. Returns a list of problems (empty = valid). */
@@ -209,4 +231,4 @@ async function restore({ entries, storeFor, stores, mode = 'missing-only', dryRu
   return report;
 }
 
-module.exports = { STORE_TIERS, MIN_PASSPHRASE, MAX_BYTES, classifySiteStores, resolveStores, collect, encrypt, decrypt, readHeader, verify, restore, listKeys };
+module.exports = { STORE_TIERS, MIN_PASSPHRASE, MAX_BYTES, classifySiteStores, resolveStores, collect, encrypt, decrypt, encryptFile, decryptFile, readHeader, verify, restore, listKeys };

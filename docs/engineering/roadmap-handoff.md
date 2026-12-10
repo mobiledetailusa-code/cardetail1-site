@@ -6,7 +6,8 @@ _Updated 2026-12-10. Start here when resuming (any agent)._
 1. **Recovery readiness** — blocks every activation below. Tooling merged (#468, synthetic drill 9/9). Remaining, owner-only (`runbooks.md` §6):
    - first production Blob backup + `verify` (§6.1);
    - confirm Prisma Postgres backups (§6.4 step 1);
-   - Postgres test restore + `migrate status` lineage (§6.4 steps 2–4).
+   - Postgres: provider backups verified 2026-12-10 (Starter). Remaining: free one connection-string slot, create `backup-owner-pc`, run `-Setup` + first daily run, local restore drill + `migrate status` lineage (§6.4 owner steps 1–5);
+   - then re-evaluate the Prisma downgrade to Free (§6.4 criteria; saves $10/month).
 2. **Release CRM #465 + #466 with flags off.**
    - Owner reviews both PRs.
    - Merge them together.
