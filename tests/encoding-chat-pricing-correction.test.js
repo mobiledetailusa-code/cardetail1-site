@@ -227,6 +227,7 @@ test('Netlify Function changes since stabilization are limited to ai-chat pricin
     'netlify/functions/submit-inquiry.js',
     // Read-only admin list of stored quote requests (PR #409).
     'netlify/functions/admin-inquiries.js',
+    'netlify/functions/admin-crm.js',
     'netlify/functions/twilio-inbound.js',
     'netlify/functions/twilio-outbox-worker.js',
     'netlify/functions/twilio-status-callback.js',

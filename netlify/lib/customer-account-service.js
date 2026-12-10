@@ -756,6 +756,7 @@ module.exports = {
   EXISTING_CUSTOMER_ROLE,
   normalizeEmail,
   normalizePhone,
+  findAccountsByContact,
   resolveOrCreateCustomerAccount,
   linkBookingToAccount,
   backfillBookingsOnLogin,

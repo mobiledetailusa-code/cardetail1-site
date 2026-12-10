@@ -176,6 +176,23 @@ label{display:block;font-size:12px;color:var(--mu);margin-bottom:5px}
 .toast{position:fixed;bottom:20px;right:20px;background:var(--card);border:1px solid var(--line);padding:12px 16px;border-radius:10px;font-size:13px;z-index:100;opacity:0;pointer-events:none;transition:.2s}
 .toast.show{opacity:1}
 .empty{color:var(--mu);font-size:13px;padding:24px;text-align:center}
+.crm-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
+.crm-kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px}
+.crm-kpi b{display:block;font-size:20px}
+.crm-kpi span{font-size:12px;color:var(--mu)}
+.crm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:14px}
+.crm-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:10px}
+.crm-wide{grid-column:1/-1}
+.crm-row{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+.crm-row:first-child{border-top:0}
+.crm-row small{color:var(--mu)}
+.crm-matches{font-size:13px;margin-bottom:10px}
+.crm-matches label{display:flex;gap:8px;align-items:center;color:var(--fg);font-size:13px}
+.crm-matches input[type=radio]{width:auto}
+.crm-hist{list-style:none;margin:10px 0 0;padding:0;font-size:13px}
+.crm-hist li{padding:6px 0;border-top:1px solid var(--line)}
+.crm-hist small{color:var(--mu)}
+.crm-overdue{color:var(--err);font-weight:700}
 .job-chevron{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--fg);cursor:pointer;font-size:12px;line-height:1;padding:0}
 .job-chevron:focus-visible,.job-row:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .job-chevron[aria-expanded="true"]{transform:rotate(90deg)}
@@ -259,6 +276,7 @@ label{display:block;font-size:12px;color:var(--mu);margin-bottom:5px}
     <button type="button" class="tab" data-tab="settings" role="tab" aria-selected="false">Settings</button>
     <button type="button" class="tab-more" id="tabsMoreToggle" aria-expanded="false" aria-controls="tabsMore">More</button>
     <div class="tabs-more" id="tabsMore" hidden>
+      <button type="button" class="tab" data-tab="crm" role="tab" aria-selected="false">Leads &amp; follow-ups</button>
       <button type="button" class="tab" data-tab="overview" role="tab" aria-selected="false">Overview</button>
       <button type="button" class="tab" data-tab="techs" role="tab" aria-selected="false">Technician Management</button>
       <button type="button" class="tab" data-tab="assign" role="tab" aria-selected="false">Assignments</button>
@@ -646,6 +664,33 @@ label{display:block;font-size:12px;color:var(--mu);margin-bottom:5px}
       <button type="button" class="btn ghost sm" id="inquiriesRefresh">Reload</button>
     </div>
     <div class="card" id="inquiriesList"><div class="empty">Loading…</div></div>
+  </section>
+
+  <section class="panel" id="p-crm">
+    <p class="hint">Leads you take by phone, text, referral or in person. Search by phone or email before saving so existing customers and open leads are not duplicated. Nothing here contacts the customer.</p>
+    <div class="crm-kpis" id="crmKpis"></div>
+    <div class="crm-grid">
+      <div class="card">
+        <h3>New lead</h3>
+        <div class="crm-form">
+          <div><label for="crmSource">Source</label><select id="crmSource"><option value="phone">Phone call</option><option value="sms">Text message</option><option value="referral">Referral</option><option value="gbp">Google Business Profile</option><option value="walk_in">In person</option><option value="other">Other</option></select></div>
+          <div><label for="crmName">Name</label><input id="crmName" maxlength="120" autocomplete="off"></div>
+          <div><label for="crmPhone">Phone</label><input id="crmPhone" inputmode="tel" autocomplete="off"></div>
+          <div><label for="crmEmail">Email</label><input id="crmEmail" type="email" autocomplete="off"></div>
+          <div><label for="crmZip">ZIP</label><input id="crmZip" inputmode="numeric" maxlength="10"></div>
+          <div><label for="crmVehicle">Vehicle</label><input id="crmVehicle" maxlength="160" placeholder="2019 Honda CR-V"></div>
+          <div><label for="crmValue">Estimated value ($)</label><input id="crmValue" inputmode="decimal" placeholder="0"></div>
+          <div><label for="crmFollow">Follow up on</label><input id="crmFollow" type="date"></div>
+          <div class="crm-wide"><label for="crmNote">What they asked</label><textarea id="crmNote" rows="2" maxlength="500"></textarea></div>
+        </div>
+        <div id="crmMatches" class="crm-matches"></div>
+        <div class="toolbar"><button type="button" class="btn ghost sm" id="crmCheck">Check for existing customer</button><button type="button" class="btn sm" id="crmSave">Save lead</button></div>
+      </div>
+      <div class="card" id="crmDetail"><h3>Lead</h3><div class="empty">Select a lead to see its history.</div></div>
+    </div>
+    <div class="card"><h3>Follow-ups due</h3><div id="crmDue"><div class="empty">Loading…</div></div></div>
+    <div class="card"><h3>Open opportunities</h3><div class="toolbar"><button type="button" class="btn ghost sm" id="crmRefresh">Reload</button></div><div id="crmOpen"><div class="empty">Loading…</div></div></div>
+    <div class="card" id="crmCustomer" hidden></div>
   </section>
 
   <section class="panel" id="p-events">
@@ -5355,6 +5400,219 @@ async function loadTechs(fetchOpts, loadOpts) {
       (q.message ? '<p class="hint" style="margin:0;white-space:pre-wrap">' + esc(q.message) + '</p>' : '') +
       '</div>';
   }
+  // ── CRM (Phase 1): owner-entered leads, follow-ups, customer overview ──
+  const CRM_API = '/.netlify/functions/admin-crm';
+  const CRM_STATUS_LABEL = { new: 'New', contacted: 'Contacted', quoted: 'Quoted', follow_up: 'Follow up', won: 'Won', lost: 'Lost' };
+  const CRM_SOURCE_LABEL = { phone: 'Phone', sms: 'Text', referral: 'Referral', gbp: 'Google', walk_in: 'In person', other: 'Other' };
+  const CRM_LOST = ['price', 'distance', 'date_unavailable', 'no_response', 'payment_friction', 'service_unavailable', 'unsafe_access', 'selected_competitor', 'out_of_service_area', 'research_only', 'duplicate', 'cancelled', 'other'];
+  const crmState = { leads: {}, lookup: null, detail: null };
+
+  function crmUsd(cents) {
+    if (cents == null) return '—';
+    return '$' + (Number(cents) / 100).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+  function crmCentsFromInput(v) {
+    const s = String(v || '').replace(/[$,\s]/g, '');
+    if (!s) return null;
+    const n = Number(s);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : NaN;
+  }
+  async function crmCall(method, query, body) {
+    const url = CRM_API + (query ? '?' + new URLSearchParams(query).toString() : '');
+    // Plain fetch (not api()) so 409 bodies with duplicate/conflict details reach the UI.
+    const opts = { method, headers: { 'x-admin-key': CD1AdminSession.getToken() } };
+    if (body) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    const res = await fetch(url, opts);
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data };
+  }
+  function crmLeadRow(l) {
+    crmState.leads[l.leadId] = l;
+    const due = l.nextFollowUpDate ? '<span class="' + (l.followUpOverdue ? 'crm-overdue' : '') + '">' + esc(l.nextFollowUpDate) + '</span>' : '<small>no follow-up</small>';
+    return '<div class="crm-row" data-crm-lead="' + esc(l.leadId) + '"><div><b>' + esc(l.name || l.phone || l.email || 'Lead') + '</b><br><small>'
+      + esc(CRM_SOURCE_LABEL[l.source] || l.source) + ' · ' + esc(CRM_STATUS_LABEL[l.status] || l.status)
+      + (l.vehicleSummary ? ' · ' + esc(l.vehicleSummary) : '') + '</small></div><div style="text-align:right">'
+      + esc(crmUsd(l.estimatedValueCents)) + '<br>' + due + '</div></div>';
+  }
+  async function refreshCrmTab() {
+    const due = $('#crmDue'); const open = $('#crmOpen'); const kpis = $('#crmKpis');
+    if (!due) return;
+    try {
+      const { status, data } = await crmCall('GET', { view: 'dashboard' });
+      if (status !== 200) throw new Error(data.error || 'failed');
+      const t = data.totals || {};
+      kpis.innerHTML = [
+        ['Open leads', t.open], ['Open value', crmUsd(t.openValueCents)],
+        ['Follow-ups due', t.followUpsDue], ['Overdue', t.followUpsOverdue],
+        ['No follow-up set', t.openWithoutFollowUp], ['Won / Lost', (t.won || 0) + ' / ' + (t.lost || 0)],
+      ].map(([k, v]) => '<div class="crm-kpi"><b>' + esc(v == null ? 0 : v) + '</b><span>' + esc(k) + '</span></div>').join('');
+      due.innerHTML = (data.followUpsDue || []).length ? data.followUpsDue.map(crmLeadRow).join('') : '<div class="empty">Nothing due today (' + esc(data.today) + ').</div>';
+      open.innerHTML = (data.opportunities || []).length ? data.opportunities.map(crmLeadRow).join('') : '<div class="empty">No open leads.</div>';
+    } catch (e) {
+      due.innerHTML = '<div class="empty">Could not load leads.</div>';
+      open.innerHTML = '';
+    }
+  }
+  function crmFormInput() {
+    return {
+      source: $('#crmSource').value,
+      name: $('#crmName').value,
+      phone: $('#crmPhone').value,
+      email: $('#crmEmail').value,
+      zip: $('#crmZip').value,
+      vehicleSummary: $('#crmVehicle').value,
+      estimatedValueCents: crmCentsFromInput($('#crmValue').value),
+      nextFollowUpDate: $('#crmFollow').value || null,
+      note: $('#crmNote').value,
+    };
+  }
+  function crmRenderMatches(r) {
+    const el = $('#crmMatches');
+    crmState.lookup = r;
+    const parts = [];
+    (r.openLeads || []).forEach((l) => parts.push('<p><b>Already an open lead:</b> <a href="#" data-crm-lead="' + esc(l.leadId) + '">' + esc(l.name || l.phone || l.leadId) + '</a> (' + esc(CRM_STATUS_LABEL[l.status] || l.status) + ')</p>'));
+    const acc = r.accounts || {};
+    if (acc.status === 'unavailable') parts.push('<p><small>Customer accounts could not be checked right now.</small></p>');
+    if ((acc.matches || []).length) {
+      parts.push('<p><b>Existing customer' + (acc.matches.length > 1 ? 's' : '') + ' — choose one:</b></p>');
+      acc.matches.forEach((m, i) => parts.push('<label><input type="radio" name="crmAccount" value="' + esc(m.customerAccountId) + '"' + (i === 0 && acc.matches.length === 1 ? ' checked' : '') + '> ' + esc(m.name || 'Customer') + ' · ' + esc(m.phone || m.email || '') + ' <small>(matched ' + esc((m.matchedOn || []).join(' + ')) + ')</small> · <a href="#" data-crm-customer="' + esc(m.customerAccountId) + '">view</a></label>'));
+      parts.push('<label><input type="radio" name="crmAccount" value=""> Different person — save as a separate lead</label>');
+    } else if (acc.status === 'none') {
+      parts.push('<p><small>No existing customer with this contact.</small></p>');
+    }
+    if (r.websiteLead) parts.push('<p><small>This contact also came in through the website.</small></p>');
+    el.innerHTML = parts.join('');
+  }
+  async function crmCheck() {
+    const f = crmFormInput();
+    if (!f.phone && !f.email) { toast('Enter a phone or email first.'); return null; }
+    const q = { view: 'lookup' };
+    if (f.phone) q.phone = f.phone;
+    if (f.email) q.email = f.email;
+    const { status, data } = await crmCall('GET', q);
+    if (status !== 200) { toast('Check failed: ' + (data.error || status)); return null; }
+    crmRenderMatches(data);
+    return data;
+  }
+  async function crmSave() {
+    const btn = $('#crmSave');
+    const body = Object.assign({ action: 'create_lead' }, crmFormInput());
+    if (Number.isNaN(body.estimatedValueCents)) { toast('Estimated value must be a number.'); return; }
+    if (!crmState.lookup) { if (!(await crmCheck())) return; }
+    const chosen = document.querySelector('input[name="crmAccount"]:checked');
+    const matches = (crmState.lookup && crmState.lookup.accounts && crmState.lookup.accounts.matches) || [];
+    if (matches.length) {
+      if (!chosen) { toast('Choose the existing customer or "Different person".'); return; }
+      if (chosen.value) body.customerAccountId = chosen.value; else body.confirmNoAccountLink = true;
+    }
+    body.idempotencyKey = crmState.idem || (crmState.idem = 'crm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10));
+    btn.disabled = true;
+    try {
+      const { status, data } = await crmCall('POST', null, body);
+      if (status === 201 || status === 200) {
+        toast('Lead saved.');
+        ['#crmName', '#crmPhone', '#crmEmail', '#crmZip', '#crmVehicle', '#crmValue', '#crmFollow', '#crmNote'].forEach((s) => { $(s).value = ''; });
+        $('#crmMatches').innerHTML = '';
+        crmState.lookup = null; crmState.idem = null;
+        await refreshCrmTab();
+        crmShowLead(data.lead.leadId);
+      } else if (data.error === 'duplicate_open_lead' || data.error === 'existing_customer_match' || data.error === 'customer_account_not_matched') {
+        crmState.idem = null;
+        await crmCheck();
+        toast(data.error === 'duplicate_open_lead' ? 'This contact already has an open lead.' : 'Choose the matching customer first.');
+      } else {
+        crmState.idem = null;
+        toast('Not saved: ' + (data.error || status));
+      }
+    } finally { btn.disabled = false; }
+  }
+  function crmDetailHtml(l) {
+    const statusOpts = Object.keys(CRM_STATUS_LABEL).map((s) => '<option value="' + s + '"' + (s === l.status ? ' selected' : '') + '>' + CRM_STATUS_LABEL[s] + '</option>').join('');
+    const lostOpts = '<option value="">Reason…</option>' + CRM_LOST.map((r) => '<option value="' + r + '"' + (r === l.lostReason ? ' selected' : '') + '>' + r.replace(/_/g, ' ') + '</option>').join('');
+    const hist = (l.activities || []).map((a) => '<li><small>' + esc(new Date(a.at).toLocaleString()) + ' · ' + esc(a.kind.replace(/_/g, ' '))
+      + (a.from !== undefined || a.to !== undefined ? ' · ' + esc(String(a.kind === 'value_change' ? crmUsd(a.from) : (a.from == null ? '—' : a.from))) + ' → ' + esc(String(a.kind === 'value_change' ? crmUsd(a.to) : (a.to == null ? '—' : a.to))) : '')
+      + '</small>' + (a.body ? '<br>' + esc(a.body) : '') + '</li>').join('');
+    return '<h3>Lead</h3><p><b>' + esc(l.name || 'Unnamed') + '</b> · ' + esc(l.phone || '') + ' ' + esc(l.email || '') + '<br><small>'
+      + esc(CRM_SOURCE_LABEL[l.source] || l.source) + (l.zip ? ' · ' + esc(l.zip) : '') + (l.vehicleSummary ? ' · ' + esc(l.vehicleSummary) : '')
+      + (l.customerAccountId ? ' · linked customer' : '') + '</small></p>'
+      + '<div class="crm-form"><div><label>Status</label><select id="crmDStatus">' + statusOpts + '</select></div>'
+      + '<div><label>Lost reason</label><select id="crmDLost">' + lostOpts + '</select></div>'
+      + '<div><label>Estimated value ($)</label><input id="crmDValue" inputmode="decimal" value="' + (l.estimatedValueCents == null ? '' : esc(l.estimatedValueCents / 100)) + '"></div>'
+      + '<div><label>Follow up on</label><input id="crmDFollow" type="date" value="' + esc(l.nextFollowUpDate || '') + '"></div></div>'
+      + '<div class="toolbar"><button type="button" class="btn sm" id="crmDSave">Save changes</button>'
+      + '<button type="button" class="btn ghost sm" data-crm-customer="' + esc(l.customerAccountId || '') + '" data-crm-phone="' + esc(l.phone || '') + '">Customer overview</button></div>'
+      + '<div class="crm-form"><div><label>Contact note</label><select id="crmDKind"><option value="call_note">Call</option><option value="sms_note">Text</option><option value="note">Note</option></select></div>'
+      + '<div class="crm-wide"><textarea id="crmDNote" rows="2" maxlength="500" placeholder="What was said"></textarea></div></div>'
+      + '<div class="toolbar"><button type="button" class="btn ghost sm" id="crmDAdd">Add to history</button></div>'
+      + '<ul class="crm-hist">' + hist + '</ul>';
+  }
+  async function crmShowLead(leadId) {
+    const el = $('#crmDetail');
+    const { status, data } = await crmCall('GET', { view: 'lead', leadId });
+    if (status !== 200) { el.innerHTML = '<h3>Lead</h3><div class="empty">Could not load this lead.</div>'; return; }
+    crmState.detail = data.lead;
+    el.innerHTML = crmDetailHtml(data.lead);
+  }
+  async function crmUpdate(patch) {
+    const l = crmState.detail;
+    if (!l) return;
+    const { status, data } = await crmCall('POST', null, Object.assign({ action: 'update_lead', leadId: l.leadId, expectedVersion: l.version }, patch));
+    if (status === 200) {
+      crmState.detail = data.lead;
+      $('#crmDetail').innerHTML = crmDetailHtml(data.lead);
+      toast(data.changed && data.changed.length ? 'Saved.' : 'No changes.');
+      refreshCrmTab();
+    } else if (data.error === 'version_conflict') {
+      toast('This lead changed elsewhere — reloaded.');
+      crmShowLead(l.leadId);
+    } else {
+      toast('Not saved: ' + (data.error || status).toString().replace(/_/g, ' '));
+    }
+  }
+  async function crmShowCustomer(accountId, phone) {
+    const el = $('#crmCustomer');
+    el.hidden = false;
+    el.innerHTML = '<h3>Customer overview</h3><div class="empty">Loading…</div>';
+    const q = { view: 'customer' };
+    if (accountId) q.customerAccountId = accountId; else if (phone) q.phone = phone;
+    const { status, data } = await crmCall('GET', q);
+    if (status !== 200) { el.innerHTML = '<h3>Customer overview</h3><div class="empty">' + esc(data.error === 'identity_unavailable' ? 'Customer accounts are unavailable right now.' : 'Not found.') + '</div>'; return; }
+    const a = data.account;
+    const c = (data.consent && data.consent.account) || {};
+    const parts = ['<h3>Customer overview <small>(read-only)</small></h3>'];
+    if (a) parts.push('<p><b>' + esc(a.name || 'Customer') + '</b> · ' + esc(a.phone || '') + ' · ' + esc(a.email || '') + '<br><small>' + esc([a.defaultAddressCity, a.defaultAddressZip].filter(Boolean).join(' ')) + ' · ' + esc(a.linkedBookingCount) + ' bookings</small></p>');
+    else if ((data.accountCandidates || []).length) parts.push('<p>Several customers share this phone: ' + data.accountCandidates.map((m) => '<a href="#" data-crm-customer="' + esc(m.customerAccountId) + '">' + esc(m.name || m.customerAccountId) + '</a>').join(', ') + '</p>');
+    else parts.push('<p><small>No customer account for this contact.</small></p>');
+    const t = data.financialTotals || {};
+    parts.push('<p>Paid ' + esc(crmUsd(t.settledCents)) + ' · Refunded ' + esc(crmUsd(t.refundedCents)) + ' · Outstanding ' + esc(crmUsd(t.outstandingCents)) + '</p>');
+    parts.push('<p><small>Texts (transactional): ' + esc(c.smsTransactional || '—') + ' · Email (transactional): ' + esc(c.emailTransactional || '—') + ' · Marketing: ' + esc(c.smsMarketing || '—') + '/' + esc(c.emailMarketing || '—') + (data.consent && data.consent.smsStopReceived ? ' · <b>replied STOP</b>' : '') + '</small></p>');
+    parts.push('<p><b>Bookings</b></p>' + ((data.bookings || []).length ? data.bookings.map((b) => '<div class="crm-row"><div>' + esc(b.confirmedDate || b.preferredDate || '') + ' · ' + esc(b.package || '') + '<br><small>' + esc(b.vehicleLabel || '') + ' · ' + esc(b.customerStatus || b.status || (b.missing ? 'record missing' : '')) + '</small></div><div style="text-align:right">' + (b.money ? esc(crmUsd(b.money.approvedCents)) + '<br><small>' + esc(b.money.paymentStatus || '') + '</small>' : '') + '</div></div>').join('') : '<div class="empty">No bookings.</div>'));
+    parts.push('<p><b>Vehicles</b></p>' + ((data.vehicles || []).length ? '<p>' + data.vehicles.map((v) => esc([v.label, v.year, v.make, v.model].filter(Boolean).join(' '))).join('<br>') + '</p>' : '<div class="empty">No saved vehicles.</div>'));
+    parts.push('<p><b>Leads</b></p>' + ((data.leads || []).length ? data.leads.map(crmLeadRow).join('') : '<div class="empty">No leads.</div>'));
+    el.innerHTML = parts.join('');
+  }
+  document.addEventListener('click', (ev) => {
+    const leadEl = ev.target.closest('[data-crm-lead]');
+    if (leadEl) { ev.preventDefault(); crmShowLead(leadEl.getAttribute('data-crm-lead')); return; }
+    const custEl = ev.target.closest('[data-crm-customer]');
+    if (custEl) { ev.preventDefault(); crmShowCustomer(custEl.getAttribute('data-crm-customer'), custEl.getAttribute('data-crm-phone')); return; }
+    if (ev.target.id === 'crmCheck') crmCheck();
+    else if (ev.target.id === 'crmSave') crmSave();
+    else if (ev.target.id === 'crmRefresh') refreshCrmTab();
+    else if (ev.target.id === 'crmDSave') {
+      const value = crmCentsFromInput($('#crmDValue').value);
+      if (Number.isNaN(value)) { toast('Estimated value must be a number.'); return; }
+      const patch = { status: $('#crmDStatus').value, estimatedValueCents: value, nextFollowUpDate: $('#crmDFollow').value || null };
+      if (patch.status === 'lost') patch.lostReason = $('#crmDLost').value;
+      crmUpdate(patch);
+    } else if (ev.target.id === 'crmDAdd') {
+      const body = $('#crmDNote').value.trim();
+      if (!body) { toast('Write the note first.'); return; }
+      crmUpdate({ activity: { kind: $('#crmDKind').value, body } });
+    }
+  });
+  ['#crmPhone', '#crmEmail'].forEach((sel) => document.addEventListener('input', (ev) => { if (ev.target.matches(sel)) { crmState.lookup = null; crmState.idem = null; $('#crmMatches').innerHTML = ''; } }));
+
   async function refreshInquiriesTab() {
     const el = $('#inquiriesList');
     if (!el) return;
@@ -5459,6 +5717,7 @@ async function loadTechs(fetchOpts, loadOpts) {
     if (b.dataset.tab === 'revops') refreshRevopsTab();
     if (b.dataset.tab === 'reviews') refreshHomepageReviews();
     if (b.dataset.tab === 'inquiries') refreshInquiriesTab();
+    if (b.dataset.tab === 'crm') refreshCrmTab();
     if (b.dataset.tab === 'techs') {
       ensureTechsForManagement()
         .then(() => { renderTechs(); renderOverview(); })

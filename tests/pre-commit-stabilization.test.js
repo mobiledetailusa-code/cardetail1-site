@@ -420,6 +420,9 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/test-isolation.js',
     'netlify/lib/guarded-blobs.js',
     'netlify/lib/runtime-isolation.js',
+    // CRM Phase 1: owner leads + read-only customer overview (Blob revenue-leads, no migrations).
+    'netlify/lib/crm-leads.js',
+    'netlify/lib/crm-customer-overview.js',
     'netlify/lib/appointment-offers.js',
     'netlify/lib/site-access.js',
     'netlify/lib/site-access-client.js',
@@ -487,6 +490,7 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/vehicle-pricing-channel.js',
     // Read-only admin list of stored quote requests (existing admin session auth).
     'netlify/functions/admin-inquiries.js',
+    'netlify/functions/admin-crm.js',
     'netlify/lib/welcome-offer-redemption.js',
     'netlify/functions/review-invite.js',
     'netlify/lib/review-request-notifications.js',
