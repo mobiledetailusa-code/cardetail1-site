@@ -1,0 +1,45 @@
+# Approved business policies and feature flags
+
+States: proposed / approved / implemented / merged / deployed / enabled (see `AGENTS.md` §7).
+**Absent flag = off.** Values below are flag states only. Change one only with the owner's approval, and update this table in the same step.
+
+## Approved business policies
+| Policy | State | Source |
+|---|---|---|
+| Terms version `2026-12-price-approval` (price-approval wording) | approved, enabled | `customer-policy.js` `TERMS_POLICY_VERSION`, PR #452/#453 |
+| Request capacity policy 5 / 24 h / 4 h / hybrid | approved, deployed | `docs/availability/capacity-engine-v1.md` |
+| Booking Policy v1, confirmation mode `instant` | approved (owner, 2026-12-04); inert while request capacity is `atomic` | `docs/availability/booking-policy-manager.md` |
+| Auto-confirmation running: NJ, 15 estimated miles, 83 ZIPs; same-day different-ZIP goes to manual | approved, enabled | `docs/availability/smart-auto-confirmation-v1.md`, `docs/data/auto-confirm-territory-*.csv` |
+| Service durations draft rev 3 (buffers 45+30, 08–17) | proposed, **not approved** | `docs/availability/service-duration-manager.md` |
+| Customer card payments in production | off (`customerPayments=false`) | runbooks → release checks |
+| Review requests (SMS/e-mail asks) | off until a new consent version plus a campaign update | `docs/review-request-activation-checklist.md` |
+| CRM proposal validity 24 h, ending ≥ 2 h before the appointment | proposed, not approved | `features/crm.md` |
+| CRM verbal SMS consent script `cd1-verbal-txn-sms-v1-2026-12-10` | proposed; needs an A2P campaign update | `docs/crm-verbal-sms-consent.md` (PR #466) |
+| Ad phone number (551) 389-3986 | approved | marketing pages / ads |
+
+## Feature flags (production state as of 2026-12-10)
+| Flag | Production | Meaning |
+|---|---|---|
+| `CD1_REQUEST_CAPACITY_MODE` | `atomic` | Requests take capacity atomically |
+| `CD1_CONFIRMED_CAPACITY_ENFORCEMENT` | `true` | Confirmation re-checks capacity |
+| `CD1_DURATION_ENFORCEMENT` | `enforce` | Duration plan drives occupancy |
+| `CD1_FLEXIBLE_ARRIVAL_START` | `enforce` | Floating start within the window |
+| `CD1_AUTO_CONFIRMATION` | `enforce`, switch **running** | Smart auto-confirm (pause: Owner Studio → booking policy) |
+| `CD1_AUTO_CONFIRM_GEOGRAPHY` | `enforce` | Territory gate |
+| `CD1_REQUEST_EXPIRY` | `shadow` | Observes expiry only |
+| `CD1_CAPACITY_LANES` | off | Multi-team lanes |
+| `CD1_CAPACITY_ENGINE_MODE`, `CD1_ALTERNATIVE_OFFERS`, `CD1_CERAMIC_DEPOSITS`, `CD1_POSTGRES_PAYMENT` | UNVERIFIED (treat as off) | Check `netlify env:list` before relying on them |
+| `CD1_AD_ATTRIBUTION_CAPTURE`, `_REPORT`, `_RETENTION_PURGE` | on | Internal attribution (`docs/privacy-and-consent.md`) |
+| `CD1_AD_ATTRIBUTION_CLICK_IDS`, `_EXPORT` | off | Need owner/legal review |
+| `STRIPE_PRODUCTION_CUSTOMER_PAYMENTS_ENABLED` | absent (off) | — |
+| `TWILIO_OUTBOX_ENABLED`, `TWILIO_ENABLED`, `CUSTOMER_TRANSACTIONAL_SMS_ENABLED`, `TWILIO_PRODUCTION_SENDS_ENABLED` | UNVERIFIED per flag (the outbox worker runs) | `twilio-runtime-policy.js` |
+| `REVIEW_SOLICITATION_*`, `REVIEW_REMINDER_AUTOMATION_ENABLED`, `REVIEW_MANUAL_RESEND_ENABLED` | absent (off) | Review asks |
+| `CD1_CRM_ASSISTED_BOOKING` | absent (off); code not merged | CRM assisted booking (#466) |
+| `CD1_CRM_PROPOSAL_VALIDITY_HOURS`, `CD1_CRM_PROPOSAL_MIN_LEAD_HOURS` | absent (defaults 24 / 2) | — |
+| `CD1_CRM_VERBAL_SMS_CONSENT`, `CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED` | absent (off); code not merged | Both are required |
+| `CD1_TEST_ISOLATION`, `CD1_TEST_ALLOW_NETLIFY_SITE`, `CD1_FORCE_LOCAL_STRIPE_GUARD` | tests/local only | Never set in production |
+
+Refresh the code inventory with:
+```bash
+grep -rhoE "\bCD1_[A-Z0-9_]+\b" netlify/ | sort -u
+```
