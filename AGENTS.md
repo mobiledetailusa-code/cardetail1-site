@@ -17,7 +17,7 @@ Repository: `mobiledetailusa-code/cardetail1-site`, default branch `master`.
 - Do not weaken: admin authentication, runtime isolation (`netlify/lib/runtime-isolation.js`), `guarded-blobs.js`, STOP suppression, consent checks, or the financial and capacity safeguards.
 
 ## 3. Production safety
-- **CRM release:** only via `docs/engineering/runbooks.md` §6.6 (gates OFF first, one step per owner go). Never touch the backup tasks `cd1-backup-daily` / `cd1-backup-check` or `%LOCALAPPDATA%\cd1-backup` without the owner.
+- **CRM:** LIVE since 2026-12-10 (`CD1_CRM_ASSISTED_BOOKING=true`, deploy `6b1b4189`, rollback `6b1b3d64`). Verbal SMS consent gates stay OFF until the A2P campaign is verified. Changes follow `runbooks.md` §6.6. Never touch the backup tasks `cd1-backup-daily` / `cd1-backup-check` or `%LOCALAPPDATA%\cd1-backup` without the owner.
 - **No production change without the owner's explicit approval for that exact action.** That covers deploys, env vars, feature flags, DB migrations, Twilio/Stripe/Google settings and messages to customers.
 - **Database:** never run `prisma migrate dev`, `migrate reset` or `db push` against a shared or production database. Schema changes need a migration PR plus the owner's approval, and recovery readiness must be confirmed first (`runbooks.md` → Recovery).
 - **Feature flags:** new behaviour ships **disabled**. Absent means off. Activation is a separate, owner-approved step, recorded in `policies-and-flags.md`.
