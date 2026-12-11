@@ -64,7 +64,7 @@ function storeFactory(siteID) {
 
 async function siteStores(siteID) {
   const { listStores } = require('../netlify/lib/guarded-blobs');
-  const { stores } = await listStores(credentials(siteID));
+  const { stores } = await Core.withRetry(() => listStores(credentials(siteID)));
   return Core.classifySiteStores(stores);
 }
 
@@ -96,6 +96,7 @@ async function cmdExport(a) {
   const { entries, manifest } = await Core.collect({
     storeFor: storeFactory(a.site), stores,
     onProgress: (n, k, b) => console.log(`  ${n}: ${k} keys, ${b} bytes`),
+    retry: (fn) => Core.withRetry(fn, { onRetry: (i, e) => console.log(`  transient error (attempt ${i}): ${String(e && e.message || e).slice(0, 80)}; retrying`) }),
   });
   const file = Core.encrypt({ entries, manifest, passphrase: pass, source: a.site === PRODUCTION_SITE_ID ? 'production' : a.site });
   fs.writeFileSync(a.out, file, { mode: 0o600, flag: 'wx' });

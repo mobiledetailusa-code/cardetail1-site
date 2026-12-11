@@ -84,27 +84,43 @@ function deriveKey(passphrase, salt, kdf = KDF) {
   return crypto.scryptSync(passphrase, salt, 32, { N: kdf.N, r: kdf.r, p: kdf.p, maxmem: 128 * kdf.N * kdf.r * 2 });
 }
 
-async function listKeys(store) {
-  const keys = [];
-  for await (const page of store.list({ paginate: true })) {
-    for (const b of page.blobs || []) keys.push(b.key);
+const TRANSIENT = /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR|socket hang up|network|timeout|\b(429|5\d\d)\b/i;
+function isTransient(err) { return TRANSIENT.test(`${err && err.code || ''} ${err && err.message || err}`) || TRANSIENT.test(String(err && err.cause && (err.cause.code || err.cause.message) || '')); }
+
+/** Bounded retry for transient network failures (4 attempts, 1s/4s/16s backoff). Other errors throw at once. */
+async function withRetry(fn, { attempts = 4, baseMs = 1000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onRetry = () => {} } = {}) {
+  for (let i = 1; ; i += 1) {
+    try { return await fn(); } catch (err) {
+      if (i >= attempts || !isTransient(err)) throw err;
+      onRetry(i, err);
+      await sleep(baseMs * 4 ** (i - 1));
+    }
   }
-  return keys.sort();
+}
+
+async function listKeys(store, retry = withRetry) {
+  return retry(async () => {
+    const keys = [];
+    for await (const page of store.list({ paginate: true })) {
+      for (const b of page.blobs || []) keys.push(b.key);
+    }
+    return keys.sort();
+  });
 }
 
 /** Reads every key of every store (read-only). Returns { entries, manifest }. */
-async function collect({ storeFor, stores, onProgress = () => {}, maxBytes = MAX_BYTES }) {
+async function collect({ storeFor, stores, onProgress = () => {}, maxBytes = MAX_BYTES, retry = withRetry }) {
   const entries = {};
   const manifest = { startedAt: new Date().toISOString(), stores: {} };
   let total = 0;
   for (const name of stores) {
     const storeStartedAt = new Date().toISOString();
     const store = storeFor(name);
-    const keys = await listKeys(store);
+    const keys = await listKeys(store, retry);
     const rows = [];
     let bytes = 0;
     for (const key of keys) {
-      const got = await store.getWithMetadata(key, { type: 'arrayBuffer' });
+      const got = await retry(() => store.getWithMetadata(key, { type: 'arrayBuffer' }));
       if (!got) continue; // deleted between list and get
       const data = Buffer.from(got.data);
       bytes += data.length;
@@ -140,9 +156,11 @@ function encrypt({ entries, manifest, passphrase, source = 'unknown', createdAt 
 }
 
 /** Encrypts an opaque file (e.g. a pg_dump custom-format archive) in the same container. */
-function encryptFile({ data, passphrase, kind, source = 'unknown', createdAt = new Date().toISOString() }) {
+function encryptFile({ data, passphrase, kind, source = 'unknown', createdAt = new Date().toISOString(), meta }) {
   if (!/^[a-z_]{2,20}$/.test(kind || '')) throw new Error('kind required');
-  return seal(data, { kind, createdAt, source, bytes: data.length, sha256: sha256(data) }, passphrase);
+  const fields = { kind, createdAt, source, bytes: data.length, sha256: sha256(data) };
+  if (meta) fields.meta = meta; // non-sensitive summary only (table/migration counts); old files have none
+  return seal(data, fields, passphrase);
 }
 
 function readHeader(file) {
@@ -231,4 +249,4 @@ async function restore({ entries, storeFor, stores, mode = 'missing-only', dryRu
   return report;
 }
 
-module.exports = { STORE_TIERS, MIN_PASSPHRASE, MAX_BYTES, classifySiteStores, resolveStores, collect, encrypt, decrypt, encryptFile, decryptFile, readHeader, verify, restore, listKeys };
+module.exports = { STORE_TIERS, MIN_PASSPHRASE, MAX_BYTES, classifySiteStores, resolveStores, collect, encrypt, decrypt, encryptFile, decryptFile, readHeader, verify, restore, listKeys, withRetry, isTransient };

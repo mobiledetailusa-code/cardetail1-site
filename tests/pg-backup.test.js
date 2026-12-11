@@ -45,3 +45,30 @@ test('TOC summary counts object types without names', () => {
   ].join('\n');
   assert.deepEqual(tocSummary(list), { TABLE: 1, 'TABLE DATA': 2, 'FK CONSTRAINT': 1 });
 });
+
+const { checkIdentity, tocTables, portableSql, REQUIRED_TABLES } = require('../scripts/pg-backup');
+const PROD = [...REQUIRED_TABLES, ...Array.from({ length: 20 }, (_, i) => `T${i}`)];
+
+test('identity guard accepts the production schema and rejects templates and wrong targets', () => {
+  assert.equal(checkIdentity(PROD, { migrations: 10 }).ok, true);
+  const tpl = checkIdentity(['Post', 'User', '_prisma_migrations'], { migrations: 1 });
+  assert.equal(tpl.ok, false); assert.match(tpl.reason, /template database/);
+  assert.match(checkIdentity(['a', 'b']).reason, /only 2 tables/);
+  assert.match(checkIdentity(PROD.filter((t) => t !== 'BookingRecord')).reason, /missing required tables: BookingRecord/);
+  assert.match(checkIdentity(PROD, { migrations: 0 }).reason, /no applied Prisma migrations/);
+  assert.equal(checkIdentity(['x', 'y'], { rules: { required: ['x'], min: 2 } }).ok, true);
+});
+
+test('TOC table names and portable SQL', () => {
+  const list = ['3456; 0 16390 TABLE DATA public BookingRecord postgres', '3457; 0 16400 TABLE DATA public "_prisma_migrations" postgres', '12; 1259 16390 TABLE public BookingRecord postgres'].join('\n');
+  assert.deepEqual(tocTables(list), ['BookingRecord', '_prisma_migrations']);
+  const sql = portableSql('SET transaction_timeout = 0;\nCREATE EXTENSION IF NOT EXISTS prisma_postgres;\nSET lock_timeout = 0;');
+  assert.equal(sql, 'SET lock_timeout = 0;');
+});
+
+test('pg header meta is optional (older backups stay readable)', () => {
+  const data = Buffer.from('x');
+  const withMeta = Core.decryptFile(Core.encryptFile({ data, passphrase: PASS, kind: 'pg_dump', meta: { tables: 36 } }), PASS, 'pg_dump');
+  assert.equal(withMeta.header.meta.tables, 36);
+  assert.equal(Core.decryptFile(Core.encryptFile({ data, passphrase: PASS, kind: 'pg_dump' }), PASS, 'pg_dump').header.meta, undefined);
+});

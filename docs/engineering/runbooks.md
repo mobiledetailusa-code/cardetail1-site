@@ -199,6 +199,33 @@ Only two billing periods are shown, so 60/90-day data is not available. Schedule
 **Upgrade thresholds (back to/stay on paid):** operations > 100K/month (50% of Free) or storage > 1 GB, any month; need for PITR (Pro, $49); a schema change while only the independent dump exists (take a fresh dump first).
 **Provider restore (incident):** Backups page → choose snapshot → Restore **into a new database**; check it read-only with `CD1_PREFLIGHT_DATABASE_URL=<new URL> node scripts/financial-preflight.mjs` (previews cannot reach Postgres by design); switching production means changing `DATABASE_URL` (owner, release per §3). Restoring onto the existing database overwrites live data: last resort, owner decision.
 
+### 6.4a Backup reliability guards (2026-12-11)
+Defects found 2026-12-10/11 and fixed: a Postgres URL for the wrong database (an empty Prisma template: `Post`, `User`, 0 rows) produced "OK" dumps; one transient `fetch failed` aborted a 50-minute Blob export; Blob and Postgres results shared one log line, so a missing Postgres backup still read as success.
+
+**Production database:** Prisma workspace `cmrpx7dwj1viy1adzlxmtq9s4` → project **cardetail1** (`cmrpx7vib1vjn1adz2xmucqag`) → database **Primary** (`cmrpx7vib1vjl1adz2nsbl5tm`): ~97% of workspace operations; Studio lists `_prisma_migrations`, `BookingRecord`, `Booking`, `Customer*`, `PrismaHealth`. Server PostgreSQL 17.2 → client tools 17 (`C:\Program Files\PostgreSQL\17`, CLI only, installed 2026-12-11). Other projects (e.g. `cardetail1-pr158-preflight-20260805`) are not production.
+
+**Guards (`scripts/pg-backup.js`):** before `dump`, and again on the archive TOC and in `verify`/`restore-test`, the source must contain `_prisma_migrations, BookingRecord, Customer, CustomerConsent, PrismaHealth` and ≥ 20 public tables with applied migrations (override only with `CD1_PG_REQUIRED_TABLES`, `CD1_PG_MIN_TABLES`). Templates (`Post`/`User`) are named in the error. Exit codes: 2 configuration, 3 wrong database (never retried), 4 connection failed after 3 attempts. `restore-test` drops provider-only lines (`prisma_postgres` extension, `SET transaction_timeout`) so a local PostgreSQL 16/17 can host the drill, then prints table count, per-table row counts and sums of money-like columns (aggregates only).
+
+**Blob export:** every list/get (and `listStores`) retries transient network errors 4× (1 s, 4 s, 16 s); other errors fail at once.
+
+**Daily script (`scripts/blob-backup-daily.ps1`):** BLOB and PG run, verify, copy and log independently (`BLOB OK|FAIL`, `PG OK|FAIL|MISSING`), each with 3 attempts (1 and 5 min apart; exit 2/3 not retried). A component already verified today is skipped unless `-Force`; `-Component Blob|Pg` retries one side only. Each run ends with `SUMMARY COMPLETE` (both verified today) or `SUMMARY PARTIAL …` + alert + exit 1. `-Check` alerts unless **both** are < 26 h old. Old Postgres files from before this guard are not counted. Existing `.cd1bak`/`.cd1pg` files and their encryption are unchanged.
+
+**Owner: set the correct URL without retyping the other secrets**
+```powershell
+$S='C:\Projects\Cardetail1\worktrees\backup-runner\scripts\blob-backup-daily.ps1'
+powershell -NoProfile -ExecutionPolicy Bypass -File $S -SetPgUrl     # paste the cardetail1/Primary direct URL (postgres://…@db.prisma.io:5432/…)
+powershell -NoProfile -ExecutionPolicy Bypass -File $S -TestPg       # must print "TestPg: OK"; exit 3 = wrong database
+powershell -NoProfile -ExecutionPolicy Bypass -File $S -Component Pg -Dest $env:USERPROFILE\cd1-backups -CopyTo $env:OneDrive\cd1-backups
+```
+Where to find it: an existing direct string of cardetail1/Primary (password manager, or a local `.env` `DIRECT_URL` that `-TestPg` accepts). Never create or revoke strings for this (10/10 slots used; production uses some of them). Netlify's `DIRECT_URL` is a masked secret and cannot be read back.
+
+**Isolated restore drill (after PG OK):** local throwaway cluster on 127.0.0.1 only, then
+`node scripts/pg-backup.js restore-test --in <pg-….cd1pg> --target postgresql://drill@127.0.0.1:55434/drill` (env `CD1_BACKUP_PASSPHRASE`); compare row counts with Prisma Studio counts for `BookingRecord`/`Booking`; stop and delete the cluster afterwards.
+
+**Prisma Starter stays** until: a production `PG OK` file passed restore-test, and ≥ 7 consecutive daily `SUMMARY COMPLETE` lines exist. Then re-evaluate §6.4 downgrade criteria.
+
+**Passphrase note:** backups up to 2026-12-10 18:02 use the original passphrase; later files use the passphrase saved at the 2026-12-10 evening `-Setup`. Both must be in the password manager (owner).
+
 ### 6.5 Recovery prerequisites and rotation dependencies
 | Needed to recover | Where | Rotation effect |
 |---|---|---|
