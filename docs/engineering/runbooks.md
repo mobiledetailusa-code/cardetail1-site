@@ -211,10 +211,10 @@ Only two billing periods are shown, so 60/90-day data is not available. Schedule
 
 Order for every rotation window (Phase B, `roadmap-handoff.md`): Blob backup + `verify` → Postgres backup confirmed → new value (production scope) → release → verify (`db-health`, smoke) → revoke old value → record the new rollback target. Masked `all`-context values that need re-entry: `DATABASE_URL`, `DIRECT_URL`, `ADMIN_SESSION_SECRET`, `CUSTOMER_SESSION_SECRET`, `DRAFT_TOKEN_SECRET`. Rotation order: `DATABASE_URL`, `NETLIFY_AUTH_TOKEN`, `RESEND_API_KEY`, `STRIPE_WEBHOOK_SECRET`, admin password + session secret, `CUSTOMER_SESSION_SECRET` (low traffic), `DRAFT_TOKEN_SECRET` + `BID_SECRET`.
 
-### 6.6 CRM: single guarded release procedure (gates OFF first)
+### 6.6 CRM: single guarded release procedure (gates OFF first) — EXECUTED 2026-12-10 (deploys `6b1b3d64` off, `6b1b4189` on)
 **Readiness (2026-12-10):** Blob recovery operational (verified backup + restore drill, daily task); Postgres = provider snapshots only (Starter, ~3-hourly, 7 days). **Remaining risk:** no independent, tested Postgres restore. CRM's only Postgres write is the existing `linkBookingToAccount`, so a provider-side loss is recoverable from Starter snapshots (≤ ~3 h data loss) but not from our own copy; owner accepts this or first completes §6.4 (paste `DIRECT_URL` at `-Setup`).
 
-**Proposed commercial parameters (pending owner approval; no code change, env only):**
+**Commercial parameters — APPROVED by owner 2026-12-10 and set in production:**
 | Parameter | Proposal | How |
 |---|---|---|
 | Proposal validity | **4 h** | `CD1_CRM_PROPOSAL_VALIDITY_HOURS=4` (code default 24) |
@@ -230,7 +230,7 @@ Order for every rotation window (Phase B, `roadmap-handoff.md`): Blob backup + `
    gh pr checks 466                              # 6/6 on the exact head, else stop
    ```
 2. Merge (owner approval): `gh pr edit 466 --base master`, re-check 6/6, `gh pr ready 466 && gh pr merge 466 --squash --match-head-commit <verified head>`, `gh pr close 465 --comment "Merged as part of #466"`.
-3. Release per §3 with **every CRM flag absent** (`CD1_CRM_ASSISTED_BOOKING`, `CD1_CRM_VERBAL_SMS_CONSENT`, `CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED`). Smoke: home 200, `db-health` `configured+reachable`, `booking-availability` 200 `available`, `admin-ops-jobs` 401 unauthenticated, `admin-crm` 404 (gate off). Record deploy id and rollback target in `state.md`.
+3. Release per §3 with **every CRM flag absent** (`CD1_CRM_ASSISTED_BOOKING`, `CD1_CRM_VERBAL_SMS_CONSENT`, `CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED`). Smoke: home 200, `db-health` `configured+reachable`, `booking-availability` 200 `available`, `admin-ops-jobs` and `admin-crm` 401 unauthenticated (admin-crm authenticates before its gate), `crm-proposal` 404 (gate off). Record deploy id and rollback target in `state.md`.
 4. Owner approves the parameters above. Set them and the gate (production scope only), then republish per §3:
    ```bash
    N=.github/netlify-build/node_modules/.bin/netlify
