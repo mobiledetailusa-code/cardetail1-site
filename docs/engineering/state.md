@@ -34,7 +34,7 @@ None. CRM (#465+#466) released 2026-12-10.
 - #466 retargeted to master, 31 files, CI 6/6 on `f99c4163`, squash-merged pinned → `755e1475` (tree identical to tested head).
 - Gates OFF deploy `6b1b3d64`, then activation deploy `6b1b4189`: all functions bundled (0 null `bd`), 4 schedules; home 200, sitemap pages 200, `db-health` configured+reachable, availability `available`, `stripe-config` customerPayments false, admin endpoints 401 unauthenticated, `tech-auth` invalid 401, `crm-proposal` invalid link 404 `invalid_link`.
 - Write paths, STOP, consent and duplicate prevention: 125/125 CRM tests + 82/82 notification/STOP/outbox tests with isolated synthetic data. No production records written.
-- **Not verified:** authenticated Owner Studio → "Leads & follow-ups" view (needs owner login; agent may not enter passwords).
+- Authenticated Owner Studio → More → "Leads & follow-ups": verified 2026-12-10 with the owner session (loads from `admin-crm`, 0 leads, no errors; read-only, nothing written).
 - Residual risk accepted by owner for this migration-free release: Postgres restore relies on Prisma Starter snapshots only.
 
 ## Other open PRs
