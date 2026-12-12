@@ -62,7 +62,7 @@ test('identity guard accepts the production schema and rejects templates and wro
 test('TOC table names and portable SQL', () => {
   const list = ['3456; 0 16390 TABLE DATA public BookingRecord postgres', '3457; 0 16400 TABLE DATA public "_prisma_migrations" postgres', '12; 1259 16390 TABLE public BookingRecord postgres'].join('\n');
   assert.deepEqual(tocTables(list), ['BookingRecord', '_prisma_migrations']);
-  const sql = portableSql('SET transaction_timeout = 0;\nCREATE EXTENSION IF NOT EXISTS prisma_postgres;\nSET lock_timeout = 0;');
+  const sql = portableSql('SET transaction_timeout = 0;\nCREATE EXTENSION IF NOT EXISTS prisma_postgres;\nCREATE EXTENSION IF NOT EXISTS pg_stat_statements;\nSET lock_timeout = 0;');
   assert.equal(sql, 'SET lock_timeout = 0;');
 });
 
@@ -79,4 +79,9 @@ test('pin check: a staging clone with another system identifier is rejected', ()
   assert.match(checkPin('111', { CD1_PG_REQUIRE_PIN: '1' }).reason, /not pinned/);
   assert.equal(checkPin('111', { CD1_PG_EXPECT_SYSID: '111', CD1_PG_REQUIRE_PIN: '1' }).ok, true);
   assert.match(checkPin('222', { CD1_PG_EXPECT_SYSID: '111' }).reason, /not the pinned production database/);
+});
+
+test('psql output lines are CRLF-safe', () => {
+  const { lines } = require('../scripts/pg-backup');
+  assert.deepEqual(lines('Booking.amountCents\r\nLedgerEntry.amount\r\n'), ['Booking.amountCents', 'LedgerEntry.amount']);
 });

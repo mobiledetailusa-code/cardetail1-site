@@ -95,6 +95,9 @@ function sleepSync(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 
 function run(name, argv, input, conn = {}, { attempts = conn.PGHOST ? 3 : 1 } = {}) {
   for (let i = 1; ; i += 1) {
     const r = spawnSync(bin(name), argv, { input, maxBuffer: MAX_BUFFER, env: { ...process.env, PGCONNECT_TIMEOUT: '15', ...conn } });
+    // `pg_restore --list` stops reading stdin once it has the TOC; with a large archive our write then
+    // ends in EPIPE/EOF although the tool succeeded. Only a non-zero exit status is a failure there.
+    if (r.error && ['EPIPE', 'EOF'].includes(r.error.code) && r.status === 0) return r.stdout;
     if (r.error) fail(`${name} not runnable (${r.error.code}); install the PostgreSQL client or set CD1_PG_BIN`);
     if (r.status === 0) return r.stdout;
     // stderr can echo connection details; print only the first line, with any URL removed.
@@ -229,8 +232,11 @@ function cmdVerify(a) {
 
 /** pg_restore SQL adapted for a plain local PostgreSQL: drops provider-only extension lines and settings
  *  newer than the local server understands (e.g. transaction_timeout from pg_dump 17). */
+/** psql -tA output lines, CRLF-safe (Windows psql ends lines with \r\n). */
+function lines(text) { return String(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean); }
+
 function portableSql(sql) {
-  return String(sql).split('\n').filter((l) => !/prisma_postgres/.test(l) && !/^SET transaction_timeout/.test(l)).join('\n');
+  return String(sql).split('\n').filter((l) => !/prisma_postgres|pg_stat_statements/.test(l) && !/^SET transaction_timeout/.test(l)).join('\n');
 }
 
 function cmdRestoreTest(a) {
@@ -246,9 +252,10 @@ function cmdRestoreTest(a) {
   const rows = {};
   for (const t of tables) rows[t] = Number(q(`select count(*) from public."${t.replace(/"/g, '""')}"`));
   // Financial totals: sums of numeric money-like columns (aggregates only; no row data is printed).
-  const money = q("select table_name || '.' || column_name from information_schema.columns where table_schema = 'public' and data_type in ('numeric','integer','bigint','double precision','real') and column_name ~* '(amount|total|cents|price|balance|deposit|fee)' order by 1").split('\n').filter(Boolean);
+  const money = q("select table_name || '.' || column_name from information_schema.columns where table_schema = 'public' and data_type in ('numeric','integer','bigint','double precision','real') and column_name ~* '(amount|total|cents|price|balance|deposit|fee)' order by 1");
+  const moneyCols = lines(money);
   const totals = {};
-  for (const c of money) { const [t, col] = c.split('.'); totals[c] = q(`select coalesce(sum("${col}"), 0) from public."${t}"`); }
+  for (const c of moneyCols) { const [t, col] = c.split('.'); totals[c] = q(`select coalesce(sum("${col}"), 0) from public."${t}"`); }
   console.log(JSON.stringify({ created: header.createdAt, tables: tables.length, identity: id.ok ? 'production schema' : id.reason, rows, totals }));
   if (!id.ok) fail(`restored archive is not the production schema: ${id.reason}`, 3);
   console.log('restore-test: OK');
@@ -280,4 +287,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { checkPin, portableSql, isLoopbackUrl, tocSummary, tocTables, insideRepo, pgEnv, checkIdentity, identityRules, REQUIRED_TABLES };
+module.exports = { lines, checkPin, portableSql, isLoopbackUrl, tocSummary, tocTables, insideRepo, pgEnv, checkIdentity, identityRules, REQUIRED_TABLES };
