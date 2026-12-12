@@ -1,21 +1,21 @@
 # Current state
 
-_Last verified: 2026-12-11 (master `4c3c23d5`, production `6b1b4189`). Re-verify with the commands at the end before acting._
+_Git state verified 2026-12-12 (master `97f67109`). Published deploy `6b1b4189` and flags were last independently recorded 2026-12-11; production access was unavailable during containment, so re-verify them before acting._
 
 ## Production
 | Item | Value |
 |---|---|
 | Published deploy | `6b1b4189` (2026-12-10, master `755e1475` = #466 CRM; CRM **active**: `CD1_CRM_ASSISTED_BOOKING=true`, validity 4 h, min lead 2 h) |
-| Rollback target | `6b1b3d64` (same code, CRM gates OFF). Pre-CRM: `6b19eba2` (master `859f907a`) |
+| Rollback target | `6b1b3d64` (same code, CRM gates OFF). It still contains F1 and is not a confirmation-safety rollback. Pre-CRM: `6b19eba2` (master `859f907a`) |
 | Code in production | `755e1475` (#465+#466 squashed). 88 functions (+`admin-crm`, `crm-proposal`), 4 schedules |
 | Netlify site | `cardetail1`, `stop_builds=true` (no Git auto-deploys; CLI releases only) |
 | Non-production deploys | visitor access Private (team login); anonymous → 401 |
 
 ## master
-`755e1475` — "CRM Phase 2: assisted booking proposals (#466)" (contains #465; #465 closed). Previous: `6ed18aa1` (#470).
+`97f67109` — recovery implementation closure (#475). Production remains an older deploy.
 
 ## Active PRs (release candidates)
-None. CRM (#465+#466) released 2026-12-10.
+Draft PR #476 (`fix/f1-confirm-occupancy`): F1 confirmation/occupancy remediation. Claude handoff head `f45146ed` had CI 6/6; subsequent independent changes require fresh CI before review or release.
 
 ## Recovery readiness
 | Item | State |
@@ -29,11 +29,11 @@ None. CRM (#465+#466) released 2026-12-10.
 | Postgres test restore | **PASSED 2026-12-11** (isolated local DB, identical counts/sums; runbooks §6.4a). Lineage/test-data audit pending (§6.7) |
 
 
-## Production flags (2026-12-11, production context)
+## Production flags (last verified 2026-12-11, production context; not re-verified during 2026-12-12 containment)
 CD1_AD_ATTRIBUTION_CAPTURE=on, CD1_AD_ATTRIBUTION_REPORT=on, CD1_AD_ATTRIBUTION_RETENTION_PURGE=on, CD1_AUTO_CONFIRMATION=enforce, CD1_AUTO_CONFIRM_GEOGRAPHY=enforce, CD1_CONFIRMED_CAPACITY_ENFORCEMENT=true, CD1_CRM_ASSISTED_BOOKING=true, CD1_CRM_PROPOSAL_MIN_LEAD_HOURS=2, CD1_CRM_PROPOSAL_VALIDITY_HOURS=4, CD1_DURATION_ENFORCEMENT=enforce, CD1_FLEXIBLE_ARRIVAL_START=enforce, CD1_REQUEST_CAPACITY_MODE=atomic, CD1_REQUEST_EXPIRY=shadow, CUSTOMER_TRANSACTIONAL_SMS_ENABLED=true, OWNER_STUDIO_ENABLED=false, TWILIO_ENABLED=true, TWILIO_OUTBOX_ENABLED=true, TWILIO_PRODUCTION_SENDS_ENABLED=true. Absent (= off): CD1_CRM_VERBAL_SMS_CONSENT, CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED.
 
-## Status check 2026-12-11
-Production still deploy `6b1b4189` (master `755e1475` code; CRM active, verbal SMS gates OFF). Home 200, `db-health` configured+reachable, `crm-proposal` invalid link → `invalid_link`. No release since.
+## Containment status 2026-12-12
+No containment change was made. Owner Studio was not authenticated, so automatic confirmation could not be paused. `CD1_CRM_ASSISTED_BOOKING` is deployment-frozen; disabling it requires a republish/restore, which was outside the no-deploy authorization. Public pending-review intake was not changed. Treat automatic, manual and CRM confirmation as exposed to F1 until containment is verified or #476 is released.
 
 ## CRM release verification (2026-12-10)
 - Pre-release: fresh Blob backup `blobs-2026-12-10-1802.cd1bak` verify OK + 2 copies; Prisma snapshot 16:15 Completed.
@@ -50,6 +50,6 @@ Roughly 40 older draft PRs (#191–#417) are **not release candidates**. They ar
 ```powershell
 git fetch origin; git log -1 --format='%h %s' origin/master
 gh pr list --repo mobiledetailusa-code/cardetail1-site --state open --json number,headRefOid,baseRefName,isDraft
-gh pr checks 466 --repo mobiledetailusa-code/cardetail1-site
+gh pr checks 476 --repo mobiledetailusa-code/cardetail1-site
 .github/netlify-build/node_modules/.bin/netlify api getSite --data '{\"site_id\":\"d7e5f77c-1f0b-4209-a9df-3d6aae380dd0\"}'   # published_deploy
 ```

@@ -1,29 +1,55 @@
-# F1 — Confirmation without verified occupancy (Codex audit 2026-12-11)
+# F1 — confirmation without verified occupancy
 
-**Status:** branch `fix/f1-confirm-occupancy`, NOT merged, NOT deployed. Production `6b1b4189` still has the defect.
+**Status:** implemented in draft PR #476. Code review boundary: `f45146ed..369ce51e`. Not merged or deployed; production `6b1b4189` retains the defect.
 
-## Defect (reproduced)
-`checkout-capacity.protectConfirmation` committed the confirmation, re-verified the span, and when the repair `reserveBookedSpan` failed it returned `ok:true, occupancyRepairNeeded:true`; `booking-confirm.confirmAppointment` then answered `confirmed:true` and sent the confirmation notice. `slot-index.syncSlotIndex` deleted the old keys before writing new ones, so a failed write left zero keys. The new test `F1: repair failure` fails on the old `checkout-capacity.js` (`actual: true, expected: false`). Manual (staff) confirmation, auto-confirmation and CRM all use `confirmAppointment` → same path.
+## Verified defect
 
-## Fix
-| File | Change |
+After the authoritative booking CAS confirmed a request, an index re-sync and its repair could both fail. The old path still returned success and allowed a confirmation notice. Separately, `syncSlotIndex` deleted old keys before all replacement keys existed. Therefore a confirmed booking could be reported to the customer while part or all of its occupancy was absent.
+
+Manual, automatic and CRM confirmation converge on `booking-confirm.confirmAppointment` → `checkout-capacity.protectConfirmation`, so all three were affected.
+
+## Implementation map
+
+| File | Invariant / change |
 |---|---|
-| `netlify/lib/checkout-capacity.js` | repair failure → `ok:false`, `503`, `error: confirmation_occupancy_unverified`, `committed:true`, `incidentRecorded`, `userMessage`; records an incident |
-| `netlify/lib/booking-confirm.js` | passes `occupancyRepairNeeded`/`committed`/`userMessage` through; no notice is sent (transition not ok) |
-| `netlify/lib/slot-index.js` | Incidents: `recordOccupancyIncident`, `listOccupancyIncidents`, `closeOccupancyIncident`; key `incident/<date>/<bookingId>~open` in the slot-index store; `reserveBookedSpan` refuses any other booking on a date with an open incident (`occupancyIncident:true`) |
-| `netlify/lib/slot-index.js` | `reconcileOccupancyIncidents()`: closes incidents of non-confirmed bookings; verifies or re-reserves confirmed spans; keeps the day blocked otherwise |
-| `netlify/functions/request-expiry-sweep.js` | runs the reconciler every 15 min, independent of expiry/CRM gates (not in shared previews) |
+| `netlify/lib/checkout-capacity.js` | Before commit, reserve and strongly verify the complete span, then durably record one `incident/<date>/<bookingId>~open` per date. Commit carries `capacityReconciliation.status=pending_verification`. Success is returned only after a second strong verification and durable marker resolution. Unresolved outcomes return 503 and retain the day block. |
+| `netlify/lib/slot-index.js` | Incident writes and deletes are strongly re-read. The reconciler re-verifies after repair, resolves booking state with CAS, and never closes an unverified incident. |
+| `netlify/lib/slot-index.js` | Replacement is write → verify → cleanup → verify. Partial writes retain old/new own keys. A CAS generation marker rejects stale work, and the entire replacement is serialized cross-instance by the existing bounded PostgreSQL advisory lock `slot-index:<bookingId>`. Missing production lock fails before mutation. |
+| `netlify/lib/booking-confirm.js` | Failed transitions cannot notify. A retry that reconciles a previously committed booking owns exactly one notification attempt. Cleanup-only incident failure remains successful only after occupancy and booking marker are verified; the conservative incident remains for the worker. |
+| `netlify/lib/crm-assisted-booking.js` | A confirmed booking with open reconciliation is not treated as complete. CRM suppresses both confirmation and request-received notices until reconciliation, then retries the common confirmation path. |
+| `netlify/lib/ops-stability-alerts.js` | Adds owner alert kind `confirmation_occupancy_unresolved`. |
+| `netlify/functions/request-expiry-sweep.js` | Existing PR wiring runs reconciliation every 15 minutes, independent of expiry/CRM feature gates. |
+| `scripts/verify-slot-index.js` | Drift/repair considers only parsed occupancy keys, not incident/generation metadata. |
 
-Alerts: `console.error` tags `OCCUPANCY_INCIDENT_OPEN`, `OCCUPANCY_INCIDENT_UNRECORDED`, `OCCUPANCY_INCIDENT_STILL_OPEN`, `OCCUPANCY_RECONCILE_ERROR` (Netlify function logs only — no external alert yet, see F10).
+No migration, new function, new store, feature expansion or historical backfill.
 
-No flags, no migrations, no new function, no new Blob store.
+## Safety invariants
 
-## Tests
-`tests/admin-confirm-capacity.test.js`: 3 new F1 tests (repair failure → 503 + day blocked + reconcile; reconcile with store still down / cancelled booking; no notice). Targeted run 79/79. Full local suite: 72 failures, spot-checked as pre-existing (same on old code; local Postgres absent).
+1. `confirmed:true` requires a complete strongly re-read booked span.
+2. A pending confirmation cannot commit unless its per-date incident was written and strongly re-read first.
+3. Any ambiguous/unverified confirmed outcome retains a durable booking marker plus a conservative day incident; no customer confirmation is sent.
+4. Incident closure requires complete occupancy. A worker acknowledgement without persisted keys is insufficient.
+5. Slot replacement never deletes prior occupancy before the full target exists; replacements for one booking cannot overlap across instances.
+6. Retry after 503 is idempotent: reconcile, clear state, close incidents, notify once.
 
-## Known limits / remaining
-- `syncSlotIndex` still deletes before rewriting (audit: generation rewrite). A write-then-delete attempt broke `booking-preview-isolation` "two concurrent requests…" (same draft id, different expiry keys race) and was reverted; needs a per-booking generation design. The 503 + incident path covers the user-visible outcome.
-- If the slot-index store itself is down, the incident cannot be recorded (`incidentRecorded:false`); the response is still 503 and nothing is notified.
-- An open incident blocks the whole day for other bookings until reconciled (intentional, fail closed).
-- No owner-facing UI for incidents; owner sees the 503 `userMessage` in Admin.
-- External alerting (F10) not implemented.
+## Parameters and operations
+
+- Reconciler cadence: existing `request-expiry-sweep`, every 15 minutes.
+- Advisory-lock acquisition budget: existing capacity engine default, 4 seconds; transaction timeout 14 seconds and max wait 5 seconds.
+- An open incident blocks the whole affected date for other bookings. This is intentional fail-closed behavior.
+- Required alert: `confirmation_occupancy_unresolved`; Netlify logs remain a secondary signal.
+
+## Reproduction
+
+```powershell
+node --require ./tests/support/test-isolation.cjs --test tests/admin-confirm-capacity.test.js tests/slot-index.test.js tests/smart-auto-confirmation.test.js tests/crm-phase2-assisted-booking.test.js
+```
+
+Covered failures: post-commit index loss and repair failure; incident persistence failure; allocation between commit and verification; partial replacement; repeated confirmation after 503; reconciler false acknowledgement; booking-state resolution failure; cleanup-only failure; manual, automatic and CRM paths.
+
+## Remaining limits
+
+- If the slot-index store is unavailable before commit, confirmation returns 503 and does not commit. Availability is sacrificed for integrity.
+- An incident may block an entire date until the next successful reconciliation.
+- F1 does not make the Postgres BookingRecord mirror durable (F2) or make CRM identity linking cross-store atomic (F4).
+- No production validation or deployment was performed.

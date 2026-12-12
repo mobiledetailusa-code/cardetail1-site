@@ -96,7 +96,7 @@ Restore the previous production deploy. This is instant and does not rebuild.
 4. **Open item:** five `all`-context secrets are still masked or shared. Planned containment is a "Phase B" credential rotation (owner); see `roadmap-handoff.md`.
 
 ## 6. Backup and recovery
-**Status (2026-12-10):** Blob tooling merged (`scripts/blob-backup.js`, PR #468) and tested with synthetic data only. **No production backup has been taken. Postgres backups are unverified.** Both are owner steps below and block CRM activation (§6.6).
+**Status (2026-12-12):** encrypted Blob and Postgres tooling is merged; production backups and isolated restore drills have been verified, and the daily/check tasks are active. Execution still depends on the owner's Windows computer and interactive login. See §6.7 for measured evidence and limitations.
 
 Never `prisma migrate dev` / `migrate reset` / `db push` against shared databases; the production migration lineage is unverified.
 
@@ -172,7 +172,7 @@ Only two billing periods are shown, so 60/90-day data is not available. Schedule
 
 **Provider backups (Starter):** automatic snapshots about every 3 h, about 7 days retained (oldest seen Dec 3), size < 1 MiB, all "Completed"; restore to a new or existing database from the Backups page. No point-in-time recovery on Starter. **Free has no backups and no PITR.**
 
-**Plan decision (2026-12-10): stay on Starter.** The owner's downgrade conditions are not all met: consumption passes (11% / 2.5%), but downgrading removes the only operational Postgres backup, and the independent dump below is not yet running against production (it needs a dedicated credential that only the owner can create). Saving if downgraded later: $10/month ($120/year).
+**Plan decision: stay on Starter.** The independent dump is operational, but the downgrade gate still requires 7 consecutive `SUMMARY COMPLETE` days plus a repeat restore drill. Until then, Starter snapshots remain an independent recovery layer. Saving if downgraded later: $10/month ($120/year).
 
 **Independent encrypted dump (`scripts/pg-backup.js`, same container as Blob backups):**
 - `dump` (env `CD1_PG_BACKUP_URL`, never an argument) → `pg_dump` custom format in memory → AES-256-GCM file, 0600, outside the repo; `verify` → decrypt + `pg_restore --list` object counts; `restore-test --target <localhost URL>` → `pg_restore` into an isolated local database only.
@@ -253,7 +253,7 @@ Retention 30 days in both folders. Copies: C: (BitLocker) + OneDrive; files are 
 
 **Pending: historical test data and financial-integrity audit (read-only, owner-approved before any cleanup).** Production Postgres holds far more rows than real business volume (e.g. BookingRecord 8,758, Booking 9,107, LedgerEntry 8,117 vs 509 Blob booking records, which themselves include test/archived records — 192 `archived_test`, 278 without status — so neither number is a count of genuine commercial bookings), consistent with past tests that wrote to production (see AGENTS.md test-isolation rules). Money sums in the drill (LedgerEntry 75,546,408 ¢; PaymentAttempt 14,395,950 ¢; Quote.approved 137,440,950 ¢) are integrity checksums, not revenue. Next: classify synthetic vs real rows and reconcile Postgres ledger/payments with Stripe and Blob bookings; no deletion without a separate approval.
 
-**Production state at closure.** Deploy `6b1b4189` (code master `755e1475`; master now `4c3c23d5`, docs/tooling only since). CRM live; rollback `6b1b3d64` (CRM gates off). Flags: CD1_AD_ATTRIBUTION_CAPTURE=on, CD1_AD_ATTRIBUTION_REPORT=on, CD1_AD_ATTRIBUTION_RETENTION_PURGE=on, CD1_AUTO_CONFIRMATION=enforce, CD1_AUTO_CONFIRM_GEOGRAPHY=enforce, CD1_CONFIRMED_CAPACITY_ENFORCEMENT=true, CD1_CRM_ASSISTED_BOOKING=true, CD1_CRM_PROPOSAL_MIN_LEAD_HOURS=2, CD1_CRM_PROPOSAL_VALIDITY_HOURS=4, CD1_DURATION_ENFORCEMENT=enforce, CD1_FLEXIBLE_ARRIVAL_START=enforce, CD1_REQUEST_CAPACITY_MODE=atomic, CD1_REQUEST_EXPIRY=shadow, CUSTOMER_TRANSACTIONAL_SMS_ENABLED=true, OWNER_STUDIO_ENABLED=false, TWILIO_ENABLED=true, TWILIO_OUTBOX_ENABLED=true, TWILIO_PRODUCTION_SENDS_ENABLED=true. Absent (= off): CD1_CRM_VERBAL_SMS_CONSENT, CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED.
+**Production state last verified 2026-12-11.** Deploy `6b1b4189` (code `755e1475`; master now `97f67109`). CRM live; rollback `6b1b3d64` has CRM gates off but the same F1 defect. Flag inventory is in `state.md`; re-verify it before containment or release.
 
 ### 6.5 Recovery prerequisites and rotation dependencies
 | Needed to recover | Where | Rotation effect |
@@ -268,7 +268,7 @@ Retention 30 days in both folders. Copies: C: (BitLocker) + OneDrive; files are 
 Order for every rotation window (Phase B, `roadmap-handoff.md`): Blob backup + `verify` → Postgres backup confirmed → new value (production scope) → release → verify (`db-health`, smoke) → revoke old value → record the new rollback target. Masked `all`-context values that need re-entry: `DATABASE_URL`, `DIRECT_URL`, `ADMIN_SESSION_SECRET`, `CUSTOMER_SESSION_SECRET`, `DRAFT_TOKEN_SECRET`. Rotation order: `DATABASE_URL`, `NETLIFY_AUTH_TOKEN`, `RESEND_API_KEY`, `STRIPE_WEBHOOK_SECRET`, admin password + session secret, `CUSTOMER_SESSION_SECRET` (low traffic), `DRAFT_TOKEN_SECRET` + `BID_SECRET`.
 
 ### 6.6 CRM: single guarded release procedure (gates OFF first) — EXECUTED 2026-12-10 (deploys `6b1b3d64` off, `6b1b4189` on)
-**Readiness (2026-12-10):** Blob recovery operational (verified backup + restore drill, daily task); Postgres = provider snapshots only (Starter, ~3-hourly, 7 days). **Remaining risk:** no independent, tested Postgres restore. CRM's only Postgres write is the existing `linkBookingToAccount`, so a provider-side loss is recoverable from Starter snapshots (≤ ~3 h data loss) but not from our own copy; owner accepts this or first completes §6.4 (paste `DIRECT_URL` at `-Setup`).
+**Readiness update 2026-12-12:** Blob and independent Postgres backups plus isolated restore drills are operational. Remaining risks are computer/login dependency, unmeasured production-scale RTO, cross-store snapshot skew and the pending historical synthetic-data audit (§6.7).
 
 **Commercial parameters — APPROVED by owner 2026-12-10 and set in production:**
 | Parameter | Proposal | How |

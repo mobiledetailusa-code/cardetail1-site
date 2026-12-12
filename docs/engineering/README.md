@@ -9,6 +9,7 @@ Repository-owned and shared by every agent and human. Rules: `/AGENTS.md`.
 | [policies-and-flags.md](policies-and-flags.md) | Approved business policies; every feature flag and its production state |
 | [runbooks.md](runbooks.md) | Local tests, CI, release, rollback, security incidents, backup/recovery |
 | [roadmap-handoff.md](roadmap-handoff.md) | Priorities and the current hand-off (start here when resuming) |
+| [review-pr-476.md](review-pr-476.md) | Exact independent-review boundary, invariants, commands and release limits for F1 |
 | [features/](features/) | One feature map per implementation ([template](features/_template.md)) |
 
 Older, detailed design documents stay where they are (`docs/availability/`, `docs/audit/`, `docs/owner-studio-*`, `docs/privacy-and-consent.md`, …). Feature maps link to them instead of copying them.
