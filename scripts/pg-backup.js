@@ -118,11 +118,34 @@ function sourceIdentity(conn) {
   return { tables, migrations };
 }
 
+/** Non-sensitive fingerprint: cluster system identifier, migration lineage, BookingRecord volume/recency. */
+function fingerprint(conn) {
+  const q = (text) => String(run('psql', ['-tA', '-c', text], undefined, conn)).trim();
+  return {
+    systemId: q('select system_identifier from pg_control_system()'),
+    lastMigration: q('select coalesce(max(migration_name), \'\') from "_prisma_migrations" where finished_at is not null'),
+    bookingRecords: Number(q('select count(*) from "BookingRecord"')),
+    latestBookingRecord: q('select coalesce(to_char(max("createdAt"), \'YYYY-MM-DD"T"HH24:MI\'), \'none\') from "BookingRecord"'),
+  };
+}
+
+/** Pin check: a schema-identical staging clone has a different cluster system identifier.
+ *  CD1_PG_EXPECT_SYSID = pinned production id; CD1_PG_REQUIRE_PIN=1 makes a missing pin an error. */
+function checkPin(systemId, env = process.env) {
+  const expected = (env.CD1_PG_EXPECT_SYSID || '').trim();
+  if (!expected) return env.CD1_PG_REQUIRE_PIN === '1' ? { ok: false, reason: 'production identity not pinned (run -PinPg after confirming the fingerprint in Prisma Studio)' } : { ok: true, pinned: false };
+  if (expected !== String(systemId)) return { ok: false, reason: `system identifier ${systemId} is not the pinned production database` };
+  return { ok: true, pinned: true };
+}
+
 function requireIdentity(conn) {
   const { tables, migrations } = sourceIdentity(conn);
   const id = checkIdentity(tables, { migrations });
   if (!id.ok) fail(`wrong database: ${id.reason}. Set the Cardetail1 production direct URL (runbooks §6.4).`, 3);
-  return { tables: tables.length, migrations };
+  const fp = fingerprint(conn);
+  const pin = checkPin(fp.systemId);
+  if (!pin.ok) fail(`wrong database: ${pin.reason}.`, 3);
+  return { tables: tables.length, migrations, pinned: pin.pinned, ...fp };
 }
 
 function passphrase() {
@@ -179,7 +202,7 @@ function cmdDump(a) {
   const archived = checkIdentity(tocTables(list));
   if (!archived.ok) fail(`dump does not hold the production schema: ${archived.reason}`, 3);
   const host = new URL(url).hostname === 'localhost' || new URL(url).hostname === '127.0.0.1' ? 'local' : 'remote';
-  const file = Core.encryptFile({ data: dump, passphrase: pass, kind: KIND, source: host, meta: { schema: 'cardetail1', tables: id.tables, migrations: id.migrations } });
+  const file = Core.encryptFile({ data: dump, passphrase: pass, kind: KIND, source: host, meta: { schema: 'cardetail1', tables: id.tables, migrations: id.migrations, systemId: id.systemId, bookingRecords: id.bookingRecords } });
   fs.writeFileSync(a.out, file, { mode: 0o600, flag: 'wx' });
   console.log(`dump ${dump.length} bytes; objects ${JSON.stringify(toc)}`);
   console.log(`wrote ${file.length} bytes, sha256 ${crypto.createHash('sha256').update(file).digest('hex')}`);
@@ -235,7 +258,8 @@ function cmdIdentity() {
   const url = process.env.CD1_PG_BACKUP_URL || '';
   if (!/^postgres(ql)?:\/\//.test(url)) fail('set CD1_PG_BACKUP_URL');
   const id = requireIdentity(pgEnv(url));
-  console.log(`identity: OK (production schema: ${id.tables} tables, ${id.migrations} migrations)`);
+  console.log(`fingerprint: systemId=${id.systemId} migrations=${id.migrations} last=${id.lastMigration} BookingRecord=${id.bookingRecords} latest=${id.latestBookingRecord}`);
+  console.log(`identity: OK (production schema: ${id.tables} tables; ${id.pinned ? 'matches pinned production system id' : 'NOT PINNED yet'})`);
 }
 
 function cmdServerVersion() {
@@ -256,4 +280,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { portableSql, isLoopbackUrl, tocSummary, tocTables, insideRepo, pgEnv, checkIdentity, identityRules, REQUIRED_TABLES };
+module.exports = { checkPin, portableSql, isLoopbackUrl, tocSummary, tocTables, insideRepo, pgEnv, checkIdentity, identityRules, REQUIRED_TABLES };

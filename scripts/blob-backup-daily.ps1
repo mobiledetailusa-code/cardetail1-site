@@ -3,7 +3,11 @@
 # Secrets (DPAPI-encrypted for this Windows user in %LOCALAPPDATA%\cd1-backup\secrets.xml; never printed):
 #   -Setup      prompts for all three: Netlify PAT, backup passphrase, Postgres direct URL.
 #   -SetPgUrl   prompts only for the Postgres direct URL and keeps the other two unchanged.
-#   -TestPg     checks the saved URL: server/client versions and the production identity guard.
+#   -TestPg     checks the saved URL: server/client versions, production schema and the pinned identity.
+#   -PinPg      prints the fingerprint (system id, last migration, BookingRecord count/latest) and pins the
+#               system id in %LOCALAPPDATA%\cd1-backup\pg-identity.txt (not secret). Confirm first that the
+#               BookingRecord count matches Prisma Studio for cardetail1/Primary. Daily PG backups refuse to
+#               run unpinned or against another system id, so a schema-identical staging clone never qualifies.
 #
 # Daily run:  -Dest <BitLocker folder> -CopyTo <second folder> [-Component All|Blob|Pg] [-Force]
 #   Each component (BLOB, PG) runs, verifies, copies and logs on its own, with bounded retries for
@@ -18,6 +22,7 @@ param(
   [switch]$Setup,
   [switch]$SetPgUrl,
   [switch]$TestPg,
+  [switch]$PinPg,
   [switch]$Check,
   [switch]$Force,
   [ValidateSet('All', 'Blob', 'Pg')][string]$Component = 'All',
@@ -33,6 +38,8 @@ $secretFile = Join-Path $secretDir 'secrets.xml'
 $repo = Split-Path -Parent $PSScriptRoot
 $site = 'd7e5f77c-1f0b-4209-a9df-3d6aae380dd0'
 $log = Join-Path $Dest 'backup.log'
+$pinFile = Join-Path $secretDir 'pg-identity.txt'
+function Set-PinEnv { if (Test-Path $pinFile) { $env:CD1_PG_EXPECT_SYSID = (Get-Content $pinFile -Raw).Trim() } }
 
 function Send-Alert([string]$text) {
   try { (New-Object -ComObject WScript.Shell).Popup($text, 0, 'Cardetail1 backup', 48) | Out-Null } catch { }
@@ -102,8 +109,9 @@ function Get-LastError($r) {
   Clean $line
 }
 
-if ($TestPg) {
+if ($TestPg -or $PinPg) {
   $env:CD1_PG_BACKUP_URL = Get-Plain $sec.PgUrl
+  if ($TestPg) { Set-PinEnv }
   Push-Location $repo
   try {
     if (-not $env:CD1_PG_BACKUP_URL) { Write-Output 'no Postgres URL saved; run -SetPgUrl'; exit 2 }
@@ -111,8 +119,15 @@ if ($TestPg) {
     if ($v.code -ne 0) { Write-Output "FAIL: $(Get-LastError $v)"; exit $v.code }
     $i = Invoke-Node @('scripts/pg-backup.js', 'identity')
     if ($i.code -ne 0) { Write-Output "FAIL: $(Get-LastError $i)"; exit $i.code }
-    Write-Output 'TestPg: OK (production database, compatible client)'; exit 0
-  } finally { Pop-Location; Remove-Item Env:CD1_PG_BACKUP_URL -ErrorAction SilentlyContinue }
+    if ($PinPg) {
+      $sys = ([regex]::Match($i.out, 'systemId=(\d+)')).Groups[1].Value
+      if (-not $sys) { Write-Output 'FAIL: no system id'; exit 2 }
+      Set-Content -Path $pinFile -Value $sys
+      Write-Output "PinPg: pinned system id $sys (compare the fingerprint above with Prisma Studio for cardetail1/Primary)"; exit 0
+    }
+    if (-not (Test-Path $pinFile)) { Write-Output 'TestPg: schema OK but identity NOT PINNED; run -PinPg after checking the fingerprint'; exit 3 }
+    Write-Output 'TestPg: OK (pinned production database, compatible client)'; exit 0
+  } finally { Pop-Location; Remove-Item Env:CD1_PG_BACKUP_URL, Env:CD1_PG_EXPECT_SYSID -ErrorAction SilentlyContinue }
 }
 
 # Runs one component with bounded retries. Exit 2 (configuration) and 3 (wrong database) are never retried.
@@ -163,6 +178,7 @@ try {
     elseif (-not $Force -and $last -and $last -ge $today) { $state.PG = 'OK(today)' }
     else {
       $env:CD1_PG_BACKUP_URL = $pgUrl
+      $env:CD1_PG_REQUIRE_PIN = '1'; Set-PinEnv
       $res = Invoke-Component 'PG' {
         $out = Join-Path $Dest ('pg-{0:yyyy-MM-dd-HHmmss}.cd1pg' -f (Get-Date))
         $r = Invoke-Node @('scripts/pg-backup.js', 'dump', '--out', "`"$out`"")
@@ -171,7 +187,7 @@ try {
         if ($r.code -ne 0) { return @{ ok = $false; code = $r.code; msg = "verify: $(Get-LastError $r)" } }
         @{ ok = $true; file = $out }
       }
-      Remove-Item Env:CD1_PG_BACKUP_URL -ErrorAction SilentlyContinue
+      Remove-Item Env:CD1_PG_BACKUP_URL, Env:CD1_PG_REQUIRE_PIN, Env:CD1_PG_EXPECT_SYSID -ErrorAction SilentlyContinue
       if ($res.ok) { Copy-Out $res.file; Write-Log "PG OK $(Split-Path $res.file -Leaf)"; $state.PG = 'OK' }
       else { Write-Log "PG FAIL $($res.msg)"; $state.PG = 'FAIL' }
     }

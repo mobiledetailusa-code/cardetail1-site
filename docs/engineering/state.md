@@ -29,6 +29,9 @@ None. CRM (#465+#466) released 2026-12-10.
 | Postgres test restore + lineage | **not done** (owner, §6.4) |
 
 
+## Status check 2026-12-11
+Production still deploy `6b1b4189` (master `755e1475` code; CRM active, verbal SMS gates OFF). Home 200, `db-health` configured+reachable, `crm-proposal` invalid link → `invalid_link`. No release since.
+
 ## CRM release verification (2026-12-10)
 - Pre-release: fresh Blob backup `blobs-2026-12-10-1802.cd1bak` verify OK + 2 copies; Prisma snapshot 16:15 Completed.
 - #466 retargeted to master, 31 files, CI 6/6 on `f99c4163`, squash-merged pinned → `755e1475` (tree identical to tested head).

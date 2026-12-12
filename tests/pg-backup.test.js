@@ -72,3 +72,11 @@ test('pg header meta is optional (older backups stay readable)', () => {
   assert.equal(withMeta.header.meta.tables, 36);
   assert.equal(Core.decryptFile(Core.encryptFile({ data, passphrase: PASS, kind: 'pg_dump' }), PASS, 'pg_dump').header.meta, undefined);
 });
+
+test('pin check: a staging clone with another system identifier is rejected', () => {
+  const { checkPin } = require('../scripts/pg-backup');
+  assert.deepEqual(checkPin('111', {}), { ok: true, pinned: false });
+  assert.match(checkPin('111', { CD1_PG_REQUIRE_PIN: '1' }).reason, /not pinned/);
+  assert.equal(checkPin('111', { CD1_PG_EXPECT_SYSID: '111', CD1_PG_REQUIRE_PIN: '1' }).ok, true);
+  assert.match(checkPin('222', { CD1_PG_EXPECT_SYSID: '111' }).reason, /not the pinned production database/);
+});
