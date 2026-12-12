@@ -24,10 +24,13 @@ None. CRM (#465+#466) released 2026-12-10.
 | Production Blob backup | **taken + verified 2026-12-10** (`blobs-2026-12-10-1639.cd1bak`, sha256 `8386e56e…1989300`, 37 stores / **24,978 keys** (= sum of per-store counts and of restored keys; a "25,031" in one chat report was an arithmetic error, not data) / 5.56 MB, read window 21:39–22:30Z). Isolated in-memory restore: 24,978/24,978 byte-identical, 0 mismatches; `cd1-bookings` 509 records. Copies: `%USERPROFILE%\cd1-backups` (C: BitLocker) + `%OneDrive%\cd1-backups` |
 | Scheduled backups | **active**: Task Scheduler `cd1-backup-daily` 03:00 and `cd1-backup-check` 09:00 (alert if no verified backup in 26 h), runner `C:\Projects\Cardetail1\worktrees\backup-runner` (detached master `cb52fbcf`, own `npm ci`). Secrets DPAPI in `%LOCALAPPDATA%\cd1-backup\secrets.xml` (Netlify PAT + passphrase; **no Postgres URL**). Passphrase also in the owner password manager |
 | Postgres backups (Prisma Console) | **verified 2026-12-10**: Starter $10/mo, snapshots ~3-hourly, 7 days, restore to new DB; no PITR. Kept Starter (downgrade blocked: Free has no backups and the independent dump is not yet running on production) |
-| Independent Postgres dump | merged (#469, master `cb52fbcf`); connection via PG* env only; synthetic drill OK (PG 16.14 client). **Not running on production: the owner skipped the Postgres URL at `-Setup`.** Unblock: re-run `-Setup` and paste the existing `DIRECT_URL` (§6.4), then `server-version`, first dump, local restore-test. Earlier finding: needs a dedicated connection string; Console "Create connection string" is disabled (10 strings, limit) and no string is provably unused (prod `DATABASE_URL` = `cursor-cardetail1-local`; `DIRECT_URL` key unidentifiable) — revocation stopped 2026-12-10; inventory in runbooks §6.4 |
+| Independent Postgres dump | **NOT protecting production yet.** 2026-12-11: the saved URL pointed to an empty template DB (Post/User); guards added (identity check, independent BLOB/PG status, retries; runbooks §6.4a). Production DB = Prisma project cardetail1 / Primary, PG 17.2, client 17.12 installed. Waiting for owner `-SetPgUrl` with the cardetail1/Primary direct URL, then `-TestPg`, PG backup and restore drill. Prisma Starter retained. |
 | Prisma usage | Nov 22.4K ops (11% of Free 200K), 0.05 GiB (2.5% of 2 GB); Dec 1–10 7.2K |
 | Postgres test restore + lineage | **not done** (owner, §6.4) |
 
+
+## Status check 2026-12-11
+Production still deploy `6b1b4189` (master `755e1475` code; CRM active, verbal SMS gates OFF). Home 200, `db-health` configured+reachable, `crm-proposal` invalid link → `invalid_link`. No release since.
 
 ## CRM release verification (2026-12-10)
 - Pre-release: fresh Blob backup `blobs-2026-12-10-1802.cd1bak` verify OK + 2 copies; Prisma snapshot 16:15 Completed.

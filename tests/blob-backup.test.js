@@ -209,3 +209,23 @@ test('CLI guards: output inside repo refused; production restore refused without
   assert.equal(e2.status, 2); assert.match(e2.stderr, /outside the repository/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('bounded retry: transient network errors are retried, others are not', async () => {
+  const sleeps = [];
+  const sleep = async (ms) => { sleeps.push(ms); };
+  let n = 0;
+  const ok = await Core.withRetry(async () => { n += 1; if (n < 3) throw new TypeError('fetch failed'); return 'done'; }, { sleep });
+  assert.equal(ok, 'done'); assert.deepEqual(sleeps, [1000, 4000]);
+  await assert.rejects(Core.withRetry(async () => { throw new TypeError('fetch failed'); }, { sleep, attempts: 2 }), /fetch failed/);
+  let m = 0;
+  await assert.rejects(Core.withRetry(async () => { m += 1; throw new Error('decryption failed'); }, { sleep }), /decryption failed/);
+  assert.equal(m, 1);
+  assert.equal(Core.isTransient(Object.assign(new Error('x'), { cause: { code: 'ECONNRESET' } })), true);
+});
+
+test('collect survives a transient failure on get', async () => {
+  let fails = 1;
+  const store = { list: async function* () { yield { blobs: [{ key: 'a' }] }; }, getWithMetadata: async () => { if (fails-- > 0) throw new TypeError('fetch failed'); return { data: Buffer.from('v'), metadata: {} }; } };
+  const { manifest } = await Core.collect({ storeFor: () => store, stores: ['s'], retry: (fn) => Core.withRetry(fn, { sleep: async () => {} }) });
+  assert.equal(manifest.stores.s.keys, 1);
+});
