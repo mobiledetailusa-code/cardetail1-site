@@ -1,26 +1,14 @@
 # Roadmap and current hand-off
 
-_Updated 2026-12-10. Start here when resuming (any agent)._
+_Updated 2026-12-11. Start here when resuming (any agent)._
 
 ## Priorities (finish in order; no new major features before 1–3 are done)
-1. **Recovery readiness** — blocks every activation below. Tooling merged (#468, synthetic drill 9/9). Remaining, owner-only (`runbooks.md` §6):
-   - first production Blob backup + `verify` (§6.1);
-   - confirm Prisma Postgres backups (§6.4 step 1);
-   - Blobs: DONE 2026-12-10 (first production backup verified, restore drill 0 mismatches, daily 03:00 + 09:00 check scheduled, 2 encrypted copies).
-  - Postgres: independent encrypted dump WORKING (2026-12-11; identity pinned; restore drill identical counts/sums, runbooks §6.4a). Codex next: from 2026-12-12 check `backup.log` daily for `SUMMARY COMPLETE`; after 7 consecutive days + one more restore drill, re-evaluate Prisma downgrade (§6.4). Commands: `blob-backup-daily.ps1 -TestPg`, `-Component Pg`, `pg-backup.js restore-test`.
-   - then re-evaluate the Prisma downgrade to Free (§6.4 criteria; saves $10/month). **Status 2026-12-10: Starter retained** — blocker: no independent Postgres backup running.
-2. **CRM LIVE 2026-12-10** (master `755e1475`, deploy `6b1b4189`, rollback `6b1b3d64`). Approved: validity 4 h, expire ≥ 2 h before appointment, direct assisted booking first, immediate owner confirmation under existing capacity guards, operational notifications only with valid consent. Verbal SMS gates OFF. Next for Codex: (a) owner logs in and checks Owner Studio → More → Leads & follow-ups; (b) watch `request-expiry-sweep` closing expired proposals; (c) do not enable `CD1_CRM_VERBAL_SMS_CONSENT` / `CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED` until A2P campaign verified; (d) independent Postgres dump still pending owner `DIRECT_URL` (§6.4). Rollback: `netlify env:unset CD1_CRM_ASSISTED_BOOKING --context production` + republish per §3, or `restoreSiteDeploy` to `6b1b3d64`.
-   - Owner reviews both PRs.
-   - Merge them together.
-   - Run CI 6/6 on the final head.
-   - Release per `runbooks.md` §3.
-   - Expect no behaviour change while `CD1_CRM_ASSISTED_BOOKING` is absent.
-3. **CRM activation** (after 1 and 2, owner-approved):
-   - approve proposal validity (24 h / 2 h);
-   - set `CD1_CRM_ASSISTED_BOOKING=true` in production;
-   - smoke-test with a synthetic lead only, then cancel it.
-
-   Verbal SMS consent stays off until the A2P campaign update is approved (`docs/crm-verbal-sms-consent.md`).
+1. **Recovery: monitoring phase** (implementation closed 2026-12-11; runbooks §6.7). Blob + Postgres backups verified and restored; daily tasks active.
+   - Every day: check `backup.log` for `SUMMARY COMPLETE`; on `PARTIAL`, rerun only the failed component (§6.7).
+   - After 7 consecutive complete days (from 2026-12-12) **and** one repeat Postgres restore drill: re-evaluate Prisma Starter → Free (§6.4). Until then keep Starter.
+   - RPO/RTO are unmeasured targets (§6.7 limitations).
+2. **CRM: live, monitor** — deploy `6b1b4189` (rollback `6b1b3d64`), `CD1_CRM_ASSISTED_BOOKING=true`, validity 4 h, lead 2 h, owner view verified. Verbal SMS gates stay OFF until the A2P campaign update is approved (`docs/crm-verbal-sms-consent.md`).
+3. **Historical test-data + financial-integrity audit** (read-only first; owner approval before any cleanup) — §6.7 "Pending".
 4. **Credential rotation Phase B** (owner): rotate the five remaining `all`-context secrets, keeping production-only scope.
 5. **Then, backlog** (needs owner decision before starting):
    - service-duration approval (rev 3);
