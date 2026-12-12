@@ -1,6 +1,6 @@
 # Current state
 
-_Last verified: 2026-12-10. Re-verify with the commands at the end before acting._
+_Last verified: 2026-12-11 (master `4c3c23d5`, production `6b1b4189`). Re-verify with the commands at the end before acting._
 
 ## Production
 | Item | Value |
@@ -22,12 +22,15 @@ None. CRM (#465+#466) released 2026-12-10.
 |---|---|
 | Blob backup tool | merged (#468, 2026-12-10; `git log --grep '#468'`); synthetic restore drill 9/9; daily script + policy in runbooks §6.1a (proposed: RPO 24 h, RTO 4 h, retention 30 d) |
 | Production Blob backup | **taken + verified 2026-12-10** (`blobs-2026-12-10-1639.cd1bak`, sha256 `8386e56e…1989300`, 37 stores / **24,978 keys** (= sum of per-store counts and of restored keys; a "25,031" in one chat report was an arithmetic error, not data) / 5.56 MB, read window 21:39–22:30Z). Isolated in-memory restore: 24,978/24,978 byte-identical, 0 mismatches; `cd1-bookings` 509 records. Copies: `%USERPROFILE%\cd1-backups` (C: BitLocker) + `%OneDrive%\cd1-backups` |
-| Scheduled backups | **active**: Task Scheduler `cd1-backup-daily` 03:00 and `cd1-backup-check` 09:00 (alert if no verified backup in 26 h), runner `C:\Projects\Cardetail1\worktrees\backup-runner` (detached master `cb52fbcf`, own `npm ci`). Secrets DPAPI in `%LOCALAPPDATA%\cd1-backup\secrets.xml` (Netlify PAT + passphrase; **no Postgres URL**). Passphrase also in the owner password manager |
+| Scheduled backups | **active**: `cd1-backup-daily` 03:00 (BLOB + PG independent), `cd1-backup-check` 09:00 (alerts unless both < 26 h); runner `worktrees\backup-runner` at master `4c3c23d5`; 30-day retention; copies C: (BitLocker) + OneDrive. Details §6.7 |
 | Postgres backups (Prisma Console) | **verified 2026-12-10**: Starter $10/mo, snapshots ~3-hourly, 7 days, restore to new DB; no PITR. Kept Starter (downgrade blocked: Free has no backups and the independent dump is not yet running on production) |
 | Independent Postgres dump | **WORKING 2026-12-11**: production identity pinned (system id `7663705647851110431`, BookingRecord 8,758 = Studio), first dump verified and restored into an isolated local DB with identical counts and money sums (runbooks §6.4a). Daily PG runs from 2026-12-12 03:00. Prisma Starter retained until 7 consecutive `SUMMARY COMPLETE` days + restore passed. |
 | Prisma usage | Nov 22.4K ops (11% of Free 200K), 0.05 GiB (2.5% of 2 GB); Dec 1–10 7.2K |
-| Postgres test restore + lineage | **not done** (owner, §6.4) |
+| Postgres test restore | **PASSED 2026-12-11** (isolated local DB, identical counts/sums; runbooks §6.4a). Lineage/test-data audit pending (§6.7) |
 
+
+## Production flags (2026-12-11, production context)
+CD1_AD_ATTRIBUTION_CAPTURE=on, CD1_AD_ATTRIBUTION_REPORT=on, CD1_AD_ATTRIBUTION_RETENTION_PURGE=on, CD1_AUTO_CONFIRMATION=enforce, CD1_AUTO_CONFIRM_GEOGRAPHY=enforce, CD1_CONFIRMED_CAPACITY_ENFORCEMENT=true, CD1_CRM_ASSISTED_BOOKING=true, CD1_CRM_PROPOSAL_MIN_LEAD_HOURS=2, CD1_CRM_PROPOSAL_VALIDITY_HOURS=4, CD1_DURATION_ENFORCEMENT=enforce, CD1_FLEXIBLE_ARRIVAL_START=enforce, CD1_REQUEST_CAPACITY_MODE=atomic, CD1_REQUEST_EXPIRY=shadow, CUSTOMER_TRANSACTIONAL_SMS_ENABLED=true, OWNER_STUDIO_ENABLED=false, TWILIO_ENABLED=true, TWILIO_OUTBOX_ENABLED=true, TWILIO_PRODUCTION_SENDS_ENABLED=true. Absent (= off): CD1_CRM_VERBAL_SMS_CONSENT, CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED.
 
 ## Status check 2026-12-11
 Production still deploy `6b1b4189` (master `755e1475` code; CRM active, verbal SMS gates OFF). Home 200, `db-health` configured+reachable, `crm-proposal` invalid link → `invalid_link`. No release since.

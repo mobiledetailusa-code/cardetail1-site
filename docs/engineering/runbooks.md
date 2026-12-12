@@ -140,7 +140,7 @@ Register-ScheduledTask -TaskName 'cd1-backup-daily' -Action $a -Trigger (New-Sch
 $c = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -File $r\scripts\blob-backup-daily.ps1 -Check -Dest $env:USERPROFILE\cd1-backups"
 Register-ScheduledTask -TaskName 'cd1-backup-check' -Action $c -Trigger (New-ScheduledTaskTrigger -Daily -At 9am) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
 ```
-Alerts: a failed run and the 09:00 check (no verified Blob backup in 26 h) both pop up a Windows alert; every run appends one line (file names + OK/FAIL, no secrets) to `cd1-backups\backup.log`. The PC must be on; StartWhenAvailable catches up after boot. Update the runner with `git -C $r fetch; git -C $r checkout --detach origin/master` after merges that touch `scripts/`.
+Alerts: a failed or partial run and the 09:00 check (BLOB and PG must both be verified < 26 h) pop up a Windows alert; log format and current state in §6.7. The PC must be on; StartWhenAvailable catches up after boot. Update the runner with `git -C $r fetch; git -C $r checkout --detach origin/master` after merges that touch `scripts/`.
 
 ### 6.2 Restore drill (synthetic — done 2026-12-10)
 `node --require ./tests/support/test-isolation.cjs --test tests/blob-backup.test.js` → 7/7: byte-identical round trip with metadata, dry run writes nothing, `missing-only` never overwrites, `overwrite`, `-drill` rename, wrong passphrase / tampered body / tampered header rejected, corrupted value detected, ephemeral refused, production guards. No network, no credentials.
@@ -228,6 +228,32 @@ Where to find it: an existing direct string of cardetail1/Primary (password mana
 **Prisma Starter stays** until: a production `PG OK` file passed restore-test, and ≥ 7 consecutive daily `SUMMARY COMPLETE` lines exist. Then re-evaluate §6.4 downgrade criteria.
 
 **Passphrase note:** backups up to 2026-12-10 18:02 use the original passphrase; later files use the passphrase saved at the 2026-12-10 evening `-Setup`. Both must be in the password manager (owner).
+
+### 6.7 Recovery phase closure (2026-12-11) — current state, limits, next checks
+**Verified results.** Blobs: production export 2026-12-10 (37 stores, 24,978 keys) restored in memory byte-identical (0 mismatches); daily runs since. Postgres: production dump 2026-12-11 (`pg-2026-12-11-203058.cd1pg`, 2,831,787 B) restored into an isolated local PostgreSQL with identical table count (37), row counts and money sums (§6.4a). Both components logged `SUMMARY COMPLETE` on 2026-12-11.
+
+**Schedule, retention, copies.** Windows Task Scheduler on the owner's PC, user session, StartWhenAvailable, 3 h limit:
+| Task | When | Command (runner `C:\Projects\Cardetail1\worktrees\backup-runner`, detached master) |
+|---|---|---|
+| `cd1-backup-daily` | 03:00 | `blob-backup-daily.ps1 -Dest %USERPROFILE%\cd1-backups -CopyTo %OneDrive%\cd1-backups` (BLOB + PG, independent, 3 attempts each) |
+| `cd1-backup-check` | 09:00 | `blob-backup-daily.ps1 -Check -Dest %USERPROFILE%\cd1-backups` (alert unless BLOB **and** PG verified < 26 h) |
+Retention 30 days in both folders. Copies: C: (BitLocker) + OneDrive; files are AES-256-GCM encrypted before they are written. Log: `%USERPROFILE%\cd1-backups\backup.log` (`BLOB/PG OK|FAIL|MISSING`, `SUMMARY COMPLETE|PARTIAL`). After any merge touching `scripts/`: `git -C <runner> fetch; git -C <runner> checkout --detach origin/master`.
+
+**Daily verification (Codex/owner).** `Get-Content $env:USERPROFILE\cd1-backups\backup.log -Tail 6` → expect one `SUMMARY COMPLETE` per day. `PARTIAL` = read the `BLOB FAIL`/`PG FAIL` line; retry only the failed side with `-Component Blob` or `-Component Pg`.
+
+**Prisma downgrade gate (Starter stays until all hold):** (1) ≥ 7 consecutive daily `SUMMARY COMPLETE` lines (first counted day 2026-12-12); (2) one more Postgres restore drill on a file from that streak (§6.4a commands), with source-vs-restored counts and sums identical; (3) the §6.4 downgrade criteria re-checked. Free plan has no provider snapshots, so after a downgrade the independent dump is the only Postgres backup.
+
+**Identity verification and its limits.** Accepted only if: production schema (required tables, ≥ 20 tables, migrations) **and** cluster `system_identifier` = pinned `7663705647851110431` (`%LOCALAPPDATA%\cd1-backup\pg-identity.txt`). Limits: a physical copy of the cluster (e.g. a provider-side restore/branch created from the same cluster) can carry the same system identifier; Prisma may also change it after a provider migration or restore. Mitigation: the pin was set only after the fingerprint matched Prisma Studio for cardetail1/Primary (BookingRecord 8,758); if `-TestPg` ever fails on the identifier, re-check the fingerprint in Studio and re-pin with `-PinPg` only when it matches production.
+
+**Recovery commands.** Blobs: §6.3 (`blob-backup.js verify` → `restore` dry run → `--apply` with `CD1_RESTORE_PRODUCTION_APPROVED`). Postgres: provider snapshot restore in Prisma Console (§6.4, ≤ ~3 h loss, 7 days) or the independent dump: `pg-backup.js verify --in <file>`, drill with `restore-test`; a restore **into production** is not scripted — it needs an owner-approved plan (new database + pg_restore + switch DATABASE_URL/DIRECT_URL), never an overwrite of the live database.
+
+**Credential dependencies (backup runner, DPAPI `%LOCALAPPDATA%\cd1-backup\secrets.xml`).** Netlify PAT (Blob export), backup passphrase (all files), Postgres direct URL (one of the existing cardetail1/Primary connection strings; the one in `repository\cardetail1-stage2b\.env` `DIRECT_URL` passed identity). **During any future rotation:** if the Netlify PAT or that Prisma string is revoked/rotated, update the runner the same day (`-Setup` for the PAT, `-SetPgUrl` + `-TestPg` for Postgres) or the next run logs `FAIL` and the 09:00 check alerts. Never revoke a Prisma string without checking whether it is the runner's. Passphrase: files up to 2026-12-10 18:02 use the original passphrase, later files the current one; both must be in the owner's password manager; changing it again does not re-encrypt old files.
+
+**Actual limitations / unverified targets.** RPO 24 h and RTO 4 h are **targets, not measured**: no full restore into a production-like environment has been timed. Blob export takes ~50 min and is not a point-in-time snapshot (cross-store skew up to the read window). Backups run only when the owner's PC is on and logged in. Independent copies live in one Microsoft account (OneDrive) plus the same PC. Blob/Postgres backups are taken minutes apart, not together.
+
+**Pending: historical test data and financial-integrity audit (read-only, owner-approved before any cleanup).** Production Postgres holds far more rows than real business volume (e.g. BookingRecord 8,758, Booking 9,107, LedgerEntry 8,117 vs 509 Blob booking records, which themselves include test/archived records — 192 `archived_test`, 278 without status — so neither number is a count of genuine commercial bookings), consistent with past tests that wrote to production (see AGENTS.md test-isolation rules). Money sums in the drill (LedgerEntry 75,546,408 ¢; PaymentAttempt 14,395,950 ¢; Quote.approved 137,440,950 ¢) are integrity checksums, not revenue. Next: classify synthetic vs real rows and reconcile Postgres ledger/payments with Stripe and Blob bookings; no deletion without a separate approval.
+
+**Production state at closure.** Deploy `6b1b4189` (code master `755e1475`; master now `4c3c23d5`, docs/tooling only since). CRM live; rollback `6b1b3d64` (CRM gates off). Flags: CD1_AD_ATTRIBUTION_CAPTURE=on, CD1_AD_ATTRIBUTION_REPORT=on, CD1_AD_ATTRIBUTION_RETENTION_PURGE=on, CD1_AUTO_CONFIRMATION=enforce, CD1_AUTO_CONFIRM_GEOGRAPHY=enforce, CD1_CONFIRMED_CAPACITY_ENFORCEMENT=true, CD1_CRM_ASSISTED_BOOKING=true, CD1_CRM_PROPOSAL_MIN_LEAD_HOURS=2, CD1_CRM_PROPOSAL_VALIDITY_HOURS=4, CD1_DURATION_ENFORCEMENT=enforce, CD1_FLEXIBLE_ARRIVAL_START=enforce, CD1_REQUEST_CAPACITY_MODE=atomic, CD1_REQUEST_EXPIRY=shadow, CUSTOMER_TRANSACTIONAL_SMS_ENABLED=true, OWNER_STUDIO_ENABLED=false, TWILIO_ENABLED=true, TWILIO_OUTBOX_ENABLED=true, TWILIO_PRODUCTION_SENDS_ENABLED=true. Absent (= off): CD1_CRM_VERBAL_SMS_CONSENT, CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED.
 
 ### 6.5 Recovery prerequisites and rotation dependencies
 | Needed to recover | Where | Rotation effect |
