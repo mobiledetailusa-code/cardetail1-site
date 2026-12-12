@@ -13,6 +13,7 @@ const {
   indexedOccupancyForDates,
   syncSlotIndex,
   setSlotIndexStoreOverride,
+  setSlotIndexSyncLockFactory,
 } = slotIndex;
 const { isActiveBookingForSlotLock, DRAFT_SLOT_HOLD_MS } = require('../netlify/lib/booking-schedule');
 
@@ -38,6 +39,43 @@ function fakeIndexStore(keys = []) {
     },
     setJSON(key) { this.writes += 1; store.add(key); return Promise.resolve({ modified: true }); },
     delete(key) { this.deletes += 1; store.delete(key); return Promise.resolve(); },
+  };
+}
+
+/** CAS-capable Blobs double for cross-instance generation ordering. */
+function casIndexStore(keys = []) {
+  const data = new Map(keys.map((key) => [key, { value: JSON.stringify(1), etag: `e-${key}` }]));
+  let seq = 0;
+  return {
+    failSlotWrites: false,
+    keys: () => [...data.keys()],
+    slotKeys: () => [...data.keys()].filter((key) => !!parseSlotIndexKey(key)),
+    list({ prefix = '', paginate } = {}) {
+      const blobs = [...data.keys()].filter((key) => key.startsWith(prefix)).sort().map((key) => ({ key }));
+      if (paginate) return (async function* pages() { yield { blobs }; })();
+      return Promise.resolve({ blobs });
+    },
+    async get(key, opts = {}) {
+      const row = data.get(key);
+      if (!row) return null;
+      return opts.type === 'json' ? JSON.parse(row.value) : row.value;
+    },
+    async getWithMetadata(key, opts = {}) {
+      const row = data.get(key);
+      if (!row) return { data: null, etag: null };
+      return { data: opts.type === 'json' ? JSON.parse(row.value) : row.value, etag: row.etag };
+    },
+    async setJSON(key, value, opts = {}) {
+      if (this.failSlotWrites && parseSlotIndexKey(key)) throw new Error('target_write_failed');
+      const current = data.get(key);
+      if (opts.onlyIfNew && current) return { modified: false };
+      if (opts.onlyIfMatch && (!current || current.etag !== opts.onlyIfMatch)) return { modified: false };
+      seq += 1;
+      const etag = `e${seq}`;
+      data.set(key, { value: JSON.stringify(value), etag });
+      return { modified: true, etag };
+    },
+    async delete(key) { data.delete(key); },
   };
 }
 
@@ -67,11 +105,13 @@ function submittedBooking(overrides = {}) {
 beforeEach(() => {
   process.env.SLOT_INDEX_READS = '1';
   setSlotIndexStoreOverride(null);
+  setSlotIndexSyncLockFactory(null);
 });
 
 afterEach(() => {
   delete process.env.SLOT_INDEX_READS;
   setSlotIndexStoreOverride(null);
+  setSlotIndexSyncLockFactory(null);
 });
 
 describe('slot index keys', () => {
@@ -288,7 +328,8 @@ describe('keeping the index in sync', () => {
     });
     const result = await syncSlotIndex(draftBooking());
     assert.equal(result.ok, false);
-    assert.match(result.error, /blobs down/);
+    assert.equal(result.error, 'partial_reservation_retained');
+    assert.match(result.message, /blobs down/);
   });
 
   it('logs a ref, never the raw booking id, when the store fails', async () => {
@@ -313,7 +354,7 @@ describe('keeping the index in sync', () => {
     assert.match(logged, /bookingRef/);
   });
 
-  it('rolls back every day when a multi-day continuation write fails', async () => {
+  it('retains partial new occupancy and never deletes prior occupancy when a multi-day write fails', async () => {
     const store = fakeIndexStore([]);
     const original = store.setJSON.bind(store);
     let attempts = 0;
@@ -334,8 +375,89 @@ describe('keeping the index in sync', () => {
       },
     }));
     assert.equal(result.ok, false);
-    assert.equal(result.error, 'partial_reservation_rejected');
-    assert.deepEqual(store.keys(), []);
+    assert.equal(result.error, 'partial_reservation_retained');
+    assert.equal(store.keys().length, 1, 'the successful first write remains fail-closed');
+    assert.match(store.keys()[0], /2026-10-05/);
+  });
+
+  it('write-first replacement preserves the complete old span when the new target write fails', async () => {
+    const store = casIndexStore([]);
+    setSlotIndexStoreOverride(store);
+    const before = submittedBooking({ bookingVersion: 1, updatedAt: '2026-09-01T12:00:00.000Z' });
+    assert.equal((await syncSlotIndex(before)).ok, true);
+    const oldKeys = store.slotKeys();
+    store.failSlotWrites = true;
+    const after = { ...before, bookingVersion: 2, updatedAt: '2026-09-01T12:01:00.000Z', preferredTime: '12:00 PM' };
+    const failed = await syncSlotIndex(after, { previous: before });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error, 'partial_reservation_retained');
+    assert.deepEqual(store.slotKeys(), oldKeys, 'no old occupancy is deleted before the full target exists');
+    store.failSlotWrites = false;
+    const retry = await syncSlotIndex(after, { previous: before });
+    assert.equal(retry.ok, true);
+    assert.deepEqual(store.slotKeys(), [`${DATE}/12:00 PM/booked/0/CD1-BOOKED1`]);
+  });
+
+  it('a stale cross-instance generation cannot replace newer occupancy', async () => {
+    const store = casIndexStore([]);
+    setSlotIndexStoreOverride(store);
+    const old = submittedBooking({ bookingVersion: 1, updatedAt: '2026-09-01T12:00:00.000Z' });
+    const newest = { ...old, bookingVersion: 3, updatedAt: '2026-09-01T12:03:00.000Z', preferredTime: '2:00 PM' };
+    const stale = { ...old, bookingVersion: 2, updatedAt: '2026-09-01T12:02:00.000Z', preferredTime: '12:00 PM' };
+    assert.equal((await syncSlotIndex(newest, { previous: old })).ok, true);
+    const result = await syncSlotIndex(stale, { previous: old });
+    assert.equal(result.ok, true);
+    assert.equal(result.skipped, 'stale_generation');
+    assert.deepEqual(store.slotKeys(), [`${DATE}/2:00 PM/booked/0/CD1-BOOKED1`]);
+  });
+
+  it('serializes cross-instance replacement through the booking advisory lock', async () => {
+    const store = casIndexStore([]);
+    setSlotIndexStoreOverride(store);
+    let tail = Promise.resolve();
+    let active = 0;
+    let maxActive = 0;
+    const keys = [];
+    setSlotIndexSyncLockFactory(() => ({
+      async withLock(lockKeys, work) {
+        keys.push(lockKeys);
+        const prior = tail;
+        let release;
+        tail = new Promise((resolve) => { release = resolve; });
+        await prior;
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        try { return await work(); }
+        finally { active -= 1; release(); }
+      },
+    }));
+    const old = submittedBooking({ bookingVersion: 1, updatedAt: '2026-09-01T12:00:00.000Z' });
+    const newer = { ...old, bookingVersion: 2, updatedAt: '2026-09-01T12:01:00.000Z', preferredTime: '2:00 PM' };
+    const [oldResult, newResult] = await Promise.all([
+      syncSlotIndex(old),
+      syncSlotIndex(newer, { previous: old }),
+    ]);
+    assert.equal(oldResult.ok, true);
+    assert.equal(newResult.ok, true);
+    assert.equal(maxActive, 1, 'write/verify/cleanup must not overlap across instances');
+    assert.deepEqual(keys, [['slot-index:CD1-BOOKED1'], ['slot-index:CD1-BOOKED1']]);
+    assert.deepEqual(store.slotKeys(), [`${DATE}/2:00 PM/booked/0/CD1-BOOKED1`]);
+  });
+
+  it('fails before mutation when the production booking lock is unavailable', async () => {
+    const store = casIndexStore([]);
+    setSlotIndexStoreOverride(store);
+    setSlotIndexSyncLockFactory(() => ({
+      async withLock() {
+        const err = new Error('capacity_lock_unavailable');
+        err.code = 'capacity_lock_unavailable';
+        throw err;
+      },
+    }));
+    const result = await syncSlotIndex(submittedBooking({ bookingVersion: 1 }));
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'capacity_lock_unavailable');
+    assert.deepEqual(store.slotKeys(), []);
   });
 
   it('rejects a record with no id instead of writing a bad key', async () => {

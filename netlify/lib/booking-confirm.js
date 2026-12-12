@@ -294,12 +294,14 @@ async function confirmAppointment({
       confirmed: false,
       error: transition.error || 'confirm_failed',
       statusCode: transition.statusCode || 409,
-      ...(transition.occupancyRepairNeeded ? { occupancyRepairNeeded: true, committed: true } : {}),
+      ...(transition.occupancyRepairNeeded ? { occupancyRepairNeeded: true } : {}),
+      ...(Object.prototype.hasOwnProperty.call(transition, 'committed') ? { committed: transition.committed } : {}),
+      ...(Object.prototype.hasOwnProperty.call(transition, 'incidentRecorded') ? { incidentRecorded: transition.incidentRecorded } : {}),
       ...(transition.userMessage ? { userMessage: transition.userMessage } : {}),
     };
   }
   let booking = transition.booking;
-  const attempt = !!transition.transitioned || notifyOnIdempotent === true;
+  const attempt = !!transition.transitioned || !!transition.reconciled || notifyOnIdempotent === true;
   let noticeError = null;
   if (attempt) {
     try {
@@ -337,6 +339,8 @@ async function confirmAppointment({
     booking,
     bookingVersion: booking && booking.bookingVersion,
     notification,
+    ...(transition.occupancyVerified ? { occupancyVerified: true } : {}),
+    ...(transition.incidentCleanupPending ? { incidentCleanupPending: true } : {}),
   };
 }
 

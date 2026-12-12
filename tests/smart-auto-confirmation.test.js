@@ -409,6 +409,33 @@ describe('automatic confirmation through the authoritative transition', () => {
     assert.equal(r.notices[0].source, 'auto_confirmation');
   });
 
+  it('F1: automatic confirmation propagates occupancy 503 and sends no confirmation notice', async () => {
+    await r.running();
+    const b = pendingReq('CD1-AUTO-F1', '8:00 AM', [car('full', 'small')]);
+    await r.seed(b);
+    let notified = 0;
+    const out = await attempt(b.id, AUTO, {
+      confirmAppointment: (args) => BookingConfirm.confirmAppointment({
+        ...args,
+        deps: {
+          transition: async () => ({
+            ok: false,
+            error: 'confirmation_occupancy_unverified',
+            statusCode: 503,
+            committed: true,
+            occupancyRepairNeeded: true,
+          }),
+          notifyConfirmed: async (booking) => { notified += 1; return booking; },
+        },
+      }),
+    });
+    assert.equal(out.attempted, true);
+    assert.equal(out.confirmed, false);
+    assert.equal(out.outcome, 'confirmation_occupancy_unverified');
+    assert.equal(out.notification, null);
+    assert.equal(notified, 0);
+  });
+
   it('concurrent attempts and a duplicate submission → exactly one transition and one notice', async () => {
     await r.running();
     const b = pendingReq('CD1-RACE', '8:00 AM', [car('full', 'small')]);

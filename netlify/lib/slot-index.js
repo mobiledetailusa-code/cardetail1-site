@@ -392,14 +392,23 @@ async function recordOccupancyIncident(booking, { reason = 'span_unverified', no
   const dates = spanDates(booking);
   try {
     const store = await slotIndexStore();
+    const keys = [];
     for (const date of dates) {
-      await store.setJSON(incidentKey(date, bookingId), { bookingId, date, reason, at: nowIso });
+      const key = incidentKey(date, bookingId);
+      await store.setJSON(key, { bookingId, date, reason, at: nowIso });
+      const saved = await store.get(key, { type: 'json', consistency: 'strong' });
+      if (!saved || String(saved.bookingId) !== bookingId) throw new Error('incident_not_durable');
+      keys.push(key);
     }
-    console.error('[slot-index] OCCUPANCY_INCIDENT_OPEN', { bookingRef: bookingRef(bookingId), dates, reason });
-    return { ok: true, dates };
+    if (reason === 'confirmation_verifying') {
+      console.log('[slot-index] OCCUPANCY_VERIFICATION_OPEN', { bookingRef: bookingRef(bookingId), dates, reason });
+    } else {
+      console.error('[slot-index] OCCUPANCY_INCIDENT_OPEN', { bookingRef: bookingRef(bookingId), dates, reason });
+    }
+    return { ok: true, dates, keys };
   } catch (err) {
     console.error('[slot-index] OCCUPANCY_INCIDENT_UNRECORDED', { bookingRef: bookingRef(bookingId), dates, message: String(err && err.message || err).slice(0, 120) });
-    return { ok: false, dates };
+    return { ok: false, dates, keys: [] };
   }
 }
 
@@ -459,19 +468,37 @@ async function reconcileOccupancyIncidents({ readBooking, nowMs = Date.now() } =
     try {
       const booking = await read(inc.bookingId);
       if (!booking || !isConfirmedBooking(booking)) {
-        await closeOccupancyIncident(inc.key);
-        summary.closed += 1;
+        const closed = await closeOccupancyIncident(inc.key);
+        if (closed.ok) summary.closed += 1;
+        else {
+          summary.errors += 1;
+          summary.stillOpen += 1;
+        }
         continue;
       }
       const ready = await bookedSpanReady(booking, nowMs);
       let fixed = ready.ok && ready.complete;
       if (!fixed) {
         const r = await reserveBookedSpan(booking, nowMs);
-        fixed = !!(r && r.ok && !r.skipped);
+        if (r && r.ok && !r.skipped) {
+          const verified = await bookedSpanReady(booking, nowMs);
+          fixed = !!(verified && verified.ok && verified.complete);
+        }
       }
       if (fixed) {
-        await closeOccupancyIncident(inc.key);
-        summary.repaired += 1;
+        const durable = await resolveBookingReconciliation(booking, nowMs);
+        if (!durable.ok) {
+          summary.errors += 1;
+          summary.stillOpen += 1;
+          console.error('[occupancy-reconcile] OCCUPANCY_BOOKING_STATE_UNRESOLVED', { date: inc.date, bookingRef: String(inc.bookingId).slice(-6) });
+          continue;
+        }
+        const closed = await closeOccupancyIncident(inc.key);
+        if (closed.ok) summary.repaired += 1;
+        else {
+          summary.errors += 1;
+          summary.stillOpen += 1;
+        }
       } else {
         summary.stillOpen += 1;
         console.error('[occupancy-reconcile] OCCUPANCY_INCIDENT_STILL_OPEN', { date: inc.date, bookingRef: String(inc.bookingId).slice(-6) });
@@ -490,6 +517,44 @@ async function reconcileOccupancyIncidents({ readBooking, nowMs = Date.now() } =
 async function closeOccupancyIncident(key) {
   const store = await slotIndexStore();
   await store.delete(key);
+  const remaining = await store.get(key, { type: 'json', consistency: 'strong' });
+  return remaining ? { ok: false, error: 'incident_close_unverified' } : { ok: true };
+}
+
+function reconciliationIsOpen(booking) {
+  const state = booking && booking.capacityReconciliation;
+  return !!(state && typeof state === 'object' && state.status !== 'resolved');
+}
+
+async function resolveBookingReconciliation(booking, nowMs = Date.now()) {
+  if (!reconciliationIsOpen(booking)) return { ok: true, booking };
+  const id = String(booking && (booking.id || booking.bookingId) || '').trim();
+  if (!id) return { ok: false, error: 'missing_booking_id' };
+  try {
+    const repo = require('./booking-repository');
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const current = await repo.getBookingRecord(id, { requireStrong: true });
+      if (!current.exists || !current.booking) return { ok: false, error: 'not_found' };
+      if (!reconciliationIsOpen(current.booking)) return { ok: true, booking: current.booking };
+      const expected = Math.max(0, Math.round(Number(current.booking.bookingVersion) || 0));
+      const committed = await repo.commitBooking({
+        bookingId: id,
+        expectedBookingVersion: expected,
+        nextAggregate: {
+          ...current.booking,
+          capacityReconciliation: null,
+          occupancyVerifiedAt: new Date(nowMs).toISOString(),
+          updatedAt: new Date(nowMs).toISOString(),
+        },
+        syncSlots: false,
+      });
+      if (committed.ok) return { ok: true, booking: committed.booking };
+      if (committed.error !== 'version_conflict') return { ok: false, error: committed.error || 'reconciliation_commit_failed' };
+    }
+    return { ok: false, error: 'version_conflict' };
+  } catch (err) {
+    return { ok: false, error: 'reconciliation_commit_failed', message: String(err && err.message || err).slice(0, 120) };
+  }
 }
 
 function holdSlotTimes(booking, hold) {
@@ -510,45 +575,207 @@ function holdSlotTimes(booking, hold) {
  * @param {object} [opts.previous] the record as it was, when the slot may have moved
  * @returns {Promise<{ ok: boolean, wrote?: string|null, error?: string }>} never throws
  */
+const SYNC_GENERATION_PREFIX = 'sync-generation/';
+const bookingSyncGates = new Map();
+let _syncLockFactory = null;
+
+/** Test seam for the cross-instance booking lock. */
+function setSlotIndexSyncLockFactory(fn) {
+  _syncLockFactory = typeof fn === 'function' ? fn : null;
+}
+
+function withBookingSyncGate(bookingId, work) {
+  const key = String(bookingId);
+  const previous = bookingSyncGates.get(key) || Promise.resolve();
+  const next = previous.catch(() => {}).then(work);
+  bookingSyncGates.set(key, next);
+  return next.finally(() => {
+    if (bookingSyncGates.get(key) === next) bookingSyncGates.delete(key);
+  });
+}
+
+/**
+ * Serialize the complete write/verify/cleanup replacement for one booking.
+ * Netlify instances use the existing bounded PostgreSQL advisory lock. Local
+ * tooling keeps the in-process gate so it does not require production DB
+ * access. A missing production lock fails before any index mutation.
+ */
+function withBookingSyncLock(bookingId, work) {
+  if (_syncLockFactory) {
+    return _syncLockFactory().withLock([`slot-index:${bookingId}`], work);
+  }
+  if (process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return require('./capacity-engine').createPostgresLock()
+      .withLock([`slot-index:${bookingId}`], work);
+  }
+  return withBookingSyncGate(bookingId, work);
+}
+
+function desiredIndexEntries(booking, bookingId) {
+  const next = slotHoldForBooking(booking);
+  if (!next.active) return { next, entries: [] };
+  const scheduled = scheduleHoldDays(booking);
+  const writes = scheduled.length
+    ? scheduled.flatMap((day) => day.slots.map((slotTime) => ({ slotDate: day.date, slotTime })))
+    : holdSlotTimes(booking, next).map((slotTime) => ({ slotDate: next.slotDate, slotTime }));
+  const entries = writes.filter((slot) => slot.slotDate && slot.slotTime).map((slot) => ({
+    slotDate: slot.slotDate,
+    slotTime: normalizePreferredTime(slot.slotTime) || slot.slotTime,
+    state: next.state,
+    expiresAtMs: next.expiresAtMs,
+    bookingId,
+  }));
+  return { next, entries };
+}
+
+function indexEntryIdentity(entry) {
+  return [entry.slotDate, normalizePreferredTime(entry.slotTime) || entry.slotTime, entry.state, Math.max(0, Math.round(Number(entry.expiresAtMs) || 0)), String(entry.bookingId)].join('|');
+}
+
+function syncGenerationOf(booking) {
+  return {
+    version: Math.max(0, Math.round(Number(booking && booking.bookingVersion) || 0)),
+    updatedAtMs: Math.max(0, Date.parse(booking && booking.updatedAt || '') || 0),
+  };
+}
+
+function compareSyncGeneration(a, b) {
+  const av = Math.max(0, Number(a && a.version) || 0);
+  const bv = Math.max(0, Number(b && b.version) || 0);
+  if (av !== bv) return av - bv;
+  return Math.max(0, Number(a && a.updatedAtMs) || 0) - Math.max(0, Number(b && b.updatedAtMs) || 0);
+}
+
+function targetSignature(entries) {
+  return entries.map(indexEntryIdentity).sort().join('\n');
+}
+
+async function readSyncMarker(store, key) {
+  if (typeof store.getWithMetadata !== 'function') return { supported: false, doc: null, etag: null };
+  const result = await store.getWithMetadata(key, { type: 'json', consistency: 'strong' });
+  return { supported: true, doc: result && result.data || null, etag: result && result.etag || null };
+}
+
+async function claimSyncGeneration(store, bookingId, generation, entries) {
+  const key = `${SYNC_GENERATION_PREFIX}${encodeURIComponent(bookingId)}`;
+  const signature = targetSignature(entries);
+  const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const current = await readSyncMarker(store, key);
+    if (!current.supported) return { ok: true, distributed: false, key, token, previousTargets: [] };
+    if (current.doc && compareSyncGeneration(current.doc.generation, generation) > 0) {
+      return { ok: false, stale: true, error: 'stale_generation' };
+    }
+    if (current.doc && compareSyncGeneration(current.doc.generation, generation) === 0
+      && current.doc.signature && current.doc.signature !== signature) {
+      return { ok: false, error: 'ambiguous_generation' };
+    }
+    if (current.doc && !current.etag) return { ok: false, error: 'generation_cas_unavailable' };
+    const doc = { bookingId, generation, signature, targets: entries, token, claimedAt: new Date().toISOString() };
+    const options = current.doc ? { onlyIfMatch: current.etag } : { onlyIfNew: true };
+    const result = await store.setJSON(key, doc, options);
+    if (result && result.modified === false) continue;
+    const verified = await readSyncMarker(store, key);
+    if (verified.doc && verified.doc.token === token) {
+      return { ok: true, distributed: true, key, token, previousTargets: Array.isArray(current.doc && current.doc.targets) ? current.doc.targets : [] };
+    }
+  }
+  return { ok: false, error: 'generation_conflict' };
+}
+
+async function currentSyncClaim(store, claim) {
+  if (!claim.distributed) return { owned: true, targets: [] };
+  const current = await readSyncMarker(store, claim.key);
+  return { owned: !!(current.doc && current.doc.token === claim.token), targets: Array.isArray(current.doc && current.doc.targets) ? current.doc.targets : [] };
+}
+
+function datesFromEntries(entries) {
+  return new Set((entries || []).map((entry) => entry && entry.slotDate).filter(Boolean));
+}
+
+async function deleteOwnEntriesExcept(store, bookingId, dates, keepEntries) {
+  const keep = new Set((keepEntries || []).map(indexEntryIdentity));
+  for (const date of dates) {
+    const entries = await listSlotEntries(store, `${date}/`);
+    for (const entry of entries) {
+      if (String(entry.bookingId) !== String(bookingId)) continue;
+      if (keep.has(indexEntryIdentity(entry))) continue;
+      await store.delete(entry.key);
+    }
+  }
+}
+
+async function verifyDesiredEntries(store, bookingId, desired) {
+  const wanted = new Set(desired.map(indexEntryIdentity));
+  if (!wanted.size) return true;
+  const found = new Set();
+  for (const date of datesFromEntries(desired)) {
+    const entries = await listSlotEntries(store, `${date}/`);
+    for (const entry of entries) {
+      if (String(entry.bookingId) === String(bookingId)) found.add(indexEntryIdentity(entry));
+    }
+  }
+  for (const identity of wanted) if (!found.has(identity)) return false;
+  return true;
+}
+
 async function syncSlotIndex(booking, { previous = null } = {}) {
   const bookingId = String(booking?.id || booking?.bookingId || '').trim();
   if (!bookingId) return { ok: false, error: 'missing_booking_id' };
-
   try {
-    const store = await slotIndexStore();
-    const next = slotHoldForBooking(booking);
-    const prior = previous ? slotHoldForBooking(previous) : null;
-
-    // Clear the slot the booking used to sit in when it moved, then clear the
-    // target slot so a state or expiry change replaces the entry rather than
-    // stacking a second one. A cancellation stops here and stays cleared.
-    if (previous) await deleteBookingHolds(store, bookingId, previous);
-    await deleteBookingHolds(store, bookingId, booking);
-
-    if (!next.active) return { ok: true, wrote: null };
-
-    const scheduled = scheduleHoldDays(booking);
-    const writes = scheduled.length
-      ? scheduled.flatMap((day) => day.slots.map((slotTime) => ({ slotDate: day.date, slotTime })))
-      : holdSlotTimes(booking, next).map((slotTime) => ({ slotDate: next.slotDate, slotTime }));
-    let wrote = null;
+    return await withBookingSyncLock(bookingId, async () => {
     try {
-      for (const slot of writes) {
-        if (!slot.slotDate || !slot.slotTime) continue;
-        const key = slotIndexKey({ ...next, slotDate: slot.slotDate, slotTime: slot.slotTime, bookingId });
-        await store.setJSON(key, 1);
-        wrote = key;
+      const store = await slotIndexStore();
+      const desired = desiredIndexEntries(booking, bookingId);
+      const claim = await claimSyncGeneration(store, bookingId, syncGenerationOf(booking), desired.entries);
+      if (!claim.ok) {
+        if (claim.stale) return { ok: true, wrote: null, wroteCount: 0, skipped: 'stale_generation' };
+        return { ok: false, error: claim.error || 'generation_conflict' };
       }
-    } catch (writeErr) {
-      try { await deleteBookingHolds(store, bookingId, booking); } catch { /* fail closed below */ }
-      const message = writeErr && writeErr.message ? writeErr.message : String(writeErr);
-      console.warn('[slot-index] sync_failed', { bookingRef: bookingRef(bookingId), message, rolledBack: true });
-      return { ok: false, error: 'partial_reservation_rejected', message };
+
+      let wrote = null;
+      try {
+        for (const entry of desired.entries) {
+          const key = slotIndexKey(entry);
+          await store.setJSON(key, 1);
+          wrote = key;
+        }
+      } catch (writeErr) {
+        // Write-first replacement: never delete the previous occupancy after a
+        // partial target write. Extra own keys over-protect; missing keys do not
+        // appear because the old generation is still present.
+        const message = writeErr && writeErr.message ? writeErr.message : String(writeErr);
+        console.warn('[slot-index] sync_failed', { bookingRef: bookingRef(bookingId), message, occupancyRetained: true });
+        return { ok: false, error: 'partial_reservation_retained', message };
+      }
+
+      if (!(await verifyDesiredEntries(store, bookingId, desired.entries))) {
+        return { ok: false, error: 'occupancy_write_unverified' };
+      }
+
+      const ownership = await currentSyncClaim(store, claim);
+      if (!ownership.owned) {
+        const dates = datesFromEntries([...desired.entries, ...ownership.targets]);
+        await deleteOwnEntriesExcept(store, bookingId, dates, ownership.targets);
+        return { ok: true, wrote: null, wroteCount: 0, skipped: 'superseded_generation' };
+      }
+
+      const priorDesired = previous ? desiredIndexEntries(previous, bookingId).entries : [];
+      const cleanupDates = datesFromEntries([...desired.entries, ...priorDesired, ...claim.previousTargets]);
+      await deleteOwnEntriesExcept(store, bookingId, cleanupDates, desired.entries);
+      if (!(await verifyDesiredEntries(store, bookingId, desired.entries))) {
+        return { ok: false, error: 'occupancy_replacement_unverified' };
+      }
+      return { ok: true, wrote, wroteCount: desired.entries.length };
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      console.warn('[slot-index] sync_failed', { bookingRef: bookingRef(bookingId), message });
+      return { ok: false, error: message };
     }
-    return { ok: true, wrote, wroteCount: writes.length };
+    });
   } catch (err) {
-    const message = err && err.message ? err.message : String(err);
-    console.warn('[slot-index] sync_failed', { bookingRef: bookingRef(bookingId), message });
+    const message = err && (err.code || err.message) ? String(err.code || err.message) : String(err);
+    console.warn('[slot-index] sync_lock_failed', { bookingRef: bookingRef(bookingId), message });
     return { ok: false, error: message };
   }
 }
@@ -943,6 +1170,7 @@ module.exports = {
   STATE_DRAFT,
   slotIndexReadsEnabled,
   setSlotIndexStoreOverride,
+  setSlotIndexSyncLockFactory,
   slotIndexStore,
   slotIndexKey,
   parseSlotIndexKey,
@@ -957,6 +1185,8 @@ module.exports = {
   listOccupancyIncidents,
   closeOccupancyIncident,
   reconcileOccupancyIncidents,
+  reconciliationIsOpen,
+  resolveBookingReconciliation,
   indexedReservationsForDates,
   bookedSpanReady,
   relocateBookedSpan,

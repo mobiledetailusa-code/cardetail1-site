@@ -363,6 +363,117 @@ describe('confirmed capacity: manual confirmation', () => {
     assert.equal(later.ok, true);
   });
 
+  it('F1: incident persistence failure stops before the confirmation commit', async () => {
+    seed(pending('CD1-F1-INC'));
+    const realSet = index.setJSON.bind(index);
+    index.setJSON = async (key, value, opts) => {
+      if (String(key).startsWith('incident/')) throw new Error('incident_store_down');
+      return realSet(key, value, opts);
+    };
+    let commits = 0;
+    const out = await CC.protectConfirmation({
+      bookingId: 'CD1-F1-INC',
+      env: ON,
+      nowMs: NOW,
+      run: async () => { commits += 1; return { ok: true }; },
+      deps: { reportOccupancyAlert: async () => ({ logged: true }) },
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.statusCode, 503);
+    assert.equal(out.committed, false);
+    assert.equal(out.incidentRecorded, false);
+    assert.equal(commits, 0, 'confirmation commit must not start without the durable incident');
+    assert.equal((await stored('CD1-F1-INC')).appointmentStatus, 'pending_review');
+  });
+
+  it('F1: allocation attempted after commit is blocked by the incident that already exists', async () => {
+    seed(pending('CD1-F1-GAP'));
+    let competing;
+    const out = await CC.protectConfirmation({
+      bookingId: 'CD1-F1-GAP',
+      env: ON,
+      nowMs: NOW,
+      run: async () => {
+        await bookings.setJSON('CD1-F1-GAP', confirmed('CD1-F1-GAP'));
+        competing = await SlotIndex.reserveBookedSpan(confirmed('CD1-F1-COMPETE', '2:00 PM'), NOW, { config });
+        return { ok: true, transitioned: true, booking: confirmed('CD1-F1-GAP') };
+      },
+    });
+    assert.equal(competing.ok, false);
+    assert.equal(competing.occupancyIncident, true);
+    assert.equal(out.ok, true);
+    assert.equal(out.occupancyVerified, true);
+  });
+
+  it('F1: repeated confirmation after 503 reconciles, closes the incident, then notifies once', async () => {
+    seed(pending('CD1-F1-RETRY'));
+    let notified = 0;
+    const originalSync = SlotIndex.syncSlotIndex;
+    try {
+      SlotIndex.syncSlotIndex = async (booking) => {
+        for (const key of keysOf(index, booking.id)) await index.delete(key);
+        index.failWrites = true;
+        return { ok: false, error: 'injected_post_commit_index_failure' };
+      };
+      const first = await BookingConfirm.confirmAppointment({
+        bookingId: 'CD1-F1-RETRY',
+        transitionEnv: ON,
+        now: new Date(NOW).toISOString(),
+        deps: {
+          notifyConfirmed: async (booking) => { notified += 1; return booking; },
+        },
+      });
+      assert.equal(first.ok, false);
+      assert.equal(first.statusCode, 503);
+      assert.equal(first.committed, true);
+      assert.equal(notified, 0);
+      assert.equal((await stored('CD1-F1-RETRY')).capacityReconciliation.status, 'pending_verification');
+    } finally {
+      SlotIndex.syncSlotIndex = originalSync;
+      index.failWrites = false;
+    }
+
+    const retry = await BookingConfirm.confirmAppointment({
+      bookingId: 'CD1-F1-RETRY',
+      transitionEnv: ON,
+      now: new Date(NOW + 1000).toISOString(),
+      deps: { notifyConfirmed: async (booking) => { notified += 1; return booking; } },
+    });
+    assert.equal(retry.ok, true);
+    assert.equal(retry.confirmed, true);
+    assert.equal(retry.idempotent, true);
+    assert.equal(notified, 1);
+    assert.equal((await stored('CD1-F1-RETRY')).capacityReconciliation, null);
+    assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
+  });
+
+  it('F1: verified occupancy succeeds once when only incident cleanup fails', async () => {
+    seed(pending('CD1-F1-CLOSE'));
+    let notified = 0;
+    const originalClose = SlotIndex.closeOccupancyIncident;
+    try {
+      SlotIndex.closeOccupancyIncident = async () => ({ ok: false, error: 'incident_close_unverified' });
+      const result = await BookingConfirm.confirmAppointment({
+        bookingId: 'CD1-F1-CLOSE',
+        transitionEnv: ON,
+        now: new Date(NOW).toISOString(),
+        deps: { notifyConfirmed: async (booking) => { notified += 1; return booking; } },
+      });
+      assert.equal(result.ok, true);
+      assert.equal(result.confirmed, true);
+      assert.equal(result.incidentCleanupPending, true);
+      assert.equal(result.occupancyVerified, true);
+      assert.equal(notified, 1, 'verified confirmation notice is not lost behind a cleanup-only failure');
+      assert.equal((await stored('CD1-F1-CLOSE')).capacityReconciliation, null);
+      assert.equal((await SlotIndex.listOccupancyIncidents()).length, 1, 'conservative incident remains for the worker');
+    } finally {
+      SlotIndex.closeOccupancyIncident = originalClose;
+    }
+    const reconciled = await SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(reconciled.repaired, 1);
+    assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
+  });
+
   it('F1: reconcile keeps the incident open while the store still fails, closes it for a cancelled booking', async () => {
     seed(confirmed('CD1-F2'));
     await SlotIndex.recordOccupancyIncident(confirmed('CD1-F2'), { reason: 'test' });
@@ -376,6 +487,44 @@ describe('confirmed capacity: manual confirmation', () => {
     const r2 = await Rec.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
     assert.equal(r2.closed, 1);
     assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
+  });
+
+  it('F1: reconciler re-verifies after reserve and never closes an unpersisted span', async () => {
+    const booking = confirmed('CD1-F1-NOOP', '10:00 AM', {
+      capacityReconciliation: { version: 1, status: 'pending_verification', dates: [DATE] },
+    });
+    seed(booking);
+    await SlotIndex.recordOccupancyIncident(booking, { reason: 'test_noop' });
+    const realSet = index.setJSON.bind(index);
+    index.setJSON = async (key, value, opts) => {
+      if (String(key).startsWith('incident/') || String(key).startsWith('span-claim/')) return realSet(key, value, opts);
+      return { modified: true }; // provider acknowledged, but the slot is absent
+    };
+    const result = await SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(result.ok, false);
+    assert.equal(result.stillOpen, 1);
+    assert.equal(result.repaired, 0);
+    assert.equal((await SlotIndex.listOccupancyIncidents()).length, 1);
+    assert.equal((await stored('CD1-F1-NOOP')).capacityReconciliation.status, 'pending_verification');
+  });
+
+  it('F1: reconciler keeps the incident open when durable booking-state resolution fails', async () => {
+    const booking = confirmed('CD1-F1-STATE', '10:00 AM', {
+      capacityReconciliation: { version: 1, status: 'pending_verification', dates: [DATE] },
+    });
+    seed(booking);
+    await keyFor(booking);
+    await SlotIndex.recordOccupancyIncident(booking, { reason: 'test_state_failure' });
+    const originalSet = bookings.setJSON.bind(bookings);
+    bookings.setJSON = async (key, value, opts) => {
+      if (key === booking.id && value && value.capacityReconciliation === null) throw new Error('booking_state_down');
+      return originalSet(key, value, opts);
+    };
+    const result = await SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(result.ok, false);
+    assert.equal(result.stillOpen, 1);
+    assert.equal(result.errors, 1);
+    assert.equal((await SlotIndex.listOccupancyIncidents()).length, 1);
   });
 
   it('F1: confirmAppointment sends no notice when occupancy is unverified', async () => {
@@ -467,7 +616,7 @@ describe('confirmed capacity: manual confirmation', () => {
     assert.deepEqual([...new Set(seen[0])].sort(), [DATE, DATE2]);
   });
 
-  it('nested capacity operation on held dates runs inside the outer lock (no self-deadlock); partial overlap is refused', async () => {
+  it('verification incident blocks a nested allocation until confirmation is durably verified', async () => {
     seed(pending('CD1-NEST'));
     const out = await CC.protectConfirmation({
       bookingId: 'CD1-NEST',
@@ -479,7 +628,8 @@ describe('confirmed capacity: manual confirmation', () => {
       },
     });
     assert.equal(out.ok, true);
-    assert.equal(out.inner.ok, true);
+    assert.equal(out.inner.ok, false);
+    assert.equal(out.inner.occupancyIncident, true);
     assert.equal(out.cross.error, 'nested_capacity_lock_refused');
   });
 });

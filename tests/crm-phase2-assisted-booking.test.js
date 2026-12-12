@@ -1185,6 +1185,45 @@ describe('direct assisted booking (customer authorized by phone/SMS)', () => {
     assert.equal(notifier.sent.email, 1);
   });
 
+  it('F1: committed-but-unverified CRM confirmation is withheld until an idempotent retry reconciles it', async () => {
+    const leadId = await newLead();
+    const hash = await quoted(leadId, D());
+    let attempts = 0;
+    const confirm = async ({ bookingId }) => {
+      attempts += 1;
+      const current = await bookings.get(bookingId, { type: 'json', consistency: 'strong' });
+      if (attempts === 1) {
+        await bookings.setJSON(bookingId, {
+          ...current,
+          appointmentStatus: 'confirmed',
+          jobStatus: 'confirmed',
+          status: 'Confirmed',
+          capacityReconciliation: { version: 1, status: 'pending_verification', dates: [current.preferredDate] },
+        });
+        return { ok: false, confirmed: false, error: 'confirmation_occupancy_unverified', statusCode: 503, committed: true };
+      }
+      const resolved = { ...current, capacityReconciliation: null };
+      await bookings.setJSON(bookingId, resolved);
+      return { ok: true, confirmed: true, idempotent: true, reconciled: true, booking: resolved, notification: { status: 'queued', channels: {} } };
+    };
+    const directDeps = D({ confirm });
+    const first = await assisted.createDirectBooking(directInput(leadId, hash, { confirmNow: true }), directDeps);
+    assert.equal(first.confirmed, false);
+    assert.equal(first.confirmation.status, 'reconciliation_required');
+    assert.equal(first.confirmation.error, 'confirmation_occupancy_unverified');
+    assert.equal(first.notification.event, 'booking.confirmation_withheld');
+    assert.equal(first.notification.status, 'suppressed');
+    assert.equal(notifier.sent.calls, 0, 'neither request-received nor confirmation is emitted while unresolved');
+    assert.equal(confirmedNotices, 0);
+
+    const retry = await assisted.createDirectBooking(directInput(leadId, hash, { confirmNow: true }), directDeps);
+    assert.equal(retry.replayed, true);
+    assert.equal(retry.confirmed, true);
+    assert.equal(retry.confirmation.status, 'confirmed');
+    assert.equal(retry.notification.event, 'booking.confirmed');
+    assert.equal(attempts, 2);
+  });
+
   it('failed: slot unavailable books nothing and notifies nobody; out-of-area is refused', async () => {
     const leadId = await newLead();
     const hash = await quoted(leadId, D());
