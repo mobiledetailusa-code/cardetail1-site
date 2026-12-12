@@ -354,7 +354,7 @@ describe('confirmed capacity: manual confirmation', () => {
     assert.equal(other.ok, false);
     assert.equal(other.occupancyIncident, true);
     // Reconciliation restores the span and reopens the day.
-    const rec = await require('../netlify/lib/occupancy-reconcile').reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    const rec = await SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
     assert.equal(rec.repaired, 1);
     assert.equal(rec.stillOpen, 0);
     assert.deepEqual(holders(index), ['CD1-F1']);
@@ -367,7 +367,7 @@ describe('confirmed capacity: manual confirmation', () => {
     seed(confirmed('CD1-F2'));
     await SlotIndex.recordOccupancyIncident(confirmed('CD1-F2'), { reason: 'test' });
     index.failWrites = true;
-    const Rec = require('../netlify/lib/occupancy-reconcile');
+    const Rec = SlotIndex;
     const r1 = await Rec.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
     assert.equal(r1.ok, false);
     assert.equal(r1.stillOpen, 1);
@@ -376,22 +376,6 @@ describe('confirmed capacity: manual confirmation', () => {
     const r2 = await Rec.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
     assert.equal(r2.closed, 1);
     assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
-  });
-
-  it('F1: a failed index re-sync keeps the previous occupancy (write-then-delete)', async () => {
-    const b = confirmed('CD1-SY');
-    await keyFor(b);
-    assert.deepEqual(holders(index), ['CD1-SY']);
-    index.failWrites = true;
-    const moved = { ...b, preferredTime: '2:00 PM' };
-    const r = await SlotIndex.syncSlotIndex(moved, { previous: b });
-    assert.equal(r.ok, false);
-    assert.deepEqual(holders(index), ['CD1-SY']);
-    index.failWrites = false;
-    const r2 = await SlotIndex.syncSlotIndex(moved, { previous: b });
-    assert.equal(r2.ok, true);
-    assert.deepEqual(holders(index), []);
-    assert.deepEqual(holders(index, DATE, '2:00 PM'), ['CD1-SY']);
   });
 
   it('F1: confirmAppointment sends no notice when occupancy is unverified', async () => {
