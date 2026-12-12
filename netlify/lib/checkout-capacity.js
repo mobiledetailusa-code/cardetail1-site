@@ -512,8 +512,20 @@ async function confirmInsideLock({ id, dates, projected, durationPatch, run, cfg
       if (!after.ok || !after.complete) {
         const repaired = await SlotIndex.reserveBookedSpan(projected, nowMs, { config: cfg.config });
         if (!repaired || !repaired.ok) {
-          console.warn('[checkout-capacity] confirmed_span_repair_failed', repaired && repaired.error);
-          return { ...out, occupancyRepairNeeded: true };
+          // F1: the record is confirmed but its occupancy is unproven. Never
+          // report success (no confirmation notice); block the day durably
+          // until reconcileOccupancyIncidents() verifies the span.
+          const incident = await SlotIndex.recordOccupancyIncident(projected, { reason: 'confirm_repair_failed' });
+          console.error('[checkout-capacity] confirmed_span_repair_failed', repaired && repaired.error);
+          return {
+            ok: false,
+            error: 'confirmation_occupancy_unverified',
+            statusCode: 503,
+            committed: true,
+            occupancyRepairNeeded: true,
+            incidentRecorded: !!incident.ok,
+            userMessage: 'The booking was saved as confirmed, but its time slot could not be verified. Check the calendar before telling the customer; the day is blocked until it is repaired.',
+          };
         }
       }
       return out;

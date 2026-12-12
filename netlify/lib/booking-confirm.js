@@ -294,6 +294,8 @@ async function confirmAppointment({
       confirmed: false,
       error: transition.error || 'confirm_failed',
       statusCode: transition.statusCode || 409,
+      ...(transition.occupancyRepairNeeded ? { occupancyRepairNeeded: true, committed: true } : {}),
+      ...(transition.userMessage ? { userMessage: transition.userMessage } : {}),
     };
   }
   let booking = transition.booking;

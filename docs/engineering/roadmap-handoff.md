@@ -2,6 +2,16 @@
 
 _Updated 2026-12-11. Start here when resuming (any agent)._
 
+## Codex audit 2026-12-11 — NO-GO (remediation in progress, 2026-12-12)
+Audit findings F1–F12 (P1: F1, F2, F6, F7, F9). State of remediation:
+- **F1** fix on branch `fix/f1-confirm-occupancy` (draft PR, not merged/deployed) — `features/f1-confirm-occupancy.md`.
+- **Containment NOT yet applied in production** (agent action was blocked; owner must do it):
+  1. Owner Studio → Automatic confirmation → **Pause** (runtime switch, no deploy).
+  2. Pause CRM writes: publish existing deploy `6b1b3d64` (same code `755e1475`, CRM gates off) — documented rollback, no code deploy.
+  3. Until F1 ships: before any manual confirmation, check the day in Admin calendar shows the booking's full span.
+- **F7** contained locally 2026-12-12: the 5 `.env` files listed in the audit now have ACL = owner + SYSTEM only (inheritance removed). Rotation still pending (separate authorization); the backup runner uses DPAPI, not `.env`.
+- **Next for Codex:** F2 (durable BookingRecord mirror + reconciliation, no backfill without approval), F4 (CRM account-link preflight/compensation), F3 (stamp `requestExpiresAt` in shadow without expiring). F6/F9/F10 per audit register.
+
 ## Priorities (finish in order; no new major features before 1–3 are done)
 1. **Recovery: monitoring phase** (implementation closed 2026-12-11; runbooks §6.7). Blob + Postgres backups verified and restored; daily tasks active.
    - Every day: check `backup.log` for `SUMMARY COMPLETE`; on `PARTIAL`, rerun only the failed component (§6.7).

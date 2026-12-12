@@ -359,6 +359,90 @@ async function deleteBookingHolds(store, bookingId, booking) {
   }
 }
 
+async function bookingHoldKeys(store, bookingId, booking) {
+  if (!booking) return [];
+  const dates = new Set();
+  const hold = slotHoldForBooking(booking);
+  if (hold && hold.slotDate) dates.add(hold.slotDate);
+  for (const day of scheduleHoldDays(booking)) dates.add(day.date);
+  const keys = [];
+  for (const date of dates) {
+    const entries = await listSlotEntries(store, `${date}/`);
+    for (const e of entries) if (String(e.bookingId) === String(bookingId)) keys.push(e.key);
+  }
+  return keys;
+}
+
+/* ------------------------------------------------ occupancy incidents (F1)
+ * A confirmed booking whose span could not be verified or repaired leaves a
+ * durable marker per date: incident/<date>/<bookingId>~open. While a marker is
+ * open, no other booking can reserve on that date (fail closed); the marker is
+ * cleared only by reconcileOccupancyIncidents() once the span is verified.
+ */
+const INCIDENT_PREFIX = 'incident/';
+const incidentKey = (date, bookingId) => `${INCIDENT_PREFIX}${date}/${encodeURIComponent(bookingId)}~open`;
+
+function spanDates(booking) {
+  const { next, writes } = spanWritesFor(booking);
+  const dates = new Set(writes.map((w) => w.slotDate).filter(Boolean));
+  if (!dates.size && next && next.slotDate) dates.add(next.slotDate);
+  return [...dates];
+}
+
+async function rawKeys(store, prefix) {
+  const out = [];
+  const paged = store.list({ prefix, paginate: true });
+  const iterable = paged && typeof paged.then === 'function' ? await paged : paged;
+  if (iterable && typeof iterable[Symbol.asyncIterator] === 'function') {
+    for await (const page of iterable) for (const b of (page && page.blobs) || []) out.push(b.key);
+    return out;
+  }
+  for (const b of (iterable && iterable.blobs) || []) out.push(b.key);
+  return out;
+}
+
+async function recordOccupancyIncident(booking, { reason = 'span_unverified', nowIso = new Date().toISOString() } = {}) {
+  const bookingId = String(booking?.id || booking?.bookingId || '').trim();
+  const dates = spanDates(booking);
+  try {
+    const store = await slotIndexStore();
+    for (const date of dates) {
+      await store.setJSON(incidentKey(date, bookingId), { bookingId, date, reason, at: nowIso });
+    }
+    console.error('[slot-index] OCCUPANCY_INCIDENT_OPEN', { bookingRef: bookingRef(bookingId), dates, reason });
+    return { ok: true, dates };
+  } catch (err) {
+    console.error('[slot-index] OCCUPANCY_INCIDENT_UNRECORDED', { bookingRef: bookingRef(bookingId), dates, message: String(err && err.message || err).slice(0, 120) });
+    return { ok: false, dates };
+  }
+}
+
+/** Open incidents of other bookings on any of the dates. Throws on store failure. */
+async function foreignIncidentDates(store, dates, bookingId) {
+  const hit = [];
+  for (const date of dates) {
+    const keys = await rawKeys(store, `${INCIDENT_PREFIX}${date}/`);
+    if (keys.some((k) => decodeURIComponent(k.slice(INCIDENT_PREFIX.length + date.length + 1).replace(/~open$/, '')) !== String(bookingId))) hit.push(date);
+  }
+  return hit;
+}
+
+async function listOccupancyIncidents() {
+  const store = await slotIndexStore();
+  const keys = await rawKeys(store, INCIDENT_PREFIX);
+  const out = [];
+  for (const key of keys) {
+    const m = /^incident\/(\d{4}-\d{2}-\d{2})\/(.+)~open$/.exec(key);
+    if (m) out.push({ key, date: m[1], bookingId: decodeURIComponent(m[2]) });
+  }
+  return out;
+}
+
+async function closeOccupancyIncident(key) {
+  const store = await slotIndexStore();
+  await store.delete(key);
+}
+
 function holdSlotTimes(booking, hold) {
   if (!hold || !hold.slotDate || !hold.slotTime) return [];
   const span = spannedSlotTimes(
@@ -386,31 +470,41 @@ async function syncSlotIndex(booking, { previous = null } = {}) {
     const next = slotHoldForBooking(booking);
     const prior = previous ? slotHoldForBooking(previous) : null;
 
-    // Clear the slot the booking used to sit in when it moved, then clear the
-    // target slot so a state or expiry change replaces the entry rather than
-    // stacking a second one. A cancellation stops here and stays cleared.
-    if (previous) await deleteBookingHolds(store, bookingId, previous);
-    await deleteBookingHolds(store, bookingId, booking);
+    // F1: write the new generation before removing the old one, so a failed
+    // write never leaves the booking with zero occupancy. Old keys are removed
+    // only after every new key exists; a cancellation just removes them.
+    const oldKeys = new Set(await bookingHoldKeys(store, bookingId, previous));
+    for (const k of await bookingHoldKeys(store, bookingId, booking)) oldKeys.add(k);
 
-    if (!next.active) return { ok: true, wrote: null };
+    if (!next.active) {
+      for (const k of oldKeys) await store.delete(k);
+      return { ok: true, wrote: null };
+    }
 
     const scheduled = scheduleHoldDays(booking);
     const writes = scheduled.length
       ? scheduled.flatMap((day) => day.slots.map((slotTime) => ({ slotDate: day.date, slotTime })))
       : holdSlotTimes(booking, next).map((slotTime) => ({ slotDate: next.slotDate, slotTime }));
     let wrote = null;
+    const nextKeys = new Set();
+    const added = [];
     try {
       for (const slot of writes) {
         if (!slot.slotDate || !slot.slotTime) continue;
         const key = slotIndexKey({ ...next, slotDate: slot.slotDate, slotTime: slot.slotTime, bookingId });
-        await store.setJSON(key, 1);
+        nextKeys.add(key);
+        if (!oldKeys.has(key)) { await store.setJSON(key, 1); added.push(key); }
         wrote = key;
       }
     } catch (writeErr) {
-      try { await deleteBookingHolds(store, bookingId, booking); } catch { /* fail closed below */ }
+      // Previous occupancy stays; only this attempt's new keys are withdrawn.
+      try { await deleteKeys(store, added); } catch { /* extra keys only over-reserve */ }
       const message = writeErr && writeErr.message ? writeErr.message : String(writeErr);
-      console.warn('[slot-index] sync_failed', { bookingRef: bookingRef(bookingId), message, rolledBack: true });
+      console.warn('[slot-index] sync_failed', { bookingRef: bookingRef(bookingId), message, rolledBack: true, previousKept: oldKeys.size });
       return { ok: false, error: 'partial_reservation_rejected', message };
+    }
+    for (const k of oldKeys) {
+      if (!nextKeys.has(k)) await store.delete(k);
     }
     return { ok: true, wrote, wroteCount: writes.length };
   } catch (err) {
@@ -559,6 +653,8 @@ async function reserveBookedSpan(booking, nowMs = Date.now(), opts = {}) {
     let claim = { ok: true, owned: [] };
     try {
       const store = await slotIndexStore();
+      const blockedDates = await foreignIncidentDates(store, [...new Set(writes.map((w) => w.slotDate).filter(Boolean))], bookingId);
+      if (blockedDates.length) return { ok: false, error: 'booking_slot_unavailable', occupancyIncident: true };
       for (const slot of writes) {
         if (await foreignHoldBlocks(slot, bookingId, nowMs, config)) {
           return { ok: false, error: 'booking_slot_unavailable' };
@@ -818,6 +914,9 @@ module.exports = {
   indexedOccupancyForDates,
   syncSlotIndex,
   reserveBookedSpan,
+  recordOccupancyIncident,
+  listOccupancyIncidents,
+  closeOccupancyIncident,
   indexedReservationsForDates,
   bookedSpanReady,
   relocateBookedSpan,

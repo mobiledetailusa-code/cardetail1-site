@@ -322,6 +322,93 @@ describe('confirmed capacity: manual confirmation', () => {
     assert.deepEqual(holders(index), ['CD1-R']);
   });
 
+  // F1 (Codex audit 2026-12-11): commit succeeded, re-sync dropped the keys
+  // and the repair itself failed. Must never report a confirmation.
+  it('F1: repair failure → 503 confirmation_occupancy_unverified, day blocked, reconcile repairs', async () => {
+    seed(pending('CD1-F1'));
+    const realSet = index.setJSON.bind(index);
+    let slotWritesDown = false;
+    index.setJSON = async (key, value, opts) => {
+      if (slotWritesDown && !String(key).startsWith('incident/')) throw new Error('index_write_failed');
+      return realSet(key, value, opts);
+    };
+    const out = await CC.protectConfirmation({
+      bookingId: 'CD1-F1',
+      env: ON,
+      run: async () => {
+        await bookings.setJSON('CD1-F1', confirmed('CD1-F1'));
+        for (const k of keysOf(index, 'CD1-F1')) await index.delete(k);
+        slotWritesDown = true;
+        return { ok: true, transitioned: true };
+      },
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.statusCode, 503);
+    assert.equal(out.error, 'confirmation_occupancy_unverified');
+    assert.equal(out.occupancyRepairNeeded, true);
+    assert.equal(out.incidentRecorded, true);
+    assert.deepEqual(holders(index), []);
+    // Another booking cannot take the unverified day.
+    slotWritesDown = false;
+    const other = await SlotIndex.reserveBookedSpan(confirmed('CD1-OTHER', '2:00 PM'), NOW, { config });
+    assert.equal(other.ok, false);
+    assert.equal(other.occupancyIncident, true);
+    // Reconciliation restores the span and reopens the day.
+    const rec = await require('../netlify/lib/occupancy-reconcile').reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(rec.repaired, 1);
+    assert.equal(rec.stillOpen, 0);
+    assert.deepEqual(holders(index), ['CD1-F1']);
+    assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
+    const later = await SlotIndex.reserveBookedSpan(confirmed('CD1-OTHER', '2:00 PM'), NOW, { config: withCapacity(2) });
+    assert.equal(later.ok, true);
+  });
+
+  it('F1: reconcile keeps the incident open while the store still fails, closes it for a cancelled booking', async () => {
+    seed(confirmed('CD1-F2'));
+    await SlotIndex.recordOccupancyIncident(confirmed('CD1-F2'), { reason: 'test' });
+    index.failWrites = true;
+    const Rec = require('../netlify/lib/occupancy-reconcile');
+    const r1 = await Rec.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(r1.ok, false);
+    assert.equal(r1.stillOpen, 1);
+    index.failWrites = false;
+    await bookings.setJSON('CD1-F2', confirmed('CD1-F2', '10:00 AM', { appointmentStatus: 'cancelled', status: 'Cancelled', jobStatus: 'cancelled' }));
+    const r2 = await Rec.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(r2.closed, 1);
+    assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
+  });
+
+  it('F1: a failed index re-sync keeps the previous occupancy (write-then-delete)', async () => {
+    const b = confirmed('CD1-SY');
+    await keyFor(b);
+    assert.deepEqual(holders(index), ['CD1-SY']);
+    index.failWrites = true;
+    const moved = { ...b, preferredTime: '2:00 PM' };
+    const r = await SlotIndex.syncSlotIndex(moved, { previous: b });
+    assert.equal(r.ok, false);
+    assert.deepEqual(holders(index), ['CD1-SY']);
+    index.failWrites = false;
+    const r2 = await SlotIndex.syncSlotIndex(moved, { previous: b });
+    assert.equal(r2.ok, true);
+    assert.deepEqual(holders(index), []);
+    assert.deepEqual(holders(index, DATE, '2:00 PM'), ['CD1-SY']);
+  });
+
+  it('F1: confirmAppointment sends no notice when occupancy is unverified', async () => {
+    let notified = 0;
+    const res = await BookingConfirm.confirmAppointment({
+      bookingId: 'CD1-N',
+      deps: {
+        transition: async () => ({ ok: false, error: 'confirmation_occupancy_unverified', statusCode: 503, occupancyRepairNeeded: true, userMessage: 'x' }),
+        notifyConfirmed: async (b) => { notified += 1; return b; },
+      },
+    });
+    assert.equal(res.confirmed, false);
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.occupancyRepairNeeded, true);
+    assert.equal(notified, 0);
+  });
+
   it('storage, lock and configuration failures fail closed (503) and never run the transition', async () => {
     seed(pending('CD1-Z'));
     const run = async () => { throw new Error('must not run'); };
