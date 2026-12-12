@@ -555,8 +555,15 @@ describe('confirmed capacity: manual confirmation', () => {
   });
 
   it('F1: production refuses confirmation when capacity protection is disabled', async () => {
-    const result = await CC.protectConfirmation({ env: { CONTEXT: 'production' }, run: () => assert.fail('commit invoked') });
-    assert.equal(result.statusCode, 503);
+    const isolation = require('../netlify/lib/runtime-isolation');
+    const readState = isolation.runtimeIsolationState;
+    try {
+      isolation.runtimeIsolationState = () => ({ runtime: 'netlify', reason: 'production', allowed: true });
+      const result = await CC.protectConfirmation({ env: { CONTEXT: 'production' }, run: () => assert.fail('commit invoked') });
+      assert.equal(result.statusCode, 503);
+    } finally {
+      isolation.runtimeIsolationState = readState;
+    }
   });
 
   it('F1: reconciler keeps the incident open when durable booking-state resolution fails', async () => {

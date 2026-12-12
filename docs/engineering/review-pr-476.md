@@ -38,6 +38,7 @@ Inspect commits independently with `git log --format='%H %s' f45146ed..origin/fi
 - Syntax checks for the changed runtime modules and `git diff --check`: passed.
 - Real disposable-Postgres lock cases were skipped locally because no verified disposable database was configured; mandatory CI remains the acceptance gate.
 - CI run `49037434222` on `e0b8d635` passed 5/6. `full-test` identified emulator response differences, incorrect coupling to the capacity engine, and the old nested allocation expectation. The follow-up corrects these items. Use the checks of the current head as release evidence.
+- CI run `49039767204` on `70361dbf` passed 5/6. The checkout and cross-client F1 cases passed on CI. The remaining failures came from treating a synthetic `CONTEXT=production` as a hosted runtime in authentication and confirmation tests. The follow-up uses the existing runtime-isolation classifier and keeps the hosted 503 assertion.
 
 ## Known limits and release/rollback requirements
 

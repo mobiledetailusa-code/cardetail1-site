@@ -424,8 +424,8 @@ function normalizeFailure(result) {
  * failure is 503; an unapproved configuration keeps the existing span.
  */
 async function protectConfirmation({ bookingId, run, env = process.env, nowMs = Date.now(), config = null, deps = {} }) {
-  const production = String(env.CONTEXT || process.env.CONTEXT || '').toLowerCase() === 'production';
-  if (!confirmedCapacityActive(env)) return production ? UNAVAILABLE : run();
+  const hosted = require('./runtime-isolation').runtimeIsolationState().runtime === 'netlify';
+  if (!confirmedCapacityActive(env)) return hosted ? UNAVAILABLE : run();
   const id = String(bookingId || '').trim();
   let booking;
   try {
@@ -433,8 +433,8 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
   } catch {
     return UNAVAILABLE;
   }
-  if (!booking) return production ? { ok: false, error: 'not_found', statusCode: 404 } : run();
-  if (!production && isConfirmed(booking) && !SlotIndex.reconciliationIsOpen(booking)) return run();
+  if (!booking) return hosted ? { ok: false, error: 'not_found', statusCode: 404 } : run();
+  if (!hosted && isConfirmed(booking) && !SlotIndex.reconciliationIsOpen(booking)) return run();
   const loadedCfg = await availabilityConfig(config, deps);
   if (!loadedCfg.ok) return UNAVAILABLE;
   const DE = require('./duration-enforcement');
@@ -444,7 +444,7 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
   const cfg = enforcing ? { ok: true, config: DE.capacityConfig(loadedCfg.config) } : loadedCfg;
   const target = asConfirmed(booking);
   const dates = datesOf(booking, target);
-  if (!dates.length) return production ? UNAVAILABLE : run();
+  if (!dates.length) return hosted ? UNAVAILABLE : run();
   const result = await lockedOnce(dates, async () => {
     let fresh;
     try {
@@ -454,7 +454,7 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
     }
     if (!fresh || !datesOf(fresh).every((date) => dates.includes(date))) return UNAVAILABLE;
     if (isConfirmed(fresh) && !SlotIndex.reconciliationIsOpen(fresh)) {
-      if (!production) return run();
+      if (!hosted) return run();
       const ready = await SlotIndex.bookedSpanReady(fresh, nowMs);
       return ready.ok && ready.complete ? run() : UNAVAILABLE;
     }
