@@ -1,6 +1,6 @@
 # F1 — confirmation without verified occupancy
 
-**Status:** implemented in draft PR #476. Code review boundary: `f45146ed..369ce51e`. Not merged or deployed; production `6b1b4189` retains the defect.
+**Status:** candidate in PR #476. Review all commits after `f45146ed` using `review-pr-476.md`. Production `6b1b4189` retains the defect.
 
 ## Verified defect
 
@@ -13,10 +13,11 @@ Manual, automatic and CRM confirmation converge on `booking-confirm.confirmAppoi
 | File | Invariant / change |
 |---|---|
 | `netlify/lib/checkout-capacity.js` | Before commit, reserve and strongly verify the complete span, then durably record one `incident/<date>/<bookingId>~open` per date. Commit carries `capacityReconciliation.status=pending_verification`. Success is returned only after a second strong verification and durable marker resolution. Unresolved outcomes return 503 and retain the day block. |
-| `netlify/lib/slot-index.js` | Incident writes and deletes are strongly re-read. The reconciler re-verifies after repair, resolves booking state with CAS, and never closes an unverified incident. |
-| `netlify/lib/slot-index.js` | Replacement is write → verify → cleanup → verify. Partial writes retain old/new own keys. A CAS generation marker rejects stale work, and the entire replacement is serialized cross-instance by the existing bounded PostgreSQL advisory lock `slot-index:<bookingId>`. Missing production lock fails before mutation. |
+| `netlify/lib/slot-index.js` | Incident writes and deletes are strongly re-read. The worker re-reads status under the same date lock as confirmation. It preserves existing keys during repair, rechecks the full span, and resolves the booking marker by CAS only if the schedule still matches. |
+| `netlify/lib/slot-index.js`, `netlify/lib/postgres-advisory-lock.js` | Replacement writes and verifies the target before cleanup. It takes strong-store date locks and then the per-booking PostgreSQL advisory lock `slot-index:<bookingId>` in hosted execution. A generation marker rejects stale work. Cleanup is limited to the dates held. |
 | `netlify/lib/booking-confirm.js` | Failed transitions cannot notify. A retry that reconciles a previously committed booking owns exactly one notification attempt. Cleanup-only incident failure remains successful only after occupancy and booking marker are verified; the conservative incident remains for the worker. |
 | `netlify/lib/crm-assisted-booking.js` | A confirmed booking with open reconciliation is not treated as complete. CRM suppresses both confirmation and request-received notices until reconciliation, then retries the common confirmation path. |
+| `netlify/lib/ops-schema.js`, `netlify/lib/appointment-lifecycle-notifications.js` | The portal projects the unresolved appointment as pending. Lifecycle confirmation notices are withheld while the marker remains open. |
 | `netlify/lib/ops-stability-alerts.js` | Adds owner alert kind `confirmation_occupancy_unresolved`. |
 | `netlify/functions/request-expiry-sweep.js` | Existing PR wiring runs reconciliation every 15 minutes, independent of expiry/CRM feature gates. |
 | `scripts/verify-slot-index.js` | Drift/repair considers only parsed occupancy keys, not incident/generation metadata. |
@@ -25,12 +26,12 @@ No migration, new function, new store, feature expansion or historical backfill.
 
 ## Safety invariants
 
-1. `confirmed:true` requires a complete strongly re-read booked span.
+1. Production `confirmed:true` requires a complete strongly re-read booked span. Missing capacity gates or schedule return 503.
 2. A pending confirmation cannot commit unless its per-date incident was written and strongly re-read first.
 3. Any ambiguous/unverified confirmed outcome retains a durable booking marker plus a conservative day incident; no customer confirmation is sent.
 4. Incident closure requires complete occupancy. A worker acknowledgement without persisted keys is insufficient.
 5. Slot replacement never deletes prior occupancy before the full target exists; replacements for one booking cannot overlap across instances.
-6. Retry after 503 is idempotent: reconcile, clear state, close incidents, notify once.
+6. A retry after 503 converges on the original booking. A manual or CRM retry following worker recovery can attempt delivery through the existing deduplication ledger.
 
 ## Parameters and operations
 
@@ -51,5 +52,7 @@ Covered failures: post-commit index loss and repair failure; incident persistenc
 
 - If the slot-index store is unavailable before commit, confirmation returns 503 and does not commit. Availability is sacrificed for integrity.
 - An incident may block an entire date until the next successful reconciliation.
+- A successful repair by the worker leaves delivery to an explicit retry. Validate alerting and the pending queue before reopening confirmations.
+- Validate lock timeouts and data-store consistency in the hosted configuration before release. The synthetic harness simulates provider responses and transaction boundaries.
 - F1 does not make the Postgres BookingRecord mirror durable (F2) or make CRM identity linking cross-store atomic (F4).
 - No production validation or deployment was performed.

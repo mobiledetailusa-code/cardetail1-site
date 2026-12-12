@@ -4,17 +4,17 @@
 
 - Master/base: `97f67109c56bf9bcf3497ee696f2a1b1214ac6cf`
 - Claude handoff head: `f45146edee63a18eb210ca2f5af826d9fa4a3431` (reported CI 6/6)
-- Codex F1 implementation commit: `369ce51e171e69b00c26744e9e344c6d6440ab4c`
+- Initial Codex F1 implementation: `369ce51e171e69b00c26744e9e344c6d6440ab4c`. Follow-up commits cover integration and worker races.
 - Production: `6b1b4189`; rollback candidate: `6b1b3d64` (same defective F1 code, CRM gates off)
-- Final PR head and CI result: record from `git rev-parse HEAD` / `gh pr checks 476` after documentation is committed and pushed.
+- Final PR head and CI result can be verified with `gh pr view 476 --json headRefOid,baseRefOid,isDraft` and `gh pr checks 476`.
 
 ## Exact implementation diff
 
-Review `git diff f45146ed..369ce51e --` (10 files, +823/-119):
+Review `git diff f45146ed..origin/fix/f1-confirm-occupancy -- netlify scripts tests` for Codex's exact implementation changes. Use base `97f67109` for the full PR diff.
 
-- Runtime: `netlify/lib/{booking-confirm,checkout-capacity,crm-assisted-booking,ops-stability-alerts,slot-index}.js`
+- Runtime: `netlify/lib/{booking-confirm,checkout-capacity,crm-assisted-booking,ops-stability-alerts,slot-index,postgres-advisory-lock,capacity-engine,ops-schema,appointment-lifecycle-notifications}.js` and `netlify/functions/request-expiry-sweep.js`.
 - Verification tooling: `scripts/verify-slot-index.js`
-- Tests: `tests/{admin-confirm-capacity,crm-phase2-assisted-booking,slot-index,smart-auto-confirmation}.test.js`
+- Tests: `tests/{admin-confirm-capacity,crm-phase2-assisted-booking,slot-index,smart-auto-confirmation,booking-preview-isolation,appointment-access-notifications,pre-commit-stabilization}.test.js`.
 
 Original findings addressed: F1 false success/notification after occupancy loss; destructive slot-index replacement; no durable reconciliation/owner alert; unresolved CRM confirmation visibility. F7 local permission containment was separately verified; rotation was only prepared. F2/F4 were only mapped.
 
@@ -30,15 +30,14 @@ git diff --check
 gh pr checks 476 --repo mobiledetailusa-code/cardetail1-site
 ```
 
-Inspect commits independently with `git show --stat 369ce51e` and `git diff f45146ed..369ce51e`.
+Inspect commits independently with `git log --format='%H %s' f45146ed..origin/fix/f1-confirm-occupancy` and `git show <sha>`.
 
 ## Test evidence (2026-12-12)
 
-- Targeted adversarial run above: 247 passed, 0 failed, 36 suites, 792 ms.
-- `tests/slot-index.test.js` focused run: 36 passed, 0 failed.
+- Initial targeted adversarial run passed 247 tests. Final follow-up targeted run passed 287 tests including lifecycle notices and the bounded lock, plus 11 loopback checkout cases, 3 runtime isolation assertions, and the portal visibility regression.
 - Syntax checks for the changed runtime modules and `git diff --check`: passed.
 - Real disposable-Postgres lock cases were skipped locally because no verified disposable database was configured; mandatory CI remains the acceptance gate.
-- Final six-check CI: pending final push.
+- CI run `49037434222` on `e0b8d635` passed 5/6. `full-test` identified emulator response differences, incorrect coupling to the capacity engine, and the old nested allocation expectation. The follow-up corrects these items. Use the checks of the current head as release evidence.
 
 ## Known limits and release/rollback requirements
 

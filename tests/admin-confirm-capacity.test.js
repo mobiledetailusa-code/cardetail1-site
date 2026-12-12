@@ -103,6 +103,7 @@ afterEach(() => {
   CC.setCheckoutStrongStoreFactory(null);
   CC.setCheckoutLockFactory(null);
   CC.setAvailabilityLoaderOverride(null);
+  SlotIndex.setSlotIndexSyncLockFactory(null);
 });
 
 /* --------------------------------------------------------------- gates */
@@ -508,6 +509,56 @@ describe('confirmed capacity: manual confirmation', () => {
     assert.equal((await stored('CD1-F1-NOOP')).capacityReconciliation.status, 'pending_verification');
   });
 
+  it('F1: worker cannot close the pre-commit block while confirmation holds the day lock', async () => {
+    const booking = pending('CD1-F1-WORKER');
+    seed(booking);
+    let entered;
+    let resume;
+    const beforeCommit = new Promise((resolve) => { entered = resolve; });
+    const releaseCommit = new Promise((resolve) => { resume = resolve; });
+    const confirming = CC.protectConfirmation({ bookingId: booking.id, env: ON, nowMs: NOW, run: async () => {
+      entered();
+      await releaseCommit;
+      return { ok: false, error: 'injected_before_commit' };
+    } });
+    await beforeCommit;
+    let waiting;
+    const trying = new Promise((resolve) => { waiting = resolve; });
+    const worker = SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW, withDayLocks(dates, work) {
+      waiting();
+      return CC.withCapacityLock(dates, work);
+    } });
+    await trying;
+    try {
+      assert.equal((await SlotIndex.listOccupancyIncidents()).length, 1);
+      const competitor = await SlotIndex.reserveBookedSpan(pending('CD1-F1-OTHER', '2:00 PM'), NOW);
+      assert.equal(competitor.occupancyIncident, true);
+    } finally { resume(); }
+    await Promise.all([confirming, worker]);
+    assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
+  });
+
+  it('F1: a failed repair retains booked cells that already existed', async () => {
+    const booking = confirmed('CD1-F1-RETAIN', '10:00 AM', { appointmentDurationMinutes: 240 });
+    seed(booking);
+    const own = SlotIndex.slotIndexKey({ slotDate: DATE, slotTime: '10:00 AM', state: 'booked', bookingId: booking.id });
+    await index.setJSON(own, 1);
+    await SlotIndex.recordOccupancyIncident(booking);
+    const write = index.setJSON.bind(index);
+    index.setJSON = async (key, ...args) => {
+      if (SlotIndex.parseSlotIndexKey(key) && key !== own) throw new Error('injected_repair_failure');
+      return write(key, ...args);
+    };
+    const result = await SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(result.stillOpen, 1);
+    assert.deepEqual(keysOf(index, booking.id), [own]);
+  });
+
+  it('F1: production refuses confirmation when capacity protection is disabled', async () => {
+    const result = await CC.protectConfirmation({ env: { CONTEXT: 'production' }, run: () => assert.fail('commit invoked') });
+    assert.equal(result.statusCode, 503);
+  });
+
   it('F1: reconciler keeps the incident open when durable booking-state resolution fails', async () => {
     const booking = confirmed('CD1-F1-STATE', '10:00 AM', {
       capacityReconciliation: { version: 1, status: 'pending_verification', dates: [DATE] },
@@ -875,6 +926,41 @@ describe('real PostgreSQL day lock (verified disposable database)', { skip: !PG_
     }
   });
 
+  it('F1: independent PostgreSQL clients serialize replacement and cleanup of one booking', async () => {
+    const { PrismaClient } = require('@prisma/client');
+    const { PrismaPg } = require('@prisma/adapter-pg');
+    const second = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+    try {
+      let count = 0;
+      SlotIndex.setSlotIndexSyncLockFactory(() => CE.createPostgresLock({ prisma: count++ === 0 ? prisma : second }));
+      const old = confirmed('CD1-SYNC-PG', '8:00 AM');
+      const next = { ...old, bookingVersion: 2, preferredTime: '2:00 PM' };
+      let begin;
+      let release;
+      const writing = new Promise((resolve) => { begin = resolve; });
+      const unblock = new Promise((resolve) => { release = resolve; });
+      const write = index.setJSON.bind(index);
+      index.setJSON = async (key, ...args) => {
+        if (SlotIndex.parseSlotIndexKey(key)?.slotTime === '8:00 AM') {
+          begin();
+          await unblock;
+        }
+        return write(key, ...args);
+      };
+      const first = SlotIndex.syncSlotIndex(old);
+      await writing;
+      const later = SlotIndex.syncSlotIndex(next, { previous: old });
+      release();
+      const results = await Promise.all([first, later]);
+      assert.equal(results.every((result) => result.ok), true);
+      assert.deepEqual(holders(index, DATE, '8:00 AM'), []);
+      assert.deepEqual(holders(index, DATE, '2:00 PM'), [old.id]);
+    } finally {
+      SlotIndex.setSlotIndexSyncLockFactory(null);
+      await second.$disconnect();
+    }
+  });
+
   it('checkout finalizations vs admin creations of one window → exactly 1', async () => {
     const body = { firstName: 'T', phone: '2015550100', zipCode: '07601', vehicles: [{ cat: 'cars', pkgId: 'maint', tierKey: 'small', addons: [] }], preferredDate: DATE, preferredTime: '12:00 PM' };
     const rs = await Promise.all([
@@ -908,18 +994,21 @@ describe('real PostgreSQL day lock (verified disposable database)', { skip: !PG_
     assert.equal(rs.filter((r) => r.transitioned).length, 1);
   });
 
-  it('nested acquisition of the held date inside a confirmation completes (no advisory-lock self-deadlock)', async () => {
+  it('pre-commit incident blocks a nested allocation without advisory-lock self-deadlock', async () => {
     seed(pending('CD1-PGN', '8:00 AM', { preferredDate: DATE2 }));
     const started = Date.now();
+    let inner;
     const out = await CC.protectConfirmation({
       bookingId: 'CD1-PGN',
       env: ON,
       run: async () => {
-        const inner = await CC.reserveFinal(pending('CD1-PGNI', '10:00 AM', { preferredDate: DATE2 }), NOW, { config, env: ON });
-        return { ok: inner.ok };
+        inner = await CC.reserveFinal(pending('CD1-PGNI', '10:00 AM', { preferredDate: DATE2 }), NOW, { config, env: ON });
+        return { ok: true };
       },
     });
     assert.equal(out.ok, true);
+    assert.equal(inner.ok, false);
+    assert.equal(inner.occupancyIncident, true);
     assert.ok(Date.now() - started < 4000, 'well below the 5 s lock wait');
   });
 

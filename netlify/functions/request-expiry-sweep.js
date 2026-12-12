@@ -37,8 +37,8 @@ async function proposalSweep() {
 exports.handler = async () => {
   // F1: open occupancy incidents are reconciled on every run, gate-independent.
   if (!sharedPreviewContext()) {
-    const occ = await require('../lib/slot-index').reconcileOccupancyIncidents();
-    if (occ.open) console.log('[request-expiry-sweep] occupancy', JSON.stringify(occ));
+    const occ = await require('../lib/checkout-capacity').reconcileConfirmationOccupancy();
+    if (occ.open || !occ.ok) console.log('[request-expiry-sweep] occupancy', JSON.stringify(occ));
   }
   const RequestExpiry = require('../lib/request-expiry');
   const requestsOff = RequestExpiry.expiryMode() === 'off';

@@ -1173,7 +1173,7 @@ async function runDirectSteps(s, bookingId, d, { replayed }) {
   let confirmation = { requested: !!rec.confirmRequested, status: 'not_requested', error: null };
   const current = await readBooking().catch(() => booking) || booking;
   if (rec.confirmRequested) {
-    if (bookingConfirmed(current) && !confirmationOccupancyUnresolved(current)) confirmation = { requested: true, status: 'confirmed', error: null };
+    if (bookingConfirmed(current) && !confirmationOccupancyUnresolved(current) && !current.occupancyRecoveredByWorker) confirmation = { requested: true, status: 'confirmed', error: null };
     else {
       let r;
       try {
@@ -1197,7 +1197,7 @@ async function runDirectSteps(s, bookingId, d, { replayed }) {
   //    resend only a channel that failed, never a delivered one.
   const latest = await readBooking().catch(() => current) || current;
   let notification;
-  const occupancyUnresolved = confirmationOccupancyUnresolved(latest);
+  const occupancyUnresolved = confirmation.status === 'reconciliation_required' || confirmationOccupancyUnresolved(latest);
   if (occupancyUnresolved) {
     notification = {
       event: 'booking.confirmation_withheld',
@@ -1233,7 +1233,7 @@ async function runDirectSteps(s, bookingId, d, { replayed }) {
   const final = fin.proposal || rec;
   return {
     bookingId,
-    appointmentStatus: (latest && latest.appointmentStatus) || null,
+    appointmentStatus: occupancyUnresolved ? 'pending_review' : (latest && latest.appointmentStatus) || null,
     confirmed: bookingConfirmed(latest) && !occupancyUnresolved,
     totalCents: rec.quote.totalCents,
     confirmation: { requested: confirmation.requested, status: confirmation.status, error: confirmation.error },

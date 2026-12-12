@@ -385,6 +385,16 @@ async function lockedOnce(dates, work) {
   return atomically(dates, () => _held.run(new Set(dates), work));
 }
 
+async function reconcileConfirmationOccupancy() {
+  try {
+    const store = await strongStore();
+    return await SlotIndex.withSlotIndexStore(store, () => SlotIndex.reconcileOccupancyIncidents({ withDayLocks: lockedOnce }));
+  } catch (err) {
+    console.error('[occupancy-reconcile] OCCUPANCY_INCIDENTS_UNREADABLE', String(err && err.code || 'store_unavailable'));
+    return { ok: false, error: 'incidents_unreadable' };
+  }
+}
+
 function normalizeFailure(result) {
   if (result && result.ok === false && result.error === 'booking_verification_unavailable' && !result.statusCode) return UNAVAILABLE;
   return result;
@@ -414,7 +424,8 @@ function normalizeFailure(result) {
  * failure is 503; an unapproved configuration keeps the existing span.
  */
 async function protectConfirmation({ bookingId, run, env = process.env, nowMs = Date.now(), config = null, deps = {} }) {
-  if (!confirmedCapacityActive(env)) return run();
+  const production = String(env.CONTEXT || process.env.CONTEXT || '').toLowerCase() === 'production';
+  if (!confirmedCapacityActive(env)) return production ? UNAVAILABLE : run();
   const id = String(bookingId || '').trim();
   let booking;
   try {
@@ -422,8 +433,8 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
   } catch {
     return UNAVAILABLE;
   }
-  if (!booking) return run();
-  if (isConfirmed(booking) && !SlotIndex.reconciliationIsOpen(booking)) return run();
+  if (!booking) return production ? { ok: false, error: 'not_found', statusCode: 404 } : run();
+  if (!production && isConfirmed(booking) && !SlotIndex.reconciliationIsOpen(booking)) return run();
   const loadedCfg = await availabilityConfig(config, deps);
   if (!loadedCfg.ok) return UNAVAILABLE;
   const DE = require('./duration-enforcement');
@@ -433,17 +444,22 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
   const cfg = enforcing ? { ok: true, config: DE.capacityConfig(loadedCfg.config) } : loadedCfg;
   const target = asConfirmed(booking);
   const dates = datesOf(booking, target);
-  if (!dates.length) return run(); // no schedule: consumes no capacity
+  if (!dates.length) return production ? UNAVAILABLE : run();
   const result = await lockedOnce(dates, async () => {
     let fresh;
     try {
-      fresh = (await readOne(id, deps)) || booking;
+      fresh = await readOne(id, deps);
     } catch {
       return UNAVAILABLE;
     }
-    if (isConfirmed(fresh) && !SlotIndex.reconciliationIsOpen(fresh)) return run();
+    if (!fresh || !datesOf(fresh).every((date) => dates.includes(date))) return UNAVAILABLE;
+    if (isConfirmed(fresh) && !SlotIndex.reconciliationIsOpen(fresh)) {
+      if (!production) return run();
+      const ready = await SlotIndex.bookedSpanReady(fresh, nowMs);
+      return ready.ok && ready.complete ? run() : UNAVAILABLE;
+    }
     let durationPatch = null;
-    if (enforcing) {
+    if (enforcing && !isConfirmed(fresh)) {
       const resolved = await DE.resolvePlan({ booking: fresh, date: fresh.preferredDate, startTime: fresh.preferredTime, config: loadedCfg.config, reason: 'confirm', env });
       if (!resolved.ok) return UNAVAILABLE;
       if (resolved.plan && !resolved.plan.ok) {
@@ -460,7 +476,7 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
     // ready): a request holding only its known minimum (unknown add-on
     // minutes) is confirmed until the end of the day, and those cells are
     // checked and held here, inside the lock.
-    if (!durationPatch) durationPatch = DE.conservativeConfirmFields(fresh) || null;
+    if (!durationPatch && !isConfirmed(fresh)) durationPatch = DE.conservativeConfirmFields(fresh) || null;
     const projected = asConfirmed(durationPatch ? { ...fresh, ...durationPatch } : fresh);
     return flexScoped(projected, nowMs, deps, () => confirmInsideLock({ id, dates, fresh, projected, durationPatch, run, cfg, nowMs, deps }), { env, counts: require('./flexible-arrival-start').COUNTS.confirmed });
   });
@@ -470,7 +486,7 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
 /** protectConfirmation steps 2–5, inside the day lock (and the flexible scope). */
 async function confirmInsideLock({ id, dates, fresh, projected, durationPatch, run, cfg, nowMs, deps }) {
   const { writes } = SlotIndex.spanWritesFor(projected);
-  if (!writes.length) return run();
+  if (!writes.length) return UNAVAILABLE;
 
   const alert = async (detail, meta = {}) => {
     try {
@@ -507,6 +523,11 @@ async function confirmInsideLock({ id, dates, fresh, projected, durationPatch, r
   });
 
   const alreadyConfirmed = isConfirmed(fresh);
+  try {
+    if (await SlotIndex.hasForeignOccupancyIncident(dates, id)) return UNAVAILABLE;
+  } catch {
+    return UNAVAILABLE;
+  }
   let incident = null;
   if (alreadyConfirmed) {
     incident = await SlotIndex.recordOccupancyIncident(projected, { reason: 'confirmation_retry_verifying', nowIso: new Date(nowMs).toISOString() });
@@ -541,7 +562,7 @@ async function confirmInsideLock({ id, dates, fresh, projected, durationPatch, r
   if (!ready.ok) return alreadyConfirmed ? unresolved({ committed: true, incidentRecorded: true }) : UNAVAILABLE;
   let wrote = false;
   if (!ready.complete) {
-    const reserved = await SlotIndex.reserveBookedSpan(projected, nowMs, { config: cfg.config });
+    const reserved = await SlotIndex.reserveBookedSpan(projected, nowMs, { config: cfg.config, preserveExisting: true });
     wrote = true;
     if (!reserved || !reserved.ok) {
       if (!alreadyConfirmed) await restoreOwnKeys(id, dates, before);
@@ -565,7 +586,7 @@ async function confirmInsideLock({ id, dates, fresh, projected, durationPatch, r
     let out;
     try { out = await run(); } catch { out = { ok: false, error: 'confirm_failed', statusCode: 500 }; }
     if (!out || !out.ok) return unresolved({ committed: true, incidentRecorded: true, capacityRetained: 'verified' });
-    const durable = await SlotIndex.resolveBookingReconciliation(fresh, nowMs);
+    const durable = await SlotIndex.resolveBookingReconciliation(projected, nowMs);
     if (!durable.ok) {
       await alert('Verified occupancy could not clear the durable reconciliation state.', { phase: 'retry_resolve', error: durable.error });
       return unresolved({ committed: true, incidentRecorded: true, capacityRetained: 'verified' });
@@ -611,7 +632,7 @@ async function confirmInsideLock({ id, dates, fresh, projected, durationPatch, r
   if (out && out.ok) {
     let after = await SlotIndex.bookedSpanReady(projected, nowMs);
     if (!after.ok || !after.complete) {
-      const repaired = await SlotIndex.reserveBookedSpan(projected, nowMs, { config: cfg.config });
+      const repaired = await SlotIndex.reserveBookedSpan(projected, nowMs, { config: cfg.config, preserveExisting: true });
       after = repaired && repaired.ok ? await SlotIndex.bookedSpanReady(projected, nowMs) : after;
       if (!repaired || !repaired.ok || !after.ok || !after.complete) {
         console.error('[checkout-capacity] confirmed_span_repair_failed', repaired && repaired.error);
@@ -880,6 +901,7 @@ async function holdProposal(booking, { expiresAtMs, config = null, env = process
     const { writes } = SlotIndex.spanWritesFor(asBooking);
     if (!writes.length) return { ok: false, error: 'booking_time_unavailable', statusCode: 409 };
     try {
+      if (await SlotIndex.hasForeignOccupancyIncident(dates, id)) return UNAVAILABLE;
       // Conservative: every other active holder counts in full (no flexible
       // sharing for a hold), so a hold never claims room acceptance lacks.
       for (const slot of writes) {
@@ -995,6 +1017,7 @@ module.exports = {
   reserveServiceChange,
   confirmedCapacityActive,
   protectConfirmation,
+  reconcileConfirmationOccupancy,
   createWithCapacity,
   holdProposal,
   releaseProposalHold,

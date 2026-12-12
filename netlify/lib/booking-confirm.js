@@ -102,6 +102,9 @@ async function confirmBookingTransition({
       });
     },
   });
+  if (result && result.ok && require('./slot-index').reconciliationIsOpen(result.booking)) {
+    return { ok: false, error: 'confirmation_occupancy_unverified', statusCode: 503, committed: true, occupancyRepairNeeded: true };
+  }
   // Revenue is emitted only for a booking that is confirmed (never on failure).
   if (result && result.ok && result.booking) await settleConfirmationAnalytics(result.booking);
   return result;
@@ -301,7 +304,7 @@ async function confirmAppointment({
     };
   }
   let booking = transition.booking;
-  const attempt = !!transition.transitioned || !!transition.reconciled || notifyOnIdempotent === true;
+  const attempt = !!transition.transitioned || !!transition.reconciled || !!booking?.occupancyRecoveredByWorker || notifyOnIdempotent === true;
   let noticeError = null;
   if (attempt) {
     try {

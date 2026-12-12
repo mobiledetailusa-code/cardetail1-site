@@ -422,6 +422,10 @@ async function foreignIncidentDates(store, dates, bookingId) {
   return hit;
 }
 
+async function hasForeignOccupancyIncident(dates, bookingId) {
+  return (await foreignIncidentDates(await slotIndexStore(), dates, bookingId)).length > 0;
+}
+
 async function listOccupancyIncidents() {
   const store = await slotIndexStore();
   const keys = await rawKeys(store, INCIDENT_PREFIX);
@@ -450,7 +454,7 @@ function isConfirmedBooking(b) {
  * booking that is no longer confirmed is closed; a confirmed booking gets its
  * span verified or re-reserved; otherwise the day stays blocked. Never throws.
  */
-async function reconcileOccupancyIncidents({ readBooking, nowMs = Date.now() } = {}) {
+async function reconcileOccupancyIncidents({ readBooking, withDayLocks, nowMs = Date.now() } = {}) {
   const summary = { ok: true, open: 0, closed: 0, repaired: 0, stillOpen: 0, errors: 0 };
   let incidents;
   try {
@@ -464,48 +468,48 @@ async function reconcileOccupancyIncidents({ readBooking, nowMs = Date.now() } =
     const store = await require('./booking-repository').getStore();
     return store.get(id, { type: 'json', consistency: 'strong' });
   });
-  for (const inc of incidents) {
+  const grouped = new Map();
+  for (const incident of incidents) {
+    if (!grouped.has(incident.bookingId)) grouped.set(incident.bookingId, []);
+    grouped.get(incident.bookingId).push(incident);
+  }
+  const lockDays = withDayLocks || require('./checkout-capacity').withCapacityLock;
+  for (const [bookingId, rows] of grouped) {
     try {
-      const booking = await read(inc.bookingId);
-      if (!booking || !isConfirmedBooking(booking)) {
-        const closed = await closeOccupancyIncident(inc.key);
-        if (closed.ok) summary.closed += 1;
-        else {
-          summary.errors += 1;
-          summary.stillOpen += 1;
+      const dates = [...new Set([...rows.map((row) => row.date), ...spanDates(await read(bookingId))])].sort();
+      const result = await lockDays(dates, async () => {
+        const booking = await read(bookingId);
+        if (!spanDates(booking).every((date) => dates.includes(date))) return { ok: false, error: 'reconciliation_span_changed' };
+        const active = isConfirmedBooking(booking);
+        if (active) {
+          let ready = await bookedSpanReady(booking, nowMs);
+          if (!ready.ok || !ready.complete) {
+            const repair = await reserveBookedSpan(booking, nowMs, { preserveExisting: true });
+            if (!repair.ok || repair.skipped) return { ok: false, error: 'occupancy_unverified' };
+            ready = await bookedSpanReady(booking, nowMs);
+          }
+          if (!ready.ok || !ready.complete) return { ok: false, error: 'occupancy_unverified' };
+          const durable = await resolveBookingReconciliation(booking, nowMs, { byWorker: true });
+          if (!durable.ok) return { ok: false, error: durable.error };
         }
-        continue;
-      }
-      const ready = await bookedSpanReady(booking, nowMs);
-      let fixed = ready.ok && ready.complete;
-      if (!fixed) {
-        const r = await reserveBookedSpan(booking, nowMs);
-        if (r && r.ok && !r.skipped) {
-          const verified = await bookedSpanReady(booking, nowMs);
-          fixed = !!(verified && verified.ok && verified.complete);
+        for (const row of rows) {
+          const closed = await closeOccupancyIncident(row.key).catch(() => ({ ok: false }));
+          if (closed.ok) summary[active ? 'repaired' : 'closed'] += 1;
+          else {
+            summary.errors += 1;
+            summary.stillOpen += 1;
+          }
         }
-      }
-      if (fixed) {
-        const durable = await resolveBookingReconciliation(booking, nowMs);
-        if (!durable.ok) {
-          summary.errors += 1;
-          summary.stillOpen += 1;
-          console.error('[occupancy-reconcile] OCCUPANCY_BOOKING_STATE_UNRESOLVED', { date: inc.date, bookingRef: String(inc.bookingId).slice(-6) });
-          continue;
-        }
-        const closed = await closeOccupancyIncident(inc.key);
-        if (closed.ok) summary.repaired += 1;
-        else {
-          summary.errors += 1;
-          summary.stillOpen += 1;
-        }
-      } else {
-        summary.stillOpen += 1;
-        console.error('[occupancy-reconcile] OCCUPANCY_INCIDENT_STILL_OPEN', { date: inc.date, bookingRef: String(inc.bookingId).slice(-6) });
+        return { ok: true };
+      });
+      if (!result.ok) {
+        summary.stillOpen += rows.length;
+        if (result.error !== 'occupancy_unverified') summary.errors += 1;
+        console.error('[occupancy-reconcile] OCCUPANCY_INCIDENT_STILL_OPEN', { dates, bookingRef: bookingRef(bookingId), reason: result.error });
       }
     } catch (err) {
       summary.errors += 1;
-      summary.stillOpen += 1;
+      summary.stillOpen += rows.length;
       console.error('[occupancy-reconcile] OCCUPANCY_RECONCILE_ERROR', String(err && err.message || err).slice(0, 120));
     }
   }
@@ -526,7 +530,7 @@ function reconciliationIsOpen(booking) {
   return !!(state && typeof state === 'object' && state.status !== 'resolved');
 }
 
-async function resolveBookingReconciliation(booking, nowMs = Date.now()) {
+async function resolveBookingReconciliation(booking, nowMs = Date.now(), { byWorker = false } = {}) {
   if (!reconciliationIsOpen(booking)) return { ok: true, booking };
   const id = String(booking && (booking.id || booking.bookingId) || '').trim();
   if (!id) return { ok: false, error: 'missing_booking_id' };
@@ -535,6 +539,9 @@ async function resolveBookingReconciliation(booking, nowMs = Date.now()) {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const current = await repo.getBookingRecord(id, { requireStrong: true });
       if (!current.exists || !current.booking) return { ok: false, error: 'not_found' };
+      if (!isConfirmedBooking(current.booking) || confirmationSpanKey(current.booking) !== confirmationSpanKey(booking)) {
+        return { ok: false, error: 'reconciliation_span_changed' };
+      }
       if (!reconciliationIsOpen(current.booking)) return { ok: true, booking: current.booking };
       const expected = Math.max(0, Math.round(Number(current.booking.bookingVersion) || 0));
       const committed = await repo.commitBooking({
@@ -544,6 +551,7 @@ async function resolveBookingReconciliation(booking, nowMs = Date.now()) {
           ...current.booking,
           capacityReconciliation: null,
           occupancyVerifiedAt: new Date(nowMs).toISOString(),
+          ...(byWorker ? { occupancyRecoveredByWorker: true } : {}),
           updatedAt: new Date(nowMs).toISOString(),
         },
         syncSlots: false,
@@ -555,6 +563,10 @@ async function resolveBookingReconciliation(booking, nowMs = Date.now()) {
   } catch (err) {
     return { ok: false, error: 'reconciliation_commit_failed', message: String(err && err.message || err).slice(0, 120) };
   }
+}
+
+function confirmationSpanKey(booking) {
+  return spanWritesFor(booking).writes.map(slotIdentity).sort().join('\n');
 }
 
 function holdSlotTimes(booking, hold) {
@@ -605,7 +617,7 @@ function withBookingSyncLock(bookingId, work) {
     return _syncLockFactory().withLock([`slot-index:${bookingId}`], work);
   }
   if (process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME) {
-    return require('./capacity-engine').createPostgresLock()
+    return require('./postgres-advisory-lock').createPostgresLock()
       .withLock([`slot-index:${bookingId}`], work);
   }
   return withBookingSyncGate(bookingId, work);
@@ -673,7 +685,9 @@ async function claimSyncGeneration(store, bookingId, generation, entries) {
     if (current.doc && !current.etag) return { ok: false, error: 'generation_cas_unavailable' };
     const doc = { bookingId, generation, signature, targets: entries, token, claimedAt: new Date().toISOString() };
     const options = current.doc ? { onlyIfMatch: current.etag } : { onlyIfNew: true };
-    const result = await store.setJSON(key, doc, options);
+    const result = typeof store.set === 'function'
+      ? await store.set(key, JSON.stringify(doc), options)
+      : await store.setJSON(key, doc, options);
     if (result && result.modified === false) continue;
     const verified = await readSyncMarker(store, key);
     if (verified.doc && verified.doc.token === token) {
@@ -684,9 +698,9 @@ async function claimSyncGeneration(store, bookingId, generation, entries) {
 }
 
 async function currentSyncClaim(store, claim) {
-  if (!claim.distributed) return { owned: true, targets: [] };
+  if (!claim.distributed) return true;
   const current = await readSyncMarker(store, claim.key);
-  return { owned: !!(current.doc && current.doc.token === claim.token), targets: Array.isArray(current.doc && current.doc.targets) ? current.doc.targets : [] };
+  return current.doc?.token === claim.token;
 }
 
 function datesFromEntries(entries) {
@@ -722,11 +736,27 @@ async function verifyDesiredEntries(store, bookingId, desired) {
 async function syncSlotIndex(booking, { previous = null } = {}) {
   const bookingId = String(booking?.id || booking?.bookingId || '').trim();
   if (!bookingId) return { ok: false, error: 'missing_booking_id' };
-  try {
-    return await withBookingSyncLock(bookingId, async () => {
-    try {
+  const runtime = !!(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  const desired = desiredIndexEntries(booking, bookingId);
+  const prior = previous ? desiredIndexEntries(previous, bookingId) : null;
+  const dates = [...new Set([
+    ...datesFromEntries([...desired.entries, ...(prior?.entries || [])]),
+    desired.next.slotDate, prior?.next.slotDate,
+  ].filter(Boolean))];
+  const sync = () => withBookingSyncLock(bookingId, async () => {
       const store = await slotIndexStore();
-      const desired = desiredIndexEntries(booking, bookingId);
+      if (runtime && desired.next.state !== STATE_DRAFT) {
+        const { getBookingRecord } = require('./booking-repository');
+        const current = await getBookingRecord(bookingId, { requireStrong: true });
+        if (!current.exists) return { ok: false, error: 'booking_unverified' };
+        if (compareSyncGeneration(syncGenerationOf(current.booking), syncGenerationOf(booking)) > 0) {
+          return { ok: true, wrote: null, wroteCount: 0, skipped: 'stale_generation' };
+        }
+      }
+      if (desired.next.state === STATE_DRAFT
+        && (await foreignIncidentDates(store, datesFromEntries(desired.entries), bookingId)).length) {
+        return { ok: false, error: 'booking_slot_unavailable', occupancyIncident: true };
+      }
       const claim = await claimSyncGeneration(store, bookingId, syncGenerationOf(booking), desired.entries);
       if (!claim.ok) {
         if (claim.stale) return { ok: true, wrote: null, wroteCount: 0, skipped: 'stale_generation' };
@@ -753,29 +783,24 @@ async function syncSlotIndex(booking, { previous = null } = {}) {
         return { ok: false, error: 'occupancy_write_unverified' };
       }
 
-      const ownership = await currentSyncClaim(store, claim);
-      if (!ownership.owned) {
-        const dates = datesFromEntries([...desired.entries, ...ownership.targets]);
-        await deleteOwnEntriesExcept(store, bookingId, dates, ownership.targets);
-        return { ok: true, wrote: null, wroteCount: 0, skipped: 'superseded_generation' };
+      if (!(await currentSyncClaim(store, claim))) {
+        return { ok: false, error: 'superseded_generation' };
       }
 
-      const priorDesired = previous ? desiredIndexEntries(previous, bookingId).entries : [];
-      const cleanupDates = datesFromEntries([...desired.entries, ...priorDesired, ...claim.previousTargets]);
+      const cleanupDates = runtime ? dates : new Set([...dates, ...datesFromEntries(claim.previousTargets)]);
       await deleteOwnEntriesExcept(store, bookingId, cleanupDates, desired.entries);
       if (!(await verifyDesiredEntries(store, bookingId, desired.entries))) {
         return { ok: false, error: 'occupancy_replacement_unverified' };
       }
       return { ok: true, wrote, wroteCount: desired.entries.length };
-    } catch (err) {
-      const message = err && err.message ? err.message : String(err);
-      console.warn('[slot-index] sync_failed', { bookingRef: bookingRef(bookingId), message });
-      return { ok: false, error: message };
-    }
-    });
+  });
+  try {
+    // Match the lock order of confirmation and rescheduling. Cleanup is
+    // limited to the dates held by this operation.
+    return await (runtime ? require('./checkout-capacity').withCapacityLock(dates, sync) : sync());
   } catch (err) {
     const message = err && (err.code || err.message) ? String(err.code || err.message) : String(err);
-    console.warn('[slot-index] sync_lock_failed', { bookingRef: bookingRef(bookingId), message });
+    console.warn('[slot-index] sync_failed', { bookingRef: bookingRef(bookingId), message });
     return { ok: false, error: message };
   }
 }
@@ -931,8 +956,18 @@ async function reserveBookedSpan(booking, nowMs = Date.now(), opts = {}) {
       if (!claim.ok) return { ok: false, error: 'booking_slot_unavailable' };
 
       const written = [];
+      const existing = new Set();
+      if (opts.preserveExisting) {
+        for (const date of datesFromEntries(writes)) {
+          const entries = await listSlotEntries(store, `${date}/`);
+          for (const entry of entries) {
+            if (entry.bookingId === bookingId && entry.state === STATE_BOOKED) existing.add(slotIdentity(entry));
+          }
+        }
+      }
       try {
         for (const slot of writes) {
+          if (existing.has(slotIdentity(slot))) continue;
           const key = slotIndexKey({
             ...next,
             slotDate: slot.slotDate,
@@ -1013,6 +1048,8 @@ async function relocateBookedSpan({ previous, next, nowMs = Date.now(), config =
     const added = [];
     try {
       const store = await slotIndexStore();
+      const blocked = await foreignIncidentDates(store, datesFromEntries(nextWrites), bookingId);
+      if (blocked.length) return { ok: false, error: 'booking_slot_unavailable', occupancyIncident: true, added: [] };
       const missing = [];
       for (const slot of nextWrites) {
         const holds = await readSlotHolds(slot.slotDate, slot.slotTime, { nowMs });
@@ -1183,6 +1220,7 @@ module.exports = {
   reserveBookedSpan,
   recordOccupancyIncident,
   listOccupancyIncidents,
+  hasForeignOccupancyIncident,
   closeOccupancyIncident,
   reconcileOccupancyIncidents,
   reconciliationIsOpen,

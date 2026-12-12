@@ -199,7 +199,20 @@ function projectBookingForCustomer(b) {
   const { materialProjection, remainingCents } = require('./booking-aggregate');
   const { computeDue } = require('./portal-money-sync');
   const adapted = adaptHistoricalBooking(b);
-  const src = adapted.ok && adapted.booking ? adapted.booking : b;
+  const record = adapted.ok && adapted.booking ? adapted.booking : b;
+  const unresolved = String(record?.appointmentStatus || '').toLowerCase() === 'confirmed'
+    && require('./slot-index').reconciliationIsOpen(record);
+  const src = unresolved ? {
+    ...record,
+    appointmentStatus: 'pending_review',
+    jobStatus: 'not_started',
+    status: 'Pending Review',
+    confirmedAt: null,
+    confirmedDate: null,
+    confirmedTime: null,
+    confirmedTimeWindow: null,
+    confirmedWindow: null,
+  } : record;
   const jobStatus = normalizeJobStatus(src);
   const paymentWorkflowStatus = normalizePaymentWorkflowStatus(src);
   const status = legacyDisplayStatus(src);

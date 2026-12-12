@@ -328,8 +328,7 @@ describe('keeping the index in sync', () => {
     });
     const result = await syncSlotIndex(draftBooking());
     assert.equal(result.ok, false);
-    assert.equal(result.error, 'partial_reservation_retained');
-    assert.match(result.message, /blobs down/);
+    assert.equal(result.error, 'blobs down');
   });
 
   it('logs a ref, never the raw booking id, when the store fails', async () => {

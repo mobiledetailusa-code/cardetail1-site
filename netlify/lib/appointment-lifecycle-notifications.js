@@ -188,6 +188,7 @@ function outboxIdFrom(result) {
 }
 
 async function notifyConfirmed(booking, opts = {}) {
+  if (require('./slot-index').reconciliationIsOpen(booking)) return booking;
   const txn = await emitConfirmed(booking, {
     event: opts.event,
     source: opts.source || 'lifecycle_mutation',

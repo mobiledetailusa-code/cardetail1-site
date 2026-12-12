@@ -11,7 +11,7 @@ const { getStore } = require('@netlify/blobs');
 const { BlobsServer } = require('@netlify/blobs/server');
 
 const SUBMIT_PATH = require.resolve('../netlify/functions/submit-booking');
-const { setSlotIndexStoreOverride, indexedOccupancyForDates } = require('../netlify/lib/slot-index');
+const { setSlotIndexStoreOverride, indexedOccupancyForDates, parseSlotIndexKey } = require('../netlify/lib/slot-index');
 const { DRAFT_SLOT_HOLD_MS } = require('../netlify/lib/booking-schedule');
 const { installFrozenBookingClock, restoreFrozenBookingClock, addIsoDays } = require('./helpers/frozen-booking-clock');
 
@@ -111,6 +111,10 @@ async function collectKeys(store, prefix) {
   return keys;
 }
 
+async function collectSlotKeys(store) {
+  return (await collectKeys(store)).filter((key) => !!parseSlotIndexKey(key));
+}
+
 let server;
 let directory;
 let submitBooking;
@@ -146,12 +150,28 @@ beforeEach(async () => {
   const edgeURL = `http://127.0.0.1:${started.port}`;
   const open = (name) => getStore({
     edgeURL,
+    uncachedEdgeURL: edgeURL,
     name,
     token: TOKEN,
     siteID: 'isolated-preview-site',
   });
   bookings = open('cd1-bookings');
-  slots = open('cd1-slot-index');
+  const slotStore = open('cd1-slot-index');
+  slots = forwardingStore(slotStore);
+  // The loopback emulator lists filesystem-encoded keys and omits the ETag
+  // on GET. Adapt its responses to the hosted store contract for this fixture.
+  const decodePage = (page) => ({ ...page, blobs: page.blobs.map((blob) => ({ ...blob, key: decodeURIComponent(blob.key) })) });
+  slots.list = async (opts) => {
+    const result = await slotStore.list(opts);
+    if (!opts || !opts.paginate) return decodePage(result);
+    return (async function* () { for await (const page of result) yield decodePage(page); })();
+  };
+  slots.getWithMetadata = async (key, opts) => {
+    const read = await slotStore.getWithMetadata(key, opts);
+    if (!read || read.etag) return read;
+    const { blobs } = await slots.list({ prefix: key });
+    return { ...read, etag: blobs.find((blob) => blob.key === key)?.etag };
+  };
   delete require.cache[SUBMIT_PATH];
   submitBooking = require('../netlify/functions/submit-booking');
   submitBooking.__test.setBlobsStoreOverride(async () => bookings);
@@ -196,7 +216,7 @@ test('deploy preview refuses a booking before it touches the shared store', asyn
   assert.equal(refused.body.error, 'preview_booking_disabled');
   assert.equal(refused.body.bookingCreated, false);
   assert.equal((await collectKeys(bookings)).length, 0);
-  assert.equal((await collectKeys(slots)).length, 0);
+  assert.equal((await collectSlotKeys(slots)).length, 0);
 
   process.env.CONTEXT = 'dev';
   submitBooking.__test.setBlobsStoreOverride(async () => bookings);
@@ -212,7 +232,7 @@ test('isolated blobs keep a confirmed 12-hour span and a retry does not duplicat
   const payload = ceramicBody({ phone: '2015550142', email: 'span-blobs@example.com' });
   const draft = await post(payload, '203.0.113.60');
   assert.equal(draft.status, 200, JSON.stringify(draft.body));
-  const draftKeys = await collectKeys(slots);
+  const draftKeys = await collectSlotKeys(slots);
   assert.equal(draftKeys.length, 6);
   assert.ok(draftKeys.every((key) => key.includes('/draft/')));
 
@@ -224,7 +244,7 @@ test('isolated blobs keep a confirmed 12-hour span and a retry does not duplicat
   assert.equal(saved.appointmentStatus, 'pending_review');
   assert.equal(saved.paymentStatus, 'unpaid');
   assert.equal(saved.appointmentDurationMinutes, 720);
-  const bookedKeys = await collectKeys(slots);
+  const bookedKeys = await collectSlotKeys(slots);
   const decodedBooked = bookedKeys.map((key) => decodeURIComponent(key));
   assert.equal(bookedKeys.length, 6, bookedKeys.join('\n'));
   assert.ok(decodedBooked.every((key) => key.startsWith(`${WEEKDAY}/`) || key.startsWith(`${NEXT_DAY}/`)), decodedBooked.join('\n'));
@@ -247,7 +267,7 @@ test('isolated blobs keep a confirmed 12-hour span and a retry does not duplicat
   assert.equal(again.body.idempotent, true);
   assert.equal(again.body.id, fin.body.id);
   assert.equal((await bookingRecordKeys(bookings)).length, 1);
-  assert.equal((await collectKeys(slots)).length, 6);
+  assert.equal((await collectSlotKeys(slots)).length, 6);
 
   const conflict = await post(ceramicBody({
     phone: '2015550143',
@@ -276,7 +296,7 @@ test('a failed booking write stays unconfirmed and retry finalizes once', async 
 
   const draft = await post(payload, '203.0.113.70');
   assert.equal(draft.status, 200, JSON.stringify(draft.body));
-  assert.equal((await collectKeys(slots)).length, 6);
+  assert.equal((await collectSlotKeys(slots)).length, 6);
 
   failBookingWrite = true;
   const failed = await post(finalizeBody(payload, draft.body), '203.0.113.71');
@@ -285,14 +305,14 @@ test('a failed booking write stays unconfirmed and retry finalizes once', async 
   assert.notEqual(failed.body.bookingCreated, true);
   const stillDraft = await realBookings.get(draft.body.id, { type: 'json' });
   assert.equal(stillDraft.isDraft, true);
-  assert.equal((await collectKeys(slots)).filter((key) => key.includes('/draft/')).length, 6);
+  assert.equal((await collectSlotKeys(slots)).filter((key) => key.includes('/draft/')).length, 6);
 
   const retried = await post(finalizeBody(payload, draft.body), '203.0.113.72');
   assert.equal(retried.status, 200, JSON.stringify(retried.body));
   assert.equal(retried.body.bookingCreated, true);
   assert.equal(retried.body.id, draft.body.id);
   assert.equal((await bookingRecordKeys(realBookings)).length, 1);
-  assert.equal((await collectKeys(slots)).filter((key) => key.includes('/booked/')).length, 6);
+  assert.equal((await collectSlotKeys(slots)).filter((key) => key.includes('/booked/')).length, 6);
 });
 
 function nextWeekday(iso) {
@@ -325,7 +345,7 @@ test('each of the six index writes can fail without confirming, and retry finish
     const realSlots = slots;
     setSlotIndexStoreOverride(forwardingStore(realSlots, {
       beforeSet(key) {
-        if (String(key).startsWith('span-claim/')) return;
+        if (!parseSlotIndexKey(key)) return;
         if (!armed) return;
         sets += 1;
         if (sets === failAt) throw new Error(`injected index write ${failAt}`);
@@ -345,7 +365,7 @@ test('each of the six index writes can fail without confirming, and retry finish
     assert.equal(pending.isDraft, true, `write ${failAt}`);
     assert.equal(pending.occupancyStatus, 'pending');
     assert.equal(pending.finalizedAt, undefined);
-    const afterFail = (await collectKeys(realSlots)).map((key) => decodeURIComponent(key));
+    const afterFail = (await collectSlotKeys(realSlots)).map((key) => decodeURIComponent(key));
     assert.equal(afterFail.some((key) => key.includes('/booked/') && key.endsWith('/' + draft.body.id)), false, afterFail.join('\n'));
     assert.equal(afterFail.filter((key) => key.includes('/draft/') && key.endsWith('/' + draft.body.id)).length, 6, afterFail.join('\n'));
     assert.ok(afterFail.includes(foreignKey), afterFail.join('\n'));
@@ -360,7 +380,7 @@ test('each of the six index writes can fail without confirming, and retry finish
     assert.equal(saved.isDraft, false);
     assert.ok(saved.finalizedAt);
     assert.equal(saved.occupancyStatus, 'complete');
-    const booked = (await collectKeys(realSlots)).map((key) => decodeURIComponent(key));
+    const booked = (await collectSlotKeys(realSlots)).map((key) => decodeURIComponent(key));
     const mine = booked.filter((key) => key.endsWith('/' + saved.id));
     assert.equal(mine.length, 6, booked.join('\n'));
     assert.ok(mine.every((key) => key.includes('/booked/')));
@@ -403,7 +423,7 @@ test('a crash after the pending record is stored does not confirm, and retry occ
   assert.equal(pending.occupancyStatus, 'pending');
   assert.equal(pending.isDraft, true);
   assert.equal(pending.finalizedAt, undefined);
-  const keys = (await collectKeys(realSlots)).map((key) => decodeURIComponent(key));
+  const keys = (await collectSlotKeys(realSlots)).map((key) => decodeURIComponent(key));
   assert.equal(keys.filter((key) => key.includes('/booked/') && key.endsWith('/' + draft.body.id)).length, 0);
 
   bookings = realBookings;
@@ -416,7 +436,7 @@ test('a crash after the pending record is stored does not confirm, and retry occ
   assert.equal(submitBooking.__test.notificationAttempts(), 1);
   const saved = await realBookings.get(draft.body.id, { type: 'json' });
   assert.equal(saved.isDraft, false);
-  assert.equal((await collectKeys(realSlots)).filter((key) => decodeURIComponent(key).endsWith('/' + saved.id) && key.includes('/booked/')).length, 6);
+  assert.equal((await collectSlotKeys(realSlots)).filter((key) => decodeURIComponent(key).endsWith('/' + saved.id) && key.includes('/booked/')).length, 6);
 });
 
 test('two concurrent requests for the same period confirm only one booking', async () => {
@@ -437,7 +457,7 @@ test('two concurrent requests for the same period confirm only one booking', asy
   assert.equal((await bookingRecordKeys(bookings)).length, 1);
   const saved = await bookings.get(draft.body.id, { type: 'json' });
   assert.equal(saved.isDraft, false);
-  const mine = (await collectKeys(slots)).filter((key) => decodeURIComponent(key).endsWith('/' + draft.body.id));
+  const mine = (await collectSlotKeys(slots)).filter((key) => decodeURIComponent(key).endsWith('/' + draft.body.id));
   assert.equal(mine.length, 6, mine.join('\n'));
   assert.equal(submitBooking.__test.notificationAttempts(), 1);
 
@@ -496,7 +516,7 @@ test('two concurrent customers for the same period confirm only one booking', as
   }
   assert.deepEqual(confirmedRecords, [winnerId]);
   assert.equal(submitBooking.__test.notificationAttempts(), 1);
-  const booked = (await collectKeys(slots)).map((key) => decodeURIComponent(key));
+  const booked = (await collectSlotKeys(slots)).map((key) => decodeURIComponent(key));
   const winnerSlots = booked.filter((key) => key.includes('/booked/') && key.endsWith('/' + winnerId));
   assert.equal(winnerSlots.length, 6, booked.join('\n'));
   const otherConfirmed = booked.filter((key) => key.includes('/booked/') && !key.endsWith('/' + winnerId) && !key.includes('/CD1-OTHER'));
@@ -526,13 +546,13 @@ test('a foreign hold on a required slot is kept and blocks confirmation', async 
   const saved = await bookings.get(draft.body.id, { type: 'json' });
   assert.equal(saved.isDraft, true);
   assert.equal(saved.finalizedAt, undefined);
-  const keys = (await collectKeys(slots)).map((key) => decodeURIComponent(key));
+  const keys = (await collectSlotKeys(slots)).map((key) => decodeURIComponent(key));
   assert.ok(keys.includes(foreignKey), keys.join('\n'));
   assert.equal(keys.some((key) => key.includes('/booked/') && key.endsWith('/' + draft.body.id)), false);
 });
 
 async function deleteKeysForBooking(id) {
-  const keys = await collectKeys(slots);
+  const keys = await collectSlotKeys(slots);
   for (const key of keys) {
     if (decodeURIComponent(key).endsWith('/' + id)) await slots.delete(key);
   }
@@ -559,7 +579,7 @@ test('retry restores slots for a pending-protocol record and leaves a legacy fin
   assert.equal(restored.body.bookingCreated, true);
   assert.equal(restored.body.id, recoverableId);
   assert.equal(submitBooking.__test.notificationAttempts(), 1);
-  const restoredKeys = (await collectKeys(slots)).map((key) => decodeURIComponent(key));
+  const restoredKeys = (await collectSlotKeys(slots)).map((key) => decodeURIComponent(key));
   assert.equal(restoredKeys.filter((key) => key.includes('/booked/') && key.endsWith('/' + recoverableId)).length, 6);
   const restoredAgain = await post(finalizeBody(recoverablePayload, recoverableDraft.body), '203.0.113.192');
   assert.equal(restoredAgain.body.idempotent, true);
@@ -586,7 +606,7 @@ test('retry restores slots for a pending-protocol record and leaves a legacy fin
   assert.equal(untouched.body.bookingCreated, false);
   assert.equal(untouched.body.error, 'occupancy_incomplete');
   assert.equal(submitBooking.__test.notificationAttempts(), 0);
-  const legacyKeys = (await collectKeys(slots)).map((key) => decodeURIComponent(key));
+  const legacyKeys = (await collectSlotKeys(slots)).map((key) => decodeURIComponent(key));
   assert.equal(legacyKeys.filter((key) => key.endsWith('/' + legacyId)).length, 0, legacyKeys.join('\n'));
   const legacyRecord = await bookings.get(legacyId, { type: 'json' });
   assert.equal(legacyRecord.isDraft, false);

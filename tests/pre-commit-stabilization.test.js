@@ -385,6 +385,7 @@ test('Netlify Function changes vs production master are limited to approved RevO
     // Service Duration Manager — configuration only (Owner Studio page, ops-settings actions).
     'netlify/lib/service-durations.js',
     'netlify/lib/capacity-engine.js',
+    'netlify/lib/postgres-advisory-lock.js',
     'netlify/lib/booking-request-groups.js',
     // Booking Policy Manager and atomic checkout request capacity (gated, off by default).
     'netlify/lib/booking-policy.js',
