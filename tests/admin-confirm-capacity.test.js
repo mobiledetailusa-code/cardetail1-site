@@ -103,6 +103,7 @@ afterEach(() => {
   CC.setCheckoutStrongStoreFactory(null);
   CC.setCheckoutLockFactory(null);
   CC.setAvailabilityLoaderOverride(null);
+  SlotIndex.setSlotIndexSyncLockFactory(null);
 });
 
 /* --------------------------------------------------------------- gates */
@@ -322,6 +323,342 @@ describe('confirmed capacity: manual confirmation', () => {
     assert.deepEqual(holders(index), ['CD1-R']);
   });
 
+  // F1 (Codex audit 2026-12-11): commit succeeded, re-sync dropped the keys
+  // and the repair itself failed. Must never report a confirmation.
+  it('F1: repair failure → 503 confirmation_occupancy_unverified, day blocked, reconcile repairs', async () => {
+    seed(pending('CD1-F1'));
+    const realSet = index.setJSON.bind(index);
+    let slotWritesDown = false;
+    index.setJSON = async (key, value, opts) => {
+      if (slotWritesDown && !String(key).startsWith('incident/')) throw new Error('index_write_failed');
+      return realSet(key, value, opts);
+    };
+    const out = await CC.protectConfirmation({
+      bookingId: 'CD1-F1',
+      env: ON,
+      run: async () => {
+        await bookings.setJSON('CD1-F1', confirmed('CD1-F1'));
+        for (const k of keysOf(index, 'CD1-F1')) await index.delete(k);
+        slotWritesDown = true;
+        return { ok: true, transitioned: true };
+      },
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.statusCode, 503);
+    assert.equal(out.error, 'confirmation_occupancy_unverified');
+    assert.equal(out.occupancyRepairNeeded, true);
+    assert.equal(out.incidentRecorded, true);
+    assert.deepEqual(holders(index), []);
+    // Another booking cannot take the unverified day.
+    slotWritesDown = false;
+    const other = await SlotIndex.reserveBookedSpan(confirmed('CD1-OTHER', '2:00 PM'), NOW, { config });
+    assert.equal(other.ok, false);
+    assert.equal(other.occupancyIncident, true);
+    // Reconciliation restores the span and reopens the day.
+    const rec = await SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(rec.repaired, 1);
+    assert.equal(rec.stillOpen, 0);
+    assert.deepEqual(holders(index), ['CD1-F1']);
+    assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
+    const later = await SlotIndex.reserveBookedSpan(confirmed('CD1-OTHER', '2:00 PM'), NOW, { config: withCapacity(2) });
+    assert.equal(later.ok, true);
+  });
+
+  it('F1: incident persistence failure stops before the confirmation commit', async () => {
+    seed(pending('CD1-F1-INC'));
+    const realSet = index.setJSON.bind(index);
+    index.setJSON = async (key, value, opts) => {
+      if (String(key).startsWith('incident/')) throw new Error('incident_store_down');
+      return realSet(key, value, opts);
+    };
+    let commits = 0;
+    const out = await CC.protectConfirmation({
+      bookingId: 'CD1-F1-INC',
+      env: ON,
+      nowMs: NOW,
+      run: async () => { commits += 1; return { ok: true }; },
+      deps: { reportOccupancyAlert: async () => ({ logged: true }) },
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.statusCode, 503);
+    assert.equal(out.committed, false);
+    assert.equal(out.incidentRecorded, false);
+    assert.equal(commits, 0, 'confirmation commit must not start without the durable incident');
+    assert.equal((await stored('CD1-F1-INC')).appointmentStatus, 'pending_review');
+  });
+
+  it('F1: bounded incident write acknowledgement without persistence prevents a multi-day commit', { timeout: 1500 }, async () => {
+    const booking = pending('CD1-F1-ACK', '8:00 AM', { appointmentSchedule: { days: [
+      { date: DATE, slots: ['8:00 AM'] }, { date: DATE2, slots: ['8:00 AM'] },
+    ] } });
+    seed(booking);
+    const write = index.setJSON.bind(index);
+    const read = index.get.bind(index);
+    const incidentWrites = [];
+    const incidentReads = [];
+    index.setJSON = async (key, value, options) => {
+      if (key.startsWith('incident/')) {
+        incidentWrites.push(value.date);
+        if (value.date === DATE2) return { modified: true }; // acknowledged but never persisted
+      }
+      return write(key, value, options);
+    };
+    index.get = async (key, options) => {
+      if (key.startsWith('incident/')) incidentReads.push(options.consistency);
+      return read(key, options);
+    };
+    const alerts = [];
+    const result = await CC.protectConfirmation({
+      bookingId: booking.id, env: ON, nowMs: NOW,
+      run: () => assert.fail('confirmation commit must not run'),
+      deps: { reportOccupancyAlert: async ({ meta }) => alerts.push(meta.phase) },
+    });
+    assert.equal(result.statusCode, 503);
+    assert.equal(result.committed, false);
+    assert.equal(result.incidentRecorded, false);
+    assert.deepEqual(incidentWrites, [DATE, DATE2]);
+    assert.deepEqual(incidentReads, ['strong', 'strong']);
+    assert.deepEqual(alerts, ['precommit_incident']);
+    assert.deepEqual(await stored(booking.id), booking);
+    assert.deepEqual(keysOf(index, booking.id), []);
+    assert.deepEqual((await SlotIndex.listOccupancyIncidents()).map((row) => row.date), [DATE]);
+  });
+
+  it('F1: foreign incident blocks confirmation even when the full span is already held', async () => {
+    const booking = pending('CD1-F1-HELD', '8:00 AM', { appointmentSchedule: { days: [
+      { date: DATE, slots: ['8:00 AM'] }, { date: DATE2, slots: ['8:00 AM'] },
+    ] } });
+    const foreign = confirmed('CD1-F1-FOREIGN', '2:00 PM', { preferredDate: DATE2 });
+    seed(booking, foreign);
+    await keyFor(booking);
+    assert.equal((await SlotIndex.bookedSpanReady(booking, NOW)).complete, true);
+    assert.equal((await SlotIndex.recordOccupancyIncident(foreign)).ok, true);
+    const before = [...index.data];
+    let commits = 0;
+    const result = await CC.protectConfirmation({
+      bookingId: booking.id, env: ON, nowMs: NOW,
+      run: async () => { commits += 1; return { ok: true }; },
+    });
+    assert.equal(commits, 0, 'a foreign incident must block the commit even without a new reservation');
+    assert.equal(result.statusCode, 503);
+    assert.equal(result.error, 'booking_verification_unavailable');
+    assert.deepEqual(await stored(booking.id), booking);
+    assert.deepEqual([...index.data], before);
+  });
+
+  it('F1: allocation attempted after commit is blocked by the incident that already exists', async () => {
+    seed(pending('CD1-F1-GAP'));
+    let competing;
+    const out = await CC.protectConfirmation({
+      bookingId: 'CD1-F1-GAP',
+      env: ON,
+      nowMs: NOW,
+      run: async () => {
+        await bookings.setJSON('CD1-F1-GAP', confirmed('CD1-F1-GAP'));
+        competing = await SlotIndex.reserveBookedSpan(confirmed('CD1-F1-COMPETE', '2:00 PM'), NOW, { config });
+        return { ok: true, transitioned: true, booking: confirmed('CD1-F1-GAP') };
+      },
+    });
+    assert.equal(competing.ok, false);
+    assert.equal(competing.occupancyIncident, true);
+    assert.equal(out.ok, true);
+    assert.equal(out.occupancyVerified, true);
+  });
+
+  it('F1: repeated confirmation after 503 reconciles, closes the incident, then notifies once', async () => {
+    seed(pending('CD1-F1-RETRY'));
+    let notified = 0;
+    const originalSync = SlotIndex.syncSlotIndex;
+    try {
+      SlotIndex.syncSlotIndex = async (booking) => {
+        for (const key of keysOf(index, booking.id)) await index.delete(key);
+        index.failWrites = true;
+        return { ok: false, error: 'injected_post_commit_index_failure' };
+      };
+      const first = await BookingConfirm.confirmAppointment({
+        bookingId: 'CD1-F1-RETRY',
+        transitionEnv: ON,
+        now: new Date(NOW).toISOString(),
+        deps: {
+          notifyConfirmed: async (booking) => { notified += 1; return booking; },
+        },
+      });
+      assert.equal(first.ok, false);
+      assert.equal(first.statusCode, 503);
+      assert.equal(first.committed, true);
+      assert.equal(notified, 0);
+      assert.equal((await stored('CD1-F1-RETRY')).capacityReconciliation.status, 'pending_verification');
+    } finally {
+      SlotIndex.syncSlotIndex = originalSync;
+      index.failWrites = false;
+    }
+
+    const retry = await BookingConfirm.confirmAppointment({
+      bookingId: 'CD1-F1-RETRY',
+      transitionEnv: ON,
+      now: new Date(NOW + 1000).toISOString(),
+      deps: { notifyConfirmed: async (booking) => { notified += 1; return booking; } },
+    });
+    assert.equal(retry.ok, true);
+    assert.equal(retry.confirmed, true);
+    assert.equal(retry.idempotent, true);
+    assert.equal(notified, 1);
+    assert.equal((await stored('CD1-F1-RETRY')).capacityReconciliation, null);
+    assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
+  });
+
+  it('F1: verified occupancy succeeds once when only incident cleanup fails', async () => {
+    seed(pending('CD1-F1-CLOSE'));
+    let notified = 0;
+    const originalClose = SlotIndex.closeOccupancyIncident;
+    try {
+      SlotIndex.closeOccupancyIncident = async () => ({ ok: false, error: 'incident_close_unverified' });
+      const result = await BookingConfirm.confirmAppointment({
+        bookingId: 'CD1-F1-CLOSE',
+        transitionEnv: ON,
+        now: new Date(NOW).toISOString(),
+        deps: { notifyConfirmed: async (booking) => { notified += 1; return booking; } },
+      });
+      assert.equal(result.ok, true);
+      assert.equal(result.confirmed, true);
+      assert.equal(result.incidentCleanupPending, true);
+      assert.equal(result.occupancyVerified, true);
+      assert.equal(notified, 1, 'verified confirmation notice is not lost behind a cleanup-only failure');
+      assert.equal((await stored('CD1-F1-CLOSE')).capacityReconciliation, null);
+      assert.equal((await SlotIndex.listOccupancyIncidents()).length, 1, 'conservative incident remains for the worker');
+    } finally {
+      SlotIndex.closeOccupancyIncident = originalClose;
+    }
+    const reconciled = await SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(reconciled.repaired, 1);
+    assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
+  });
+
+  it('F1: reconcile keeps the incident open while the store still fails, closes it for a cancelled booking', async () => {
+    seed(confirmed('CD1-F2'));
+    await SlotIndex.recordOccupancyIncident(confirmed('CD1-F2'), { reason: 'test' });
+    index.failWrites = true;
+    const Rec = SlotIndex;
+    const r1 = await Rec.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(r1.ok, false);
+    assert.equal(r1.stillOpen, 1);
+    index.failWrites = false;
+    await bookings.setJSON('CD1-F2', confirmed('CD1-F2', '10:00 AM', { appointmentStatus: 'cancelled', status: 'Cancelled', jobStatus: 'cancelled' }));
+    const r2 = await Rec.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(r2.closed, 1);
+    assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
+  });
+
+  it('F1: reconciler re-verifies after reserve and never closes an unpersisted span', async () => {
+    const booking = confirmed('CD1-F1-NOOP', '10:00 AM', {
+      capacityReconciliation: { version: 1, status: 'pending_verification', dates: [DATE] },
+    });
+    seed(booking);
+    await SlotIndex.recordOccupancyIncident(booking, { reason: 'test_noop' });
+    const realSet = index.setJSON.bind(index);
+    index.setJSON = async (key, value, opts) => {
+      if (String(key).startsWith('incident/') || String(key).startsWith('span-claim/')) return realSet(key, value, opts);
+      return { modified: true }; // provider acknowledged, but the slot is absent
+    };
+    const result = await SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(result.ok, false);
+    assert.equal(result.stillOpen, 1);
+    assert.equal(result.repaired, 0);
+    assert.equal((await SlotIndex.listOccupancyIncidents()).length, 1);
+    assert.equal((await stored('CD1-F1-NOOP')).capacityReconciliation.status, 'pending_verification');
+  });
+
+  it('F1: worker cannot close the pre-commit block while confirmation holds the day lock', async () => {
+    const booking = pending('CD1-F1-WORKER');
+    seed(booking);
+    let entered;
+    let resume;
+    const beforeCommit = new Promise((resolve) => { entered = resolve; });
+    const releaseCommit = new Promise((resolve) => { resume = resolve; });
+    const confirming = CC.protectConfirmation({ bookingId: booking.id, env: ON, nowMs: NOW, run: async () => {
+      entered();
+      await releaseCommit;
+      return { ok: false, error: 'injected_before_commit' };
+    } });
+    await beforeCommit;
+    let waiting;
+    const trying = new Promise((resolve) => { waiting = resolve; });
+    const worker = SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW, withDayLocks(dates, work) {
+      waiting();
+      return CC.withCapacityLock(dates, work);
+    } });
+    await trying;
+    try {
+      assert.equal((await SlotIndex.listOccupancyIncidents()).length, 1);
+      const competitor = await SlotIndex.reserveBookedSpan(pending('CD1-F1-OTHER', '2:00 PM'), NOW);
+      assert.equal(competitor.occupancyIncident, true);
+    } finally { resume(); }
+    await Promise.all([confirming, worker]);
+    assert.deepEqual(await SlotIndex.listOccupancyIncidents(), []);
+  });
+
+  it('F1: a failed repair retains booked cells that already existed', async () => {
+    const booking = confirmed('CD1-F1-RETAIN', '10:00 AM', { appointmentDurationMinutes: 240 });
+    seed(booking);
+    const own = SlotIndex.slotIndexKey({ slotDate: DATE, slotTime: '10:00 AM', state: 'booked', bookingId: booking.id });
+    await index.setJSON(own, 1);
+    await SlotIndex.recordOccupancyIncident(booking);
+    const write = index.setJSON.bind(index);
+    index.setJSON = async (key, ...args) => {
+      if (SlotIndex.parseSlotIndexKey(key) && key !== own) throw new Error('injected_repair_failure');
+      return write(key, ...args);
+    };
+    const result = await SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(result.stillOpen, 1);
+    assert.deepEqual(keysOf(index, booking.id), [own]);
+  });
+
+  it('F1: production refuses confirmation when capacity protection is disabled', async () => {
+    const isolation = require('../netlify/lib/runtime-isolation');
+    const readState = isolation.runtimeIsolationState;
+    try {
+      isolation.runtimeIsolationState = () => ({ runtime: 'netlify', reason: 'production', allowed: true });
+      const result = await CC.protectConfirmation({ env: { CONTEXT: 'production' }, run: () => assert.fail('commit invoked') });
+      assert.equal(result.statusCode, 503);
+    } finally {
+      isolation.runtimeIsolationState = readState;
+    }
+  });
+
+  it('F1: reconciler keeps the incident open when durable booking-state resolution fails', async () => {
+    const booking = confirmed('CD1-F1-STATE', '10:00 AM', {
+      capacityReconciliation: { version: 1, status: 'pending_verification', dates: [DATE] },
+    });
+    seed(booking);
+    await keyFor(booking);
+    await SlotIndex.recordOccupancyIncident(booking, { reason: 'test_state_failure' });
+    const originalSet = bookings.setJSON.bind(bookings);
+    bookings.setJSON = async (key, value, opts) => {
+      if (key === booking.id && value && value.capacityReconciliation === null) throw new Error('booking_state_down');
+      return originalSet(key, value, opts);
+    };
+    const result = await SlotIndex.reconcileOccupancyIncidents({ readBooking: stored, nowMs: NOW });
+    assert.equal(result.ok, false);
+    assert.equal(result.stillOpen, 1);
+    assert.equal(result.errors, 1);
+    assert.equal((await SlotIndex.listOccupancyIncidents()).length, 1);
+  });
+
+  it('F1: confirmAppointment sends no notice when occupancy is unverified', async () => {
+    let notified = 0;
+    const res = await BookingConfirm.confirmAppointment({
+      bookingId: 'CD1-N',
+      deps: {
+        transition: async () => ({ ok: false, error: 'confirmation_occupancy_unverified', statusCode: 503, occupancyRepairNeeded: true, userMessage: 'x' }),
+        notifyConfirmed: async (b) => { notified += 1; return b; },
+      },
+    });
+    assert.equal(res.confirmed, false);
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.occupancyRepairNeeded, true);
+    assert.equal(notified, 0);
+  });
+
   it('storage, lock and configuration failures fail closed (503) and never run the transition', async () => {
     seed(pending('CD1-Z'));
     const run = async () => { throw new Error('must not run'); };
@@ -396,7 +733,7 @@ describe('confirmed capacity: manual confirmation', () => {
     assert.deepEqual([...new Set(seen[0])].sort(), [DATE, DATE2]);
   });
 
-  it('nested capacity operation on held dates runs inside the outer lock (no self-deadlock); partial overlap is refused', async () => {
+  it('verification incident blocks a nested allocation until confirmation is durably verified', async () => {
     seed(pending('CD1-NEST'));
     const out = await CC.protectConfirmation({
       bookingId: 'CD1-NEST',
@@ -408,7 +745,8 @@ describe('confirmed capacity: manual confirmation', () => {
       },
     });
     assert.equal(out.ok, true);
-    assert.equal(out.inner.ok, true);
+    assert.equal(out.inner.ok, false);
+    assert.equal(out.inner.occupancyIncident, true);
     assert.equal(out.cross.error, 'nested_capacity_lock_refused');
   });
 });
@@ -654,6 +992,41 @@ describe('real PostgreSQL day lock (verified disposable database)', { skip: !PG_
     }
   });
 
+  it('F1: independent PostgreSQL clients serialize replacement and cleanup of one booking', async () => {
+    const { PrismaClient } = require('@prisma/client');
+    const { PrismaPg } = require('@prisma/adapter-pg');
+    const second = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+    try {
+      let count = 0;
+      SlotIndex.setSlotIndexSyncLockFactory(() => CE.createPostgresLock({ prisma: count++ === 0 ? prisma : second }));
+      const old = confirmed('CD1-SYNC-PG', '8:00 AM');
+      const next = { ...old, bookingVersion: 2, preferredTime: '2:00 PM' };
+      let begin;
+      let release;
+      const writing = new Promise((resolve) => { begin = resolve; });
+      const unblock = new Promise((resolve) => { release = resolve; });
+      const write = index.setJSON.bind(index);
+      index.setJSON = async (key, ...args) => {
+        if (SlotIndex.parseSlotIndexKey(key)?.slotTime === '8:00 AM') {
+          begin();
+          await unblock;
+        }
+        return write(key, ...args);
+      };
+      const first = SlotIndex.syncSlotIndex(old);
+      await writing;
+      const later = SlotIndex.syncSlotIndex(next, { previous: old });
+      release();
+      const results = await Promise.all([first, later]);
+      assert.equal(results.every((result) => result.ok), true);
+      assert.deepEqual(holders(index, DATE, '8:00 AM'), []);
+      assert.deepEqual(holders(index, DATE, '2:00 PM'), [old.id]);
+    } finally {
+      SlotIndex.setSlotIndexSyncLockFactory(null);
+      await second.$disconnect();
+    }
+  });
+
   it('checkout finalizations vs admin creations of one window → exactly 1', async () => {
     const body = { firstName: 'T', phone: '2015550100', zipCode: '07601', vehicles: [{ cat: 'cars', pkgId: 'maint', tierKey: 'small', addons: [] }], preferredDate: DATE, preferredTime: '12:00 PM' };
     const rs = await Promise.all([
@@ -687,18 +1060,21 @@ describe('real PostgreSQL day lock (verified disposable database)', { skip: !PG_
     assert.equal(rs.filter((r) => r.transitioned).length, 1);
   });
 
-  it('nested acquisition of the held date inside a confirmation completes (no advisory-lock self-deadlock)', async () => {
+  it('pre-commit incident blocks a nested allocation without advisory-lock self-deadlock', async () => {
     seed(pending('CD1-PGN', '8:00 AM', { preferredDate: DATE2 }));
     const started = Date.now();
+    let inner;
     const out = await CC.protectConfirmation({
       bookingId: 'CD1-PGN',
       env: ON,
       run: async () => {
-        const inner = await CC.reserveFinal(pending('CD1-PGNI', '10:00 AM', { preferredDate: DATE2 }), NOW, { config, env: ON });
-        return { ok: inner.ok };
+        inner = await CC.reserveFinal(pending('CD1-PGNI', '10:00 AM', { preferredDate: DATE2 }), NOW, { config, env: ON });
+        return { ok: true };
       },
     });
     assert.equal(out.ok, true);
+    assert.equal(inner.ok, false);
+    assert.equal(inner.occupancyIncident, true);
     assert.ok(Date.now() - started < 4000, 'well below the 5 s lock wait');
   });
 

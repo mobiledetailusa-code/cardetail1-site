@@ -54,7 +54,9 @@ async function main() {
     expected.set(slotIndexKey({ ...hold, bookingId: id }), id);
   }
 
-  const indexKeys = await listEveryIndexEntry(store);
+  // The store also contains F1 incident and per-booking generation metadata.
+  // Drift accounting and --repair must only inspect real occupancy keys.
+  const indexKeys = (await listEveryIndexEntry(store)).filter((key) => !!parseSlotIndexKey(key));
   const present = new Set(indexKeys);
 
   const missing = [...expected.keys()].filter((key) => !present.has(key));

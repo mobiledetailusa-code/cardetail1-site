@@ -1,9 +1,6 @@
 # Feature map: CRM (leads, customer overview, assisted booking)
 
-**State:** implemented, not merged.
-- Phase 1: PR #465, head `e930187a` (rebased on master `332cf935` 2026-12-10; was `5769004a`).
-- Phase 2: PR #466, head `ec59a1cd` (rebased; was `fc06015b`), stacked on #465. It contains Phase 1 compatibility fixes, so the two must merge together.
-- Not deployed. Every flag is absent (off). Activation is blocked on recovery readiness.
+**State:** merged as `755e1475`, deployed and enabled 2026-12-10 in deploy `6b1b4189` (`CD1_CRM_ASSISTED_BOOKING=true`, last verified 2026-12-11). Rollback deploy `6b1b3d64` has the same code with CRM gates off. Verbal-SMS gates remain off. Production containment was not completed on 2026-12-12; see `state.md`.
 
 | Section | Content |
 |---|---|
@@ -46,11 +43,8 @@
 - Customer portal access by SMS needs a verified phone.
 
 **Next steps:**
-1. Recovery readiness, then activation: exact steps and commands in `runbooks.md` §6.6.
-2. Owner review, then merge #465 + #466 together, CI 6/6.
-3. Release with flags off.
-4. Owner approves proposal validity, then sets `CD1_CRM_ASSISTED_BOOKING=true`.
-5. Smoke-test with a synthetic lead.
-6. Later, optional: campaign update, then the verbal-SMS gates.
+1. Keep verbal-SMS gates off until the campaign update is approved.
+2. Release F1 only after independent review and fresh CI 6/6; CRM confirmation uses the same authoritative confirmation path.
+3. Prepare F4 conflict-safe cross-store account linking before changing identity behavior; see `f4-customer-identity-linking.md`.
 
 Owner-facing details: `docs/crm-verbal-sms-consent.md` (on #466). PR descriptions of #465 and #466 hold the full change logs.

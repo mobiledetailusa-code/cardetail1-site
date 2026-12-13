@@ -1083,6 +1083,10 @@ function bookingConfirmed(b) {
   return require('./booking-confirm').isConfirmedBooking(b);
 }
 
+function confirmationOccupancyUnresolved(b) {
+  return require('./slot-index').reconciliationIsOpen(b);
+}
+
 const DIRECT_ERRORS = { booking_slot_unavailable: 'slot_unavailable', booking_time_unavailable: 'slot_unavailable', capacity_conflict: 'slot_unavailable' };
 
 /** Every step is idempotent; a retry with the same key resumes where it stopped. */
@@ -1169,7 +1173,7 @@ async function runDirectSteps(s, bookingId, d, { replayed }) {
   let confirmation = { requested: !!rec.confirmRequested, status: 'not_requested', error: null };
   const current = await readBooking().catch(() => booking) || booking;
   if (rec.confirmRequested) {
-    if (bookingConfirmed(current)) confirmation = { requested: true, status: 'confirmed', error: null };
+    if (bookingConfirmed(current) && !confirmationOccupancyUnresolved(current) && !current.occupancyRecoveredByWorker) confirmation = { requested: true, status: 'confirmed', error: null };
     else {
       let r;
       try {
@@ -1179,7 +1183,11 @@ async function runDirectSteps(s, bookingId, d, { replayed }) {
       }
       confirmation = r && r.ok
         ? { requested: true, status: 'confirmed', error: null, notice: r.notification || null }
-        : { requested: true, status: 'pending_review', error: (r && r.error) || 'confirm_failed' };
+        : {
+          requested: true,
+          status: r && (r.error === 'confirmation_occupancy_unverified' || r.committed === true) ? 'reconciliation_required' : 'pending_review',
+          error: (r && r.error) || 'confirm_failed',
+        };
     }
   }
 
@@ -1189,7 +1197,15 @@ async function runDirectSteps(s, bookingId, d, { replayed }) {
   //    resend only a channel that failed, never a delivered one.
   const latest = await readBooking().catch(() => current) || current;
   let notification;
-  if (bookingConfirmed(latest)) {
+  const occupancyUnresolved = confirmation.status === 'reconciliation_required' || confirmationOccupancyUnresolved(latest);
+  if (occupancyUnresolved) {
+    notification = {
+      event: 'booking.confirmation_withheld',
+      status: 'suppressed',
+      reason: 'occupancy_reconciliation_required',
+      channels: {},
+    };
+  } else if (bookingConfirmed(latest)) {
     notification = { event: 'booking.confirmed', ...(confirmation.notice ? { status: confirmation.notice.status, channels: confirmation.notice.channels } : { status: 'already_handled' }) };
   } else {
     let txn = null;
@@ -1217,8 +1233,8 @@ async function runDirectSteps(s, bookingId, d, { replayed }) {
   const final = fin.proposal || rec;
   return {
     bookingId,
-    appointmentStatus: (latest && latest.appointmentStatus) || null,
-    confirmed: bookingConfirmed(latest),
+    appointmentStatus: occupancyUnresolved ? 'pending_review' : (latest && latest.appointmentStatus) || null,
+    confirmed: bookingConfirmed(latest) && !occupancyUnresolved,
     totalCents: rec.quote.totalCents,
     confirmation: { requested: confirmation.requested, status: confirmation.status, error: confirmation.error },
     notification,

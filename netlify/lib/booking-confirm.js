@@ -102,6 +102,9 @@ async function confirmBookingTransition({
       });
     },
   });
+  if (result && result.ok && require('./slot-index').reconciliationIsOpen(result.booking)) {
+    return { ok: false, error: 'confirmation_occupancy_unverified', statusCode: 503, committed: true, occupancyRepairNeeded: true };
+  }
   // Revenue is emitted only for a booking that is confirmed (never on failure).
   if (result && result.ok && result.booking) await settleConfirmationAnalytics(result.booking);
   return result;
@@ -294,10 +297,14 @@ async function confirmAppointment({
       confirmed: false,
       error: transition.error || 'confirm_failed',
       statusCode: transition.statusCode || 409,
+      ...(transition.occupancyRepairNeeded ? { occupancyRepairNeeded: true } : {}),
+      ...(Object.prototype.hasOwnProperty.call(transition, 'committed') ? { committed: transition.committed } : {}),
+      ...(Object.prototype.hasOwnProperty.call(transition, 'incidentRecorded') ? { incidentRecorded: transition.incidentRecorded } : {}),
+      ...(transition.userMessage ? { userMessage: transition.userMessage } : {}),
     };
   }
   let booking = transition.booking;
-  const attempt = !!transition.transitioned || notifyOnIdempotent === true;
+  const attempt = !!transition.transitioned || !!transition.reconciled || !!booking?.occupancyRecoveredByWorker || notifyOnIdempotent === true;
   let noticeError = null;
   if (attempt) {
     try {
@@ -335,6 +342,8 @@ async function confirmAppointment({
     booking,
     bookingVersion: booking && booking.bookingVersion,
     notification,
+    ...(transition.occupancyVerified ? { occupancyVerified: true } : {}),
+    ...(transition.incidentCleanupPending ? { incidentCleanupPending: true } : {}),
   };
 }
 

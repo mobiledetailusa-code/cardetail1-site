@@ -385,6 +385,16 @@ async function lockedOnce(dates, work) {
   return atomically(dates, () => _held.run(new Set(dates), work));
 }
 
+async function reconcileConfirmationOccupancy() {
+  try {
+    const store = await strongStore();
+    return await SlotIndex.withSlotIndexStore(store, () => SlotIndex.reconcileOccupancyIncidents({ withDayLocks: lockedOnce }));
+  } catch (err) {
+    console.error('[occupancy-reconcile] OCCUPANCY_INCIDENTS_UNREADABLE', String(err && err.code || 'store_unavailable'));
+    return { ok: false, error: 'incidents_unreadable' };
+  }
+}
+
 function normalizeFailure(result) {
   if (result && result.ok === false && result.error === 'booking_verification_unavailable' && !result.statusCode) return UNAVAILABLE;
   return result;
@@ -414,7 +424,8 @@ function normalizeFailure(result) {
  * failure is 503; an unapproved configuration keeps the existing span.
  */
 async function protectConfirmation({ bookingId, run, env = process.env, nowMs = Date.now(), config = null, deps = {} }) {
-  if (!confirmedCapacityActive(env)) return run();
+  const hosted = require('./runtime-isolation').runtimeIsolationState().runtime === 'netlify';
+  if (!confirmedCapacityActive(env)) return hosted ? UNAVAILABLE : run();
   const id = String(bookingId || '').trim();
   let booking;
   try {
@@ -422,7 +433,8 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
   } catch {
     return UNAVAILABLE;
   }
-  if (!booking || isConfirmed(booking)) return run();
+  if (!booking) return hosted ? { ok: false, error: 'not_found', statusCode: 404 } : run();
+  if (!hosted && isConfirmed(booking) && !SlotIndex.reconciliationIsOpen(booking)) return run();
   const loadedCfg = await availabilityConfig(config, deps);
   if (!loadedCfg.ok) return UNAVAILABLE;
   const DE = require('./duration-enforcement');
@@ -432,17 +444,22 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
   const cfg = enforcing ? { ok: true, config: DE.capacityConfig(loadedCfg.config) } : loadedCfg;
   const target = asConfirmed(booking);
   const dates = datesOf(booking, target);
-  if (!dates.length) return run(); // no schedule: consumes no capacity
+  if (!dates.length) return hosted ? UNAVAILABLE : run();
   const result = await lockedOnce(dates, async () => {
     let fresh;
     try {
-      fresh = (await readOne(id, deps)) || booking;
+      fresh = await readOne(id, deps);
     } catch {
       return UNAVAILABLE;
     }
-    if (isConfirmed(fresh)) return run();
+    if (!fresh || !datesOf(fresh).every((date) => dates.includes(date))) return UNAVAILABLE;
+    if (isConfirmed(fresh) && !SlotIndex.reconciliationIsOpen(fresh)) {
+      if (!hosted) return run();
+      const ready = await SlotIndex.bookedSpanReady(fresh, nowMs);
+      return ready.ok && ready.complete ? run() : UNAVAILABLE;
+    }
     let durationPatch = null;
-    if (enforcing) {
+    if (enforcing && !isConfirmed(fresh)) {
       const resolved = await DE.resolvePlan({ booking: fresh, date: fresh.preferredDate, startTime: fresh.preferredTime, config: loadedCfg.config, reason: 'confirm', env });
       if (!resolved.ok) return UNAVAILABLE;
       if (resolved.plan && !resolved.plan.ok) {
@@ -459,80 +476,207 @@ async function protectConfirmation({ bookingId, run, env = process.env, nowMs = 
     // ready): a request holding only its known minimum (unknown add-on
     // minutes) is confirmed until the end of the day, and those cells are
     // checked and held here, inside the lock.
-    if (!durationPatch) durationPatch = DE.conservativeConfirmFields(fresh) || null;
+    if (!durationPatch && !isConfirmed(fresh)) durationPatch = DE.conservativeConfirmFields(fresh) || null;
     const projected = asConfirmed(durationPatch ? { ...fresh, ...durationPatch } : fresh);
-    return flexScoped(projected, nowMs, deps, () => confirmInsideLock({ id, dates, projected, durationPatch, run, cfg, nowMs, deps }), { env, counts: require('./flexible-arrival-start').COUNTS.confirmed });
+    return flexScoped(projected, nowMs, deps, () => confirmInsideLock({ id, dates, fresh, projected, durationPatch, run, cfg, nowMs, deps }), { env, counts: require('./flexible-arrival-start').COUNTS.confirmed });
   });
   return normalizeFailure(result);
 }
 
 /** protectConfirmation steps 2–5, inside the day lock (and the flexible scope). */
-async function confirmInsideLock({ id, dates, projected, durationPatch, run, cfg, nowMs, deps }) {
-  {
-    const { writes } = SlotIndex.spanWritesFor(projected);
-    if (!writes.length) return run();
+async function confirmInsideLock({ id, dates, fresh, projected, durationPatch, run, cfg, nowMs, deps }) {
+  const { writes } = SlotIndex.spanWritesFor(projected);
+  if (!writes.length) return UNAVAILABLE;
+
+  const alert = async (detail, meta = {}) => {
     try {
-      for (const slot of writes) {
-        const held = await confirmedHoldersOn(slot, id, nowMs, deps);
-        if (held >= capacityForSlot(slot.slotDate, slot.slotTime, cfg.config, new Date(nowMs))) {
-          return { ok: false, error: 'capacity_conflict', statusCode: 409, cell: `${slot.slotDate} ${slot.slotTime}` };
-        }
-      }
+      if (deps.reportOccupancyAlert) return await deps.reportOccupancyAlert({ bookingId: id, detail, meta });
+      const { reportOpsStabilityAlert, ALERT_KINDS } = require('./ops-stability-alerts');
+      return await reportOpsStabilityAlert({
+        kind: ALERT_KINDS.CONFIRMATION_OCCUPANCY_UNRESOLVED,
+        bookingId: id,
+        detail,
+        meta,
+      });
     } catch {
-      return UNAVAILABLE;
+      return null;
     }
-    let before;
+  };
+  const closeIncident = async (incident) => {
     try {
-      before = await ownKeys(id, dates);
-    } catch {
-      return UNAVAILABLE;
-    }
-    const ready = await SlotIndex.bookedSpanReady(projected, nowMs);
-    if (!ready.ok) return UNAVAILABLE;
-    let wrote = false;
-    if (!ready.complete) {
-      const r = await SlotIndex.reserveBookedSpan(projected, nowMs, { config: cfg.config });
-      wrote = true;
-      if (!r || !r.ok) {
-        await restoreOwnKeys(id, dates, before);
-        return r && r.error === 'booking_slot_unavailable'
-          ? { ok: false, error: 'capacity_conflict', statusCode: 409 }
-          : UNAVAILABLE;
+      for (const key of (incident && incident.keys) || []) {
+        const closed = await SlotIndex.closeOccupancyIncident(key);
+        if (!closed || !closed.ok) return false;
       }
-    }
-    let out;
-    try {
-      out = durationPatch ? await run(durationPatch) : await run();
-    } catch (err) {
-      out = { ok: false, error: 'confirm_failed', statusCode: 500, thrown: true };
-    }
-    if (out && out.ok) {
-      // The #436 commit re-syncs the index; verify and repair inside the lock.
-      const after = await SlotIndex.bookedSpanReady(projected, nowMs);
-      if (!after.ok || !after.complete) {
-        const repaired = await SlotIndex.reserveBookedSpan(projected, nowMs, { config: cfg.config });
-        if (!repaired || !repaired.ok) {
-          console.warn('[checkout-capacity] confirmed_span_repair_failed', repaired && repaired.error);
-          return { ...out, occupancyRepairNeeded: true };
-        }
-      }
-      return out;
-    }
-    if (!wrote) return out;
-    // Ambiguous outcome guard: never release capacity of a booking that is
-    // in fact confirmed. Unreadable → keep the reservation (fail safe).
-    let now;
-    try {
-      now = await readOne(id, deps);
+      return true;
     } catch {
-      return { ...out, capacityRetained: 'outcome_unknown' };
+      return false;
     }
-    if (now && isConfirmed(now)) {
-      return { ok: false, error: 'confirmation_outcome_ambiguous', statusCode: 503, capacityRetained: 'confirmed' };
-    }
-    await restoreOwnKeys(id, dates, before);
-    return out;
+  };
+  const unresolved = (extra = {}) => ({
+    ok: false,
+    error: 'confirmation_occupancy_unverified',
+    statusCode: 503,
+    occupancyRepairNeeded: true,
+    userMessage: 'Confirmation is paused because the full appointment occupancy is not durably verified. The day remains blocked; retry after reconciliation.',
+    ...extra,
+  });
+
+  const alreadyConfirmed = isConfirmed(fresh);
+  try {
+    if (await SlotIndex.hasForeignOccupancyIncident(dates, id)) return UNAVAILABLE;
+  } catch {
+    return UNAVAILABLE;
   }
+  let incident = null;
+  if (alreadyConfirmed) {
+    incident = await SlotIndex.recordOccupancyIncident(projected, { reason: 'confirmation_retry_verifying', nowIso: new Date(nowMs).toISOString() });
+    if (!incident.ok) {
+      await alert('Confirmed booking reconciliation could not establish its durable day block.', { phase: 'retry_incident' });
+      return unresolved({ committed: true, incidentRecorded: false, capacityRetained: 'existing' });
+    }
+  }
+
+  try {
+    for (const slot of writes) {
+      const held = await confirmedHoldersOn(slot, id, nowMs, deps);
+      if (held >= capacityForSlot(slot.slotDate, slot.slotTime, cfg.config, new Date(nowMs))) {
+        if (alreadyConfirmed) {
+          await alert('Confirmed booking still conflicts with occupied capacity.', { phase: 'retry_capacity_conflict', date: slot.slotDate });
+          return unresolved({ committed: true, incidentRecorded: true });
+        }
+        return { ok: false, error: 'capacity_conflict', statusCode: 409, cell: `${slot.slotDate} ${slot.slotTime}` };
+      }
+    }
+  } catch {
+    return alreadyConfirmed ? unresolved({ committed: true, incidentRecorded: true }) : UNAVAILABLE;
+  }
+
+  let before;
+  try {
+    before = await ownKeys(id, dates);
+  } catch {
+    return alreadyConfirmed ? unresolved({ committed: true, incidentRecorded: true }) : UNAVAILABLE;
+  }
+  const ready = await SlotIndex.bookedSpanReady(projected, nowMs);
+  if (!ready.ok) return alreadyConfirmed ? unresolved({ committed: true, incidentRecorded: true }) : UNAVAILABLE;
+  let wrote = false;
+  if (!ready.complete) {
+    const reserved = await SlotIndex.reserveBookedSpan(projected, nowMs, { config: cfg.config, preserveExisting: true });
+    wrote = true;
+    if (!reserved || !reserved.ok) {
+      if (!alreadyConfirmed) await restoreOwnKeys(id, dates, before);
+      if (alreadyConfirmed) {
+        await alert('Confirmed booking occupancy could not be restored.', { phase: 'retry_reserve', error: reserved && reserved.error });
+        return unresolved({ committed: true, incidentRecorded: true, capacityRetained: 'incident' });
+      }
+      return reserved && reserved.error === 'booking_slot_unavailable'
+        ? { ok: false, error: 'capacity_conflict', statusCode: 409 }
+        : UNAVAILABLE;
+    }
+  }
+
+  const verifiedBeforeCommit = await SlotIndex.bookedSpanReady(projected, nowMs);
+  if (!verifiedBeforeCommit.ok || !verifiedBeforeCommit.complete) {
+    if (!alreadyConfirmed && wrote) await restoreOwnKeys(id, dates, before);
+    return alreadyConfirmed ? unresolved({ committed: true, incidentRecorded: true }) : UNAVAILABLE;
+  }
+
+  if (alreadyConfirmed) {
+    let out;
+    try { out = await run(); } catch { out = { ok: false, error: 'confirm_failed', statusCode: 500 }; }
+    if (!out || !out.ok) return unresolved({ committed: true, incidentRecorded: true, capacityRetained: 'verified' });
+    const durable = await SlotIndex.resolveBookingReconciliation(projected, nowMs);
+    if (!durable.ok) {
+      await alert('Verified occupancy could not clear the durable reconciliation state.', { phase: 'retry_resolve', error: durable.error });
+      return unresolved({ committed: true, incidentRecorded: true, capacityRetained: 'verified' });
+    }
+    if (!(await closeIncident(incident))) {
+      await alert('Verified occupancy could not close its day incident.', { phase: 'retry_close' });
+      return {
+        ...out,
+        booking: durable.booking || out.booking,
+        reconciled: true,
+        occupancyVerified: true,
+        incidentCleanupPending: true,
+      };
+    }
+    return { ...out, booking: durable.booking || out.booking, reconciled: true, occupancyVerified: true };
+  }
+
+  // The day block is durable before the confirmation commit. If this write
+  // fails, the booking stays pending and no confirmation is attempted.
+  incident = await SlotIndex.recordOccupancyIncident(projected, { reason: 'confirmation_verifying', nowIso: new Date(nowMs).toISOString() });
+  if (!incident.ok) {
+    if (wrote) await restoreOwnKeys(id, dates, before);
+    await alert('Confirmation was stopped because its durable occupancy incident could not be recorded.', { phase: 'precommit_incident' });
+    return unresolved({ committed: false, incidentRecorded: false });
+  }
+
+  const verificationPatch = {
+    ...(durationPatch || {}),
+    capacityReconciliation: {
+      version: 1,
+      status: 'pending_verification',
+      reason: 'confirmation_occupancy_verification',
+      dates: incident.dates,
+      startedAt: new Date(nowMs).toISOString(),
+    },
+  };
+  let out;
+  try {
+    out = await run(verificationPatch);
+  } catch {
+    out = { ok: false, error: 'confirm_failed', statusCode: 500, thrown: true };
+  }
+  if (out && out.ok) {
+    let after = await SlotIndex.bookedSpanReady(projected, nowMs);
+    if (!after.ok || !after.complete) {
+      const repaired = await SlotIndex.reserveBookedSpan(projected, nowMs, { config: cfg.config, preserveExisting: true });
+      after = repaired && repaired.ok ? await SlotIndex.bookedSpanReady(projected, nowMs) : after;
+      if (!repaired || !repaired.ok || !after.ok || !after.complete) {
+        console.error('[checkout-capacity] confirmed_span_repair_failed', repaired && repaired.error);
+        await alert('Booking committed, but its complete occupancy could not be verified.', { phase: 'postcommit_repair', error: repaired && repaired.error });
+        return unresolved({ committed: true, incidentRecorded: true, capacityRetained: 'incident' });
+      }
+    }
+    const durable = await SlotIndex.resolveBookingReconciliation(out.booking || projected, nowMs);
+    if (!durable.ok) {
+      await alert('Complete occupancy was verified, but reconciliation state could not be cleared.', { phase: 'postcommit_resolve', error: durable.error });
+      return unresolved({ committed: true, incidentRecorded: true, capacityRetained: 'verified' });
+    }
+    if (!(await closeIncident(incident))) {
+      await alert('Complete occupancy was verified, but the day incident could not be closed.', { phase: 'postcommit_close' });
+      return {
+        ...out,
+        booking: durable.booking || out.booking,
+        occupancyVerified: true,
+        incidentCleanupPending: true,
+      };
+    }
+    return { ...out, booking: durable.booking || out.booking, occupancyVerified: true };
+  }
+
+  // Ambiguous outcome guard: the incident already blocks the day. Never
+  // release capacity or close the incident if the commit may have happened.
+  let stored;
+  try {
+    stored = await readOne(id, deps);
+  } catch {
+    await alert('Confirmation outcome is unreadable; occupancy remains blocked.', { phase: 'outcome_unknown' });
+    return unresolved({ committed: 'unknown', incidentRecorded: true, capacityRetained: 'outcome_unknown' });
+  }
+  if (stored && isConfirmed(stored)) {
+    await alert('Confirmation committed but the caller received a failure; reconciliation is required.', { phase: 'commit_ambiguous' });
+    return unresolved({ error: 'confirmation_outcome_ambiguous', committed: true, incidentRecorded: true, capacityRetained: 'confirmed' });
+  }
+  const closed = await closeIncident(incident);
+  if (wrote) await restoreOwnKeys(id, dates, before);
+  if (!closed) {
+    await alert('Failed confirmation left a conservative day block that needs reconciliation.', { phase: 'failed_close' });
+    return unresolved({ committed: false, incidentRecorded: true, capacityRetained: 'incident' });
+  }
+  return out;
 }
 
 /**
@@ -757,6 +901,7 @@ async function holdProposal(booking, { expiresAtMs, config = null, env = process
     const { writes } = SlotIndex.spanWritesFor(asBooking);
     if (!writes.length) return { ok: false, error: 'booking_time_unavailable', statusCode: 409 };
     try {
+      if (await SlotIndex.hasForeignOccupancyIncident(dates, id)) return UNAVAILABLE;
       // Conservative: every other active holder counts in full (no flexible
       // sharing for a hold), so a hold never claims room acceptance lacks.
       for (const slot of writes) {
@@ -872,6 +1017,7 @@ module.exports = {
   reserveServiceChange,
   confirmedCapacityActive,
   protectConfirmation,
+  reconcileConfirmationOccupancy,
   createWithCapacity,
   holdProposal,
   releaseProposalHold,

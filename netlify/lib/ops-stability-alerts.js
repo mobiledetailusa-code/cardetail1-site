@@ -14,6 +14,7 @@ const ALERT_KINDS = Object.freeze({
   CHANGE_REQUEST_INDEX_LAG: 'change_request_index_lag',
   PAYMENT_RECONCILE_QUARANTINED: 'payment_reconcile_quarantined',
   PAYMENT_RECONCILE_FAILED: 'payment_reconcile_failed',
+  CONFIRMATION_OCCUPANCY_UNRESOLVED: 'confirmation_occupancy_unresolved',
 });
 
 function enabled(value) {
@@ -34,6 +35,8 @@ function alertSubject(kind, bookingId) {
       return `Ops alert — payment reconcile quarantined (${ref})`;
     case ALERT_KINDS.PAYMENT_RECONCILE_FAILED:
       return `Ops alert — payment reconcile failed (${ref})`;
+    case ALERT_KINDS.CONFIRMATION_OCCUPANCY_UNRESOLVED:
+      return `Ops alert — confirmation occupancy unresolved (${ref})`;
     default:
       return `Ops alert — ${safeId(kind) || 'stability'} (${ref})`;
   }

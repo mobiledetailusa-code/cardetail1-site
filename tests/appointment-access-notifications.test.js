@@ -468,6 +468,24 @@ test('pending review customer status is not Confirmed', () => {
   assert.notEqual(customerFacingStatusLabel(pending), 'Confirmed');
 });
 
+test('confirmation pending occupancy verification stays pending in the portal projection', () => {
+  const { projectBookingForCustomer } = require('../netlify/lib/ops-schema');
+  const committed = {
+    ...baseBooking(),
+    status: 'Confirmed',
+    jobStatus: 'confirmed',
+    appointmentStatus: 'confirmed',
+    confirmedDate: '2099-06-16',
+    capacityReconciliation: { status: 'pending_verification' },
+  };
+  const hidden = projectBookingForCustomer(committed);
+  assert.equal(hidden.customerStatusKey, 'pending_review');
+  assert.equal(hidden.appointmentStatus, 'pending_review');
+  assert.equal(hidden.confirmedDate, '');
+  assert.equal(committed.appointmentStatus, 'confirmed');
+  assert.equal(projectBookingForCustomer({ ...committed, capacityReconciliation: null }).appointmentStatus, 'confirmed');
+});
+
 test('focus ref is opaque and not a booking id', async () => {
   const {
     ensureAppointmentPublicRef,

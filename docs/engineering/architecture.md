@@ -2,7 +2,7 @@
 
 ## Runtime
 - **Hosting:** Netlify site `cardetail1`, with static pages at the repo root plus `assets/`.
-- **Functions:** 87 Netlify Functions in `netlify/functions/`, with shared code in `netlify/lib/`. Some are v2, using `invocationMode: stream`.
+- **Functions:** 88 Netlify Functions in `netlify/functions/`, with shared code in `netlify/lib/`. Some are v2, using `invocationMode: stream`.
 - **Scheduled** (`netlify.toml`): `twilio-outbox-worker` (every 2 min), `confirm-analytics-recovery` (every 15 min), `request-expiry-sweep` (every 15 min; also runs the CRM proposal sweep when the CRM gate is on), `attribution-retention-purge` (daily 09:17 UTC).
 - **Storage:**
   - Netlify Blobs: site-wide stores. Every access goes through `netlify/lib/guarded-blobs.js`.
@@ -34,5 +34,5 @@
 
 ## Known structural risks
 - **Production DB migration lineage is unverified.** The live DB once had migrations absent from git. Never `migrate dev`/`reset`; baseline with `migrate resolve` (see `runbooks.md`).
-- **There is no repo-owned backup tooling for Postgres or Blobs.** That blocks CRM and any schema activation.
+- Repo-owned encrypted Blob and Postgres backup tooling exists (`scripts/blob-backup.js`, `pg-backup.js`, `blob-backup-daily.ps1`). The active tasks are still tied to the owner's Windows login/computer; cloud-independent execution is not implemented.
 - `DATABASE_URL` used to be shared with previews. Old deploys keep frozen env values; rotation is pending (see `roadmap-handoff.md`).
