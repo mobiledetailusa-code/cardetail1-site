@@ -584,11 +584,13 @@ async function handlePortalData(event, body) {
   // A partially resolved ownership set still answers 200/ok. The client must be
   // able to tell that apart from a real removal, or a transient Postgres outage
   // silently deletes the customer's history from the rendered portal.
+  const identity = require('../lib/appointment-booking-linkage');
+  const secureIdentity = identity.identityLinkEnabled();
   let ownershipComplete = true;
   let linkedAccountBookingIds = new Set();
   if (session.customerAccountId) {
     try {
-      const ids = await listBookingIdsForAccount(session.customerAccountId);
+      const ids = await listBookingIdsForAccount(session.customerAccountId, { strict: secureIdentity });
       linkedAccountBookingIds = new Set(ids.map((id) => normalizeBookingId(id)).filter(Boolean));
     } catch {
       ownershipComplete = false;
@@ -602,6 +604,30 @@ async function handlePortalData(event, body) {
   // below is unchanged, so a narrower candidate set can never widen access.
   const candidates = await buildCandidateBookings(session, sessionBookingIds, linkedAccountBookingIds);
   const all = candidates.bookings || [];
+  let resetBookingCache = secureIdentity && !ownershipComplete;
+  const verified = new Map();
+  if (secureIdentity) {
+    for (let i = 0; i < all.length; i += 8) {
+      await Promise.all(all.slice(i, i + 8).map(async (candidate) => {
+        const id = normalizeBookingId(candidate.id || candidate.bookingId);
+        if (!id) return;
+        const authority = await identity.verifiedOwnership(id);
+        if (!identity.ownershipAllows(session.customerAccountId, authority)) {
+          resetBookingCache = true;
+          ownershipComplete = authority.reason !== 'unavailable' && ownershipComplete;
+          return;
+        }
+        const { mirrorDigest } = require('../lib/booking-prisma-mirror');
+        const { sourceAuthority, ...snapshot } = candidate;
+        const { adaptHistoricalBooking } = require('../lib/historical-adapter');
+        const adapted = adaptHistoricalBooking(authority.raw);
+        const sameMirror = sourceAuthority === 'postgres' && adapted.ok
+          && mirrorDigest(adapted.booking) === mirrorDigest(snapshot);
+        const financialSource = sourceAuthority === undefined ? {} : { sourceAuthority: sameMirror ? 'postgres' : 'blob' };
+        verified.set(id, { booking: { ...authority.booking, ...financialSource }, owner: authority.owner });
+      }));
+    }
+  }
   // A capped mirror whose blob union failed is a short list, not the full history.
   if (candidates.contactComplete === false) ownershipComplete = false;
 
@@ -625,7 +651,7 @@ async function handlePortalData(event, body) {
   let bookingOwnerById = new Map();
   try {
     const prisma = tryGetPrisma();
-    if (prisma && contactMatchedIds.length) {
+    if (!secureIdentity && prisma && contactMatchedIds.length) {
       const rows = await prisma.booking.findMany({
         where: {
           id: { in: [...new Set(contactMatchedIds)] },
@@ -646,11 +672,17 @@ async function handlePortalData(event, body) {
   // Postgres rows. Blob-only candidates may be found by the wide scan, but the
   // response admits only the verified-identity intersection (email AND phone
   // when the session has both, plus account id when one is authoritative).
-  const bookings = all.filter((b) => {
+  const authoritative = secureIdentity ? [...verified.values()].map((record) => record.booking) : all;
+  const bookings = authoritative.filter((b) => {
     if (!isVisibleCustomerBooking(b)) return false;
     const bid = normalizeBookingId(b.id || b.bookingId);
     if (!bid) return false;
 
+    if (secureIdentity) {
+      const owner = verified.get(bid).owner;
+      if (owner && owner === session.customerAccountId) return true;
+      return sessionBookingIds.has(bid) || verifiedContactIntersection(b, session);
+    }
     const ownerAccountId = bookingOwnerById.get(bid) || blobAccountIdOf(b);
     if (isBlobOnlyHistoryCandidate(b, bookingOwnerById, bid)) {
       return verifiedContactIntersection(b, session)
@@ -766,6 +798,7 @@ async function handlePortalData(event, body) {
     // False when an ownership source failed, or when a requested history page
     // is not the complete owned set. The client merges those responses.
     bookingsComplete: responseComplete,
+    ...(resetBookingCache ? { resetBookingCache: true } : {}),
     historyPage: portalPage ? portalPage.historyPage : null,
     upcoming,
     focusedAppointment: focused
@@ -796,7 +829,7 @@ async function handlePortalData(event, body) {
       payments: !!(payment.canPay || payment.payLink || projected.some((b) => Number(b.amountDueApproved || 0) > 0)),
       communicationPreferences: false,
     },
-  }, body.ifSyncVersion);
+  }, resetBookingCache ? null : body.ifSyncVersion);
 }
 
 exports.syncJson = syncJson;

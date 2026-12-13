@@ -1124,7 +1124,7 @@ describe('authority, limits, and mutations', () => {
       assert.notEqual(payLinkMutation.status, 0, payLinkMutation.stdout + payLinkMutation.stderr);
 
       fs.writeFileSync(lockPath, lockOriginal);
-      fs.writeFileSync(payInnerPath, payInnerOriginal.replace(
+      fs.writeFileSync(payInnerPath, payInnerOriginal.replace(/\r\n/g, '\n').replace(
         '  if (isBlobOnlyFinancialSource(booking)) {\n    return blobOnlyPaymentRefusal(); // blob-only-intent-lock\n  }\n  const bookingId = String(booking?.id || booking?.bookingId || \'\').trim();\n  if (!(await hasAuthoritativePostgresFinancial(bookingId))) {\n    return blobOnlyPaymentRefusal(); // blob-only-intent-lock\n  }',
         '  if (false && isBlobOnlyFinancialSource(booking)) {\n    return blobOnlyPaymentRefusal(); // blob-only-intent-lock\n  }\n  const bookingId = String(booking?.id || booking?.bookingId || \'\').trim();\n  if (false && !(await hasAuthoritativePostgresFinancial(bookingId))) {\n    return blobOnlyPaymentRefusal(); // blob-only-intent-lock\n  }',
       ));

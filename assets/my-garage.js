@@ -1528,6 +1528,14 @@
         && !(r.data.bookings || []).length
         && (state.bookings || []).length > 0);
     var previousPostService = state.postServiceByBooking;
+    if (r.data.resetBookingCache === true) {
+      state.bookings = [];
+      state.booking = null;
+      var history = $('history-list');
+      if (history) history.replaceChildren();
+      show($('history-section'), false);
+      previousPostService = null;
+    }
     state.bookings = mergePortalBookings(r.data.bookings, r.data.bookingsComplete, accountId);
     if (r.data.historyPage) state.historyPage = r.data.historyPage;
     state.customerAccountId = accountId;
@@ -1537,7 +1545,7 @@
       state.booking = r.data.upcoming || state.bookings[0] || null;
     }
     applyPortalPayload(r.data, {
-      retainBookingScoped: degraded && !r.data.upcoming && !!state.payment,
+      retainBookingScoped: degraded && !r.data.resetBookingCache && !r.data.upcoming && !!state.payment,
     });
     if (opts.historyCursor && previousPostService && state.postServiceByBooking) {
       state.postServiceByBooking = Object.assign({}, previousPostService, state.postServiceByBooking);

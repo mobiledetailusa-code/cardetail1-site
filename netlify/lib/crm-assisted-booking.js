@@ -1502,8 +1502,13 @@ async function attemptLink(p, accountId, d) {
     return { status: 'pending', reason: 'booking_link_unavailable' };
   }
   if (!blob || !blob.ok) {
-    if (blob && blob.result === 'owned_by_other_account') return { status: 'skipped', reason: 'booking_owned_by_other_account' };
+    if (blob && blob.result === 'owned_by_other_account') {
+      return { status: require('./appointment-booking-linkage').identityLinkEnabled(d.env) ? 'quarantined' : 'skipped', reason: 'booking_owned_by_other_account' };
+    }
     return { status: 'pending', reason: `booking_${(blob && blob.result) || 'link_failed'}` };
+  }
+  if (require('./appointment-booking-linkage').identityLinkEnabled(d.env)) {
+    return { status: 'linked', reason: null };
   }
   let pg;
   try {
@@ -1534,16 +1539,20 @@ async function linkAcceptedBooking(s, bookingId, d) {
     await s.delete(linkKey(bookingId)).catch(() => {});
     return { status: 'not_applicable' };
   }
-  if (p.accountLink && ['linked', 'skipped', 'failed'].includes(p.accountLink.status)) {
+  if (p.accountLink && ['linked', 'skipped', 'failed', 'quarantined'].includes(p.accountLink.status)) {
     await s.delete(linkKey(bookingId)).catch(() => {});
     return p.accountLink;
   }
   const outcome = await attemptLink(p, accountId, d);
   let recorded = null;
   const res = await updateRecordAt(s, recKey, (cur) => {
+    if (['linked', 'quarantined'].includes(cur.accountLink?.status)) {
+      recorded = cur.accountLink;
+      return cur;
+    }
     const attempts = ((cur.accountLink && cur.accountLink.attempts) || 0) + 1;
     let status = outcome.status;
-    if (status === 'pending' && attempts >= MAX_LINK_ATTEMPTS) status = 'failed';
+    if (status === 'pending' && attempts >= MAX_LINK_ATTEMPTS && !require('./appointment-booking-linkage').identityLinkEnabled(d.env)) status = 'failed';
     recorded = { status, reason: outcome.reason, attempts, at: new Date(d.now()).toISOString() };
     cur.accountLink = recorded;
     if (status !== 'pending') pushHistory(cur, historyEntry(`account_link_${status}`, 'system', outcome.reason ? { reason: outcome.reason } : {}));

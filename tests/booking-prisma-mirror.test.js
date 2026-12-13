@@ -220,6 +220,17 @@ describe(
         assert.ok(readBack, 'a real SELECT must find the row that was just written — proves the round trip, not just that the write call returned');
         assert.equal(readBack.id, id);
         assert.equal(readBack.bookingVersion, 1);
+
+        // Exercise the SQL version predicate under actual concurrent transactions.
+        const newest = { ...booking, bookingVersion: 4, quoteVersion: 2 };
+        await Promise.all([
+          upsertBookingMirror({ ...booking, bookingVersion: 2 }),
+          upsertBookingMirror(newest),
+          upsertBookingMirror({ ...booking, bookingVersion: 3 }),
+        ]);
+        assert.deepEqual(await readBookingMirror(id), newest);
+        assert.equal((await upsertBookingMirror(booking)).reason, 'newer_mirror');
+        assert.equal((await upsertBookingMirror({ ...newest, quoteVersion: 3 })).reason, 'same_version_conflict');
       } finally {
         prisma = getPrisma();
         await prisma.bookingRecord.delete({ where: { id } }).catch(() => {});

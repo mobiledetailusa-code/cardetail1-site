@@ -214,9 +214,18 @@ function sessionFailedPage(token, cid) {
   });
 }
 
+function crossStoreIdentityEnabled() {
+  return require('../lib/appointment-booking-linkage').identityLinkEnabled();
+}
+
 async function loadBooking(bookingId) {
   const id = String(bookingId || '').trim();
   if (!id) return null;
+  if (crossStoreIdentityEnabled()) {
+    const authority = await require('../lib/appointment-booking-linkage').verifiedOwnership(id);
+    return authority.ok || authority.reason === 'one_sided'
+      ? { ...authority.booking, customerAccountId: authority.owner, oneSidedOwnership: authority.reason === 'one_sided' } : null;
+  }
   const record = await getBookingRecord(id).catch(() => null);
   return record && record.exists ? record.booking : null;
 }
@@ -252,13 +261,16 @@ function redirectWithSession(location, sessionToken) {
  * appointment; everyone else gets the matching recovery page.
  */
 async function redirectSpentWithSession(event, booking, tokenRecord, cid, rawToken, { reason }) {
+  if (booking.oneSidedOwnership && crossStoreIdentityEnabled()) {
+    return reason === 'expired' ? expiredLinkPage(rawToken, cid) : usedLinkPage(rawToken, cid);
+  }
   const session = await validateCustomerSession(event);
   const bookingAccountId = String(booking.customerAccountId || '').trim() || null;
   // A booking that has since been claimed by another account must not be
   // reachable through an old token, however valid the visitor's own session is.
   const ownerMismatch = session.ok
     && bookingAccountId
-    && session.customerAccountId
+    && (crossStoreIdentityEnabled() || session.customerAccountId)
     && session.customerAccountId !== bookingAccountId;
   const sameAccount = session.ok
     && !ownerMismatch
@@ -327,6 +339,9 @@ async function issueAppointmentSession(booking, tokenRecord, cid, rawToken) {
       trustSessionAccountId: false,
       acceptBrowserAccountId: false,
     });
+    if (crossStoreIdentityEnabled() && !resolution.ok) {
+      return resolution.ambiguity ? invalidLinkPage(cid) : temporaryUnavailablePage(cid);
+    }
     if (resolution.ok && resolution.customerAccountId) {
       if (
         tokenRecord.customerAccountId
@@ -338,7 +353,7 @@ async function issueAppointmentSession(booking, tokenRecord, cid, rawToken) {
       try {
         const { tryGetPrisma } = require('../lib/prisma');
         const prisma = tryGetPrisma();
-        if (prisma) {
+        if (prisma && !crossStoreIdentityEnabled()) {
           await linkBookingToAccount(prisma, {
             bookingId,
             customerAccountId,
@@ -354,6 +369,7 @@ async function issueAppointmentSession(booking, tokenRecord, cid, rawToken) {
       }).catch(() => null);
     }
   } catch {
+    if (crossStoreIdentityEnabled()) return temporaryUnavailablePage(cid);
     // Session can still be created from booking contact when Prisma is unavailable.
   }
 
@@ -370,6 +386,7 @@ async function issueAppointmentSession(booking, tokenRecord, cid, rawToken) {
       });
       return invalidLinkPage(cid);
     }
+    if (crossStoreIdentityEnabled() && !linkage.ok) return temporaryUnavailablePage(cid);
   }
 
   let bookingIds = [bookingId].filter(Boolean);
@@ -558,6 +575,9 @@ async function exchangeToken(rawToken, event) {
       trustSessionAccountId: false,
       acceptBrowserAccountId: false,
     });
+    if (crossStoreIdentityEnabled() && !resolution.ok) {
+      return resolution.ambiguity ? invalidLinkPage(cid) : temporaryUnavailablePage(cid);
+    }
     if (resolution.ok && resolution.customerAccountId) {
       if (
         tokenRecord.customerAccountId
@@ -569,7 +589,7 @@ async function exchangeToken(rawToken, event) {
       try {
         const { tryGetPrisma } = require('../lib/prisma');
         const prisma = tryGetPrisma();
-        if (prisma) {
+        if (prisma && !crossStoreIdentityEnabled()) {
           await linkBookingToAccount(prisma, {
             bookingId,
             customerAccountId,
@@ -585,6 +605,7 @@ async function exchangeToken(rawToken, event) {
       }).catch(() => null);
     }
   } catch {
+    if (crossStoreIdentityEnabled()) return temporaryUnavailablePage(cid);
     // Session can still be created from booking contact when Prisma is unavailable.
   }
 
@@ -602,6 +623,7 @@ async function exchangeToken(rawToken, event) {
       });
       return invalidLinkPage(cid);
     }
+    if (crossStoreIdentityEnabled() && !linkage.ok) return temporaryUnavailablePage(cid);
   }
 
   let bookingIds = [bookingId].filter(Boolean);
@@ -767,7 +789,7 @@ async function resendFromToken(rawToken, event) {
   }
 
   const booking = await loadBooking(tokenRecord.bookingId);
-  if (!booking) {
+  if (!booking || (crossStoreIdentityEnabled() && booking.oneSidedOwnership)) {
     console.log('[appointment-access-resend]', {
       correlationId: cid,
       proof: 'token',

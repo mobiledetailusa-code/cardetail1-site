@@ -1210,6 +1210,22 @@ async function respondIfSpanConfirmed(store, booking, event, { idempotent = fals
 }
 
 async function persistNotificationFields(store, bookingId, notified) {
+  const { durableMirrorEnabled } = require('../lib/booking-prisma-mirror');
+  const identity = require('../lib/appointment-booking-linkage');
+  if (durableMirrorEnabled() || identity.identityLinkEnabled?.()) {
+    const { getBookingRecord, commitBooking } = require('../lib/booking-repository');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const current = await getBookingRecord(bookingId, { storeOverride: store, requireStrong: true });
+      if (!current.exists || !current.storedEtag) throw new Error('notification_booking_unavailable');
+      const nextAggregate = mergeNotificationFields(current.raw, notified);
+      if (identity.identityLinkEnabled?.()) nextAggregate.customerAccountId = current.raw.customerAccountId;
+      const saved = await commitBooking({ bookingId, expectedBookingVersion: current.booking.bookingVersion,
+        expectedEtag: current.storedEtag, nextAggregate, storeOverride: store, syncSlots: false, requireStrong: true });
+      if (saved.ok) return saved.booking;
+      if (saved.error !== 'version_conflict') break;
+    }
+    throw new Error('notification_booking_commit_failed');
+  }
   const latest = await store.get(bookingId, { type: 'json' }).catch(() => null);
   const merged = mergeNotificationFields(latest, notified);
   await store.setJSON(bookingId, merged);
@@ -1888,6 +1904,7 @@ exports.handler = async (event) => {
         if (recordIsConfirmed(fresh)) {
           return respondIfSpanConfirmed(store, fresh, event, { idempotent: true });
         }
+        Object.assign(b, require('../lib/booking-prisma-mirror').prepareBookingMirror(b));
         if (meta && meta.etag) {
           const writeResult = await store.setJSON(rawDraftId, b, { onlyIfMatch: meta.etag });
           if (writeResult && writeResult.modified === false) {

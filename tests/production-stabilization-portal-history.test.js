@@ -301,6 +301,16 @@ describe('P0 — customer portal history survives polling', { skip: JSDOM ? fals
     assert.equal(doc.getElementById('history-section').hidden, true);
   });
 
+  it('F4. an ownership restriction clears previously rendered bookings despite a partial page', async () => {
+    const { doc, api, serve } = await bootAccountPortal(accountPayload());
+    await api.loadAccount({ managePhase: false });
+    serve(accountPayload({ bookings: [], bookingsComplete: false, resetBookingCache: true, upcoming: null, payment: null }));
+    await api.loadAccount({ managePhase: false });
+    assert.equal(api.state.bookings.length, 0);
+    assert.equal(api.state.booking, null);
+    assert.equal(historyRowCount(doc), 0);
+  });
+
   it('8. only the opaque focus ref is ever sent as the appointment parameter', async () => {
     const { api, requests } = await bootAccountPortal(accountPayload());
     api.state.appointmentFocusRef = 'CD1-CURRENT';

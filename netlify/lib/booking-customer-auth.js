@@ -46,8 +46,13 @@ async function authorizeBookingAccess(event, { bookingId, phone, requireSessionF
   }
 
   const session = await validateCustomerSession(event);
+  const linkage = require('./appointment-booking-linkage');
+  const authority = linkage.identityLinkEnabled() ? await linkage.verifiedOwnership(id) : null;
+  if (authority && !linkage.ownershipAllows(session.ok ? session.customerAccountId : null, authority)) {
+    return { ...AUTH_FAIL, statusCode: session.ok ? 403 : 200 };
+  }
   if (session.ok && session.scope === 'account') {
-    const booking = await getBooking(id);
+    const booking = authority ? authority.booking : await getBooking(id);
     if (!booking) return { ...NOT_FOUND, statusCode: 200 };
     if (!sessionBookingAllowed(session, booking)) {
       return { ...AUTH_FAIL, statusCode: 403 };
@@ -64,7 +69,7 @@ async function authorizeBookingAccess(event, { bookingId, phone, requireSessionF
     return { ok: false, error: 'validation_error', message: 'A valid US mobile number is required (10 digits).', statusCode: 400 };
   }
 
-  const booking = await getBooking(id);
+  const booking = authority ? authority.booking : await getBooking(id);
   if (!booking) return { ...NOT_FOUND, statusCode: 200 };
 
   const stored = booking.phone || booking.customerPhone || booking.phoneNumber || '';

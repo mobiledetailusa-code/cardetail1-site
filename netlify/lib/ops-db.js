@@ -366,6 +366,7 @@ async function listRawBookingsStrict(options = {}) {
     truncated: !!listed.truncated,
     pages: listed.pages,
     listed: listed.blobs.length,
+    ...(options.includeKeys ? { keys: listed.blobs.map((blob) => blob.key) } : {}),
   };
 }
 
@@ -433,6 +434,7 @@ module.exports = {
   patchBooking,
   listRawBookings,
   listRawBookingsStrict,
+  listBlobKeysStrict,
   BLOB_UNION_MAX_PAGES,
   BLOB_UNION_MAX_KEYS,
   listBookingsForSlotLock,

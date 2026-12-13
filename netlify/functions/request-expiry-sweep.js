@@ -39,6 +39,8 @@ exports.handler = async () => {
   if (!sharedPreviewContext()) {
     const occ = await require('../lib/checkout-capacity').reconcileConfirmationOccupancy();
     if (occ.open || !occ.ok) console.log('[request-expiry-sweep] occupancy', JSON.stringify(occ));
+    const reconciliation = await require('../lib/booking-prisma-mirror').sweepBookingReconciliation();
+    if (reconciliation) console.info('[request-expiry-sweep] booking_reconciliation', reconciliation);
   }
   const RequestExpiry = require('../lib/request-expiry');
   const requestsOff = RequestExpiry.expiryMode() === 'off';
