@@ -74,6 +74,8 @@ gh pr checks <PR> --repo mobiledetailusa-code/cardetail1-site --watch
 Never ship prebuilt `.netlify/functions` zips. Netlify cannot reuse function zips, and a prebuilt deploy once dropped v2 metadata.
 
 ## 4. Rollback
+**F1:** Keep atomic and confirmed-capacity enforcement enabled. Before restoring any F1-vulnerable deploy, verify effective confirmation containment that survives the restore. In particular, `6b1b3d64` turns off assisted-booking writes but carries the same confirmation defect as `6b1b4189`. See [F1 release and rollback](features/f1-confirm-occupancy.md#release-and-rollback).
+
 Restore the previous production deploy. This is instant and does not rebuild.
 ```bash
 .github/netlify-build/node_modules/.bin/netlify api restoreSiteDeploy --data '{"site_id":"d7e5f77c-1f0b-4209-a9df-3d6aae380dd0","deploy_id":"<previous deploy id>"}'

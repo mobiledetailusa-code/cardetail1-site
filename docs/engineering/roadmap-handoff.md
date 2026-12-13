@@ -36,4 +36,8 @@ Prepared rotation order; **do not execute without a separate owner window**:
 
 ## Release boundary for #476
 
-Require: independent Claude review of the exact diff; adversarial tests; all six CI checks on final head; verified production containment or an owner-approved release window; fresh backup evidence; post-release read-only smoke; owner decision before enabling/resuming confirmation. Rollback must preserve booking/payment data and must not rely on `6b1b3d64` to fix F1.
+Claude's conditional review covered `e34edc34`. The final follow-up adds tests and engineering documentation. Any further production-code change requires targeted independent review.
+
+Before merge or deploy, require six CI checks on the exact head, a same-day `SUMMARY COMPLETE`, production `CD1_REQUEST_CAPACITY_MODE=atomic` and `CD1_CONFIRMED_CAPACITY_ENFORCEMENT=true`, reachable configured Postgres, and verified containment. Use `--match-head-commit` and runbooks §3. On 2026-12-12 the latest backup log showed `SUMMARY COMPLETE` on 2026-12-11 at 20:31 ET. Public DB health and booking availability passed on 2026-12-12. See the [F1 release and rollback checklist](features/f1-confirm-occupancy.md#release-and-rollback) for the remaining checks.
+
+Keep automatic confirmation and assisted-booking writes paused until explicitly reopened. Preserve public pending-review intake. Capacity enforcement stays on even during rollback. Both `6b1b4189` and `6b1b3d64` remain unsafe without effective confirmation containment.

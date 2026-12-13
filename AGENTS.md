@@ -29,6 +29,7 @@ Repository: `mobiledetailusa-code/cardetail1-site`, default branch `master`.
 - **Money:** prices come from the server catalog only. Use the existing payment/ledger services. Never write to the ledger from new code paths.
 - **Capacity:** every booking goes through `checkout-capacity` (`createWithCapacity`, the atomic mode in production). There is no second booking store.
 - **Open production defect:** F1 remediation is implemented only on draft PR #476; until it is merged, deployed and independently verified, production confirmation safety is not established. See `docs/engineering/features/f1-confirm-occupancy.md`.
+- **Production confirmation requires capacity protection:** keep `CD1_REQUEST_CAPACITY_MODE=atomic`, `CD1_CONFIRMED_CAPACITY_ENFORCEMENT=true`, and a configured, reachable production Postgres. Never turn off capacity enforcement to roll back. Verify effective containment of automatic and manual confirmation and assisted-booking writes before restoring any deploy vulnerable to F1. Preserve public pending-review intake.
 - **Blobs:** writes use conditional writes (`onlyIfNew` / `onlyIfMatch` etag CAS). All access goes through `guarded-blobs.js`.
 - **Notifications:** use `booking-transactional-notifications.js` with its ledger, channel claims and SMS outbox idempotency keys. Do not add a new provider.
 - **Inventory tests:** a new file under `netlify/functions` or `netlify/lib` must be added to the allowlist tests. A new admin tab must be added to `tests/admin-lite-navigation.test.js`. Details are in `runbooks.md`.

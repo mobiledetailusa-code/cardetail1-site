@@ -40,6 +40,13 @@ No migration, new function, new store, feature expansion or historical backfill.
 - An open incident blocks the whole affected date for other bookings. This is intentional fail-closed behavior.
 - Required alert: `confirmation_occupancy_unresolved`; Netlify logs remain a secondary signal.
 
+## Release and rollback
+
+- Require an exact-head CI 6/6, a current-day `SUMMARY COMPLETE` backup, `CD1_REQUEST_CAPACITY_MODE=atomic`, `CD1_CONFIRMED_CAPACITY_ENFORCEMENT=true`, and `db-health` confirming configured and reachable production Postgres.
+- Verify automatic confirmation, manual confirmation and assisted-booking writes are contained before release. Keep automatic confirmation and assisted-booking writes paused until explicitly authorized to reopen. Preserve public pending-review intake and existing records.
+- Keep capacity enforcement on during rollback. `6b1b4189` and `6b1b3d64` both have the F1 defect. Restore either only after verifying effective confirmation containment that survives the restore.
+- After a release, verify DB health and public availability, compare upcoming confirmed spans with the slot index read-only, verify that the scheduled reconciliation ran, check open incidents and `OCCUPANCY` alerts, and verify existing booking visibility and notification safeguards without sending messages.
+
 ## Reproduction
 
 ```powershell
@@ -47,6 +54,8 @@ node --require ./tests/support/test-isolation.cjs --test tests/admin-confirm-cap
 ```
 
 Covered failures: post-commit index loss and repair failure; incident persistence failure; allocation between commit and verification; partial replacement; repeated confirmation after 503; reconciler false acknowledgement; booking-state resolution failure; cleanup-only failure; manual, automatic and CRM paths.
+
+The final regression starts with a fully held two-day span and a different booking's incident on day two. It asserts 503 and zero commit invocations. Removing the direct `hasForeignOccupancyIncident` guard from `confirmInsideLock` locally made it fail with one commit invocation. Restoring the guard made it pass. The incident failure-injection case is bounded to 1.5 seconds and asserts two attempts, two strong read-backs, one alert, no commit, and retention of the first durable incident when the second write is acknowledged but absent.
 
 ## Remaining limits
 

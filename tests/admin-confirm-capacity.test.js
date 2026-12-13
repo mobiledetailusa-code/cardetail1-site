@@ -387,6 +387,65 @@ describe('confirmed capacity: manual confirmation', () => {
     assert.equal((await stored('CD1-F1-INC')).appointmentStatus, 'pending_review');
   });
 
+  it('F1: bounded incident write acknowledgement without persistence prevents a multi-day commit', { timeout: 1500 }, async () => {
+    const booking = pending('CD1-F1-ACK', '8:00 AM', { appointmentSchedule: { days: [
+      { date: DATE, slots: ['8:00 AM'] }, { date: DATE2, slots: ['8:00 AM'] },
+    ] } });
+    seed(booking);
+    const write = index.setJSON.bind(index);
+    const read = index.get.bind(index);
+    const incidentWrites = [];
+    const incidentReads = [];
+    index.setJSON = async (key, value, options) => {
+      if (key.startsWith('incident/')) {
+        incidentWrites.push(value.date);
+        if (value.date === DATE2) return { modified: true }; // acknowledged but never persisted
+      }
+      return write(key, value, options);
+    };
+    index.get = async (key, options) => {
+      if (key.startsWith('incident/')) incidentReads.push(options.consistency);
+      return read(key, options);
+    };
+    const alerts = [];
+    const result = await CC.protectConfirmation({
+      bookingId: booking.id, env: ON, nowMs: NOW,
+      run: () => assert.fail('confirmation commit must not run'),
+      deps: { reportOccupancyAlert: async ({ meta }) => alerts.push(meta.phase) },
+    });
+    assert.equal(result.statusCode, 503);
+    assert.equal(result.committed, false);
+    assert.equal(result.incidentRecorded, false);
+    assert.deepEqual(incidentWrites, [DATE, DATE2]);
+    assert.deepEqual(incidentReads, ['strong', 'strong']);
+    assert.deepEqual(alerts, ['precommit_incident']);
+    assert.deepEqual(await stored(booking.id), booking);
+    assert.deepEqual(keysOf(index, booking.id), []);
+    assert.deepEqual((await SlotIndex.listOccupancyIncidents()).map((row) => row.date), [DATE]);
+  });
+
+  it('F1: foreign incident blocks confirmation even when the full span is already held', async () => {
+    const booking = pending('CD1-F1-HELD', '8:00 AM', { appointmentSchedule: { days: [
+      { date: DATE, slots: ['8:00 AM'] }, { date: DATE2, slots: ['8:00 AM'] },
+    ] } });
+    const foreign = confirmed('CD1-F1-FOREIGN', '2:00 PM', { preferredDate: DATE2 });
+    seed(booking, foreign);
+    await keyFor(booking);
+    assert.equal((await SlotIndex.bookedSpanReady(booking, NOW)).complete, true);
+    assert.equal((await SlotIndex.recordOccupancyIncident(foreign)).ok, true);
+    const before = [...index.data];
+    let commits = 0;
+    const result = await CC.protectConfirmation({
+      bookingId: booking.id, env: ON, nowMs: NOW,
+      run: async () => { commits += 1; return { ok: true }; },
+    });
+    assert.equal(commits, 0, 'a foreign incident must block the commit even without a new reservation');
+    assert.equal(result.statusCode, 503);
+    assert.equal(result.error, 'booking_verification_unavailable');
+    assert.deepEqual(await stored(booking.id), booking);
+    assert.deepEqual([...index.data], before);
+  });
+
   it('F1: allocation attempted after commit is blocked by the incident that already exists', async () => {
     seed(pending('CD1-F1-GAP'));
     let competing;
