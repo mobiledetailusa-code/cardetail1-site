@@ -29,6 +29,7 @@ function loadClient({
   ga4Id = '',
   gtmId = '',
   configId = null,
+  framed = false,
 } = {}) {
   const fetchCalls = [];
   const gtagCalls = [];
@@ -59,7 +60,7 @@ function loadClient({
     dataLayer: [],
     CD1_GA4_MEASUREMENT_ID: ga4Id,
     CD1_GTM_CONTAINER_ID: gtmId,
-    Cardetail1Consent: { getConsent: () => consent },
+    Cardetail1Consent: { getConsent: () => consent, renderBanner() {} },
     crypto: { randomUUID: () => `uuid-${++uuidN}` },
     console: { warn() {}, debug() {}, log() {}, info() {}, error() {} },
     setTimeout() { return 0; },
@@ -85,6 +86,7 @@ function loadClient({
     Boolean,
     Error,
     URL,
+    URLSearchParams,
     Promise,
     encodeURIComponent,
     decodeURIComponent,
@@ -94,6 +96,7 @@ function loadClient({
   };
   window.window = window;
   window.globalThis = window;
+  window.parent = framed ? {} : window;
   const ctx = vm.createContext(window);
   vm.runInContext(read('assets/revenue-events.js'), ctx);
   vm.runInContext(read('assets/checkout-analytics.js'), ctx);
@@ -249,6 +252,37 @@ describe('acquisition survives internal navigation', () => {
 });
 
 describe('GA4 funnel forwarding', () => {
+  it('does not count delegated booking iframe opens as homepage views', () => {
+    const ga4Id = 'G-TEST1234';
+    const hub = loadClient({ ga4Id, pathname: '/hudson-county-hub' });
+    const frame = loadClient({ ga4Id, search: '?embed=1&book=cars', framed: true });
+    const standalone = loadClient({ ga4Id, search: '?embed=1&book=cars' });
+    for (const client of [hub, frame, standalone]) {
+      vm.runInContext(read('assets/revops-init.js'), client.window);
+    }
+    frame.window.Cardetail1Revenue.track('booking_started', { category: 'cars' });
+
+    const pageViews = (client) => eventBodies(client.fetchCalls)
+      .map((body) => body.event).filter((name) => name.endsWith('page_view'));
+    const autoPageView = (client) => client.gtagCalls.find(
+      ([method, id]) => method === 'config' && id === ga4Id,
+    )[2].send_page_view;
+    assert.deepEqual({
+      hub: [pageViews(hub), autoPageView(hub)],
+      frame: [pageViews(frame), autoPageView(frame)],
+      standalone: [pageViews(standalone), autoPageView(standalone)],
+      frameBookingEvents: eventBodies(frame.fetchCalls).map((body) => body.event)
+        .filter((name) => name === 'booking_started'),
+      frameGa4Events: gtagEvents(frame.gtagCalls).map((event) => event.name),
+    }, {
+      hub: [['hub_page_view'], true],
+      frame: [[], false],
+      standalone: [['page_view'], true],
+      frameBookingEvents: ['booking_started'],
+      frameGa4Events: ['begin_checkout'],
+    });
+  });
+
   it('does not call gtag when no measurement id is configured', async () => {
     const h = loadClient({ analytics: true, configId: null });
     h.window.Cardetail1Revenue.initAdapters();
@@ -350,6 +384,7 @@ describe('booking request is not a sale', () => {
     const submitted = eventBodies(h.fetchCalls).filter((body) => body.event === 'booking_submitted');
     assert.equal(submitted.length, 1);
     assert.equal(submitted[0].properties.booking_reference, 'CD1-YES');
+    assert.match(submitted[0].properties.anonymous_session_id, /^sess_/);
     assert.equal(submitted[0].properties.estimated_value, 440);
     assert.equal(submitted[0].properties.email, undefined);
     assert.equal(submitted[0].properties.phone, undefined);
@@ -363,8 +398,8 @@ describe('booking request is not a sale', () => {
     assert.equal(gtagEvents(h.gtagCalls).some((event) => event.name === 'purchase'), false);
   });
 
-  it('records a persisted request without an approved amount and does not send an Ads conversion', () => {
-    const h = loadClient({ hostname: 'cardetail1.com' });
+  it('records a persisted request with essential identity when Analytics is denied', () => {
+    const h = loadClient({ hostname: 'cardetail1.com', analytics: false });
     h.window.Cardetail1CheckoutAnalytics.onBookingSubmitted({
       ok: true,
       bookingCreated: true,
@@ -375,6 +410,9 @@ describe('booking request is not a sale', () => {
     const submitted = eventBodies(h.fetchCalls).filter((body) => body.event === 'booking_submitted');
     assert.equal(submitted.length, 1);
     assert.equal(submitted[0].properties.estimated_value, undefined);
+    assert.match(submitted[0].properties.anonymous_session_id, /^sess_ess_/);
+    assert.equal(submitted[0].properties.booking_session_id, undefined);
+    assert.equal(h.window.sessionStorage.getItem('cd1_chk_session'), null);
     assert.equal(gtagEvents(h.gtagCalls).some((event) => event.name === 'conversion' && event.params.transaction_id === 'CD1-NOAMT'), false);
   });
 });

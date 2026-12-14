@@ -29,6 +29,8 @@
     offer_viewed: 1, promotion_selected: 1, package_view: 1, package_selected: 1,
     zip_check_started: 1, zip_check_valid: 1, zip_check_rejected: 1,
     booking_started: 1, booking_step_viewed: 1, booking_step_completed: 1,
+    booking_stage_viewed: 1, booking_vehicle_selected: 1,
+    booking_contact_submitted: 1, booking_validation_failed: 1,
     contact_captured: 1, vehicle_added: 1, multi_vehicle_detected: 1,
     garage_plan_started: 1, garage_plan_completed: 1,
     schedule_selected: 1, payment_step_viewed: 1, payment_method_saved: 1,
@@ -57,6 +59,7 @@
     booking_reference: 1, lead_temperature: 1, household_segment: 1,
     error_code: 1, event_origin: 1, offer_id: 1, multi_vehicle_band: 1, flexibility_mode: 1,
     weekend_selected: 1, funnel_step: 1, failure_code: 1, service_category: 1,
+    booking_session_id: 1, booking_stage: 1, event_definition_version: 1, field_name: 1,
   };
 
   // Privacy V2: first-party events are split by purpose.
@@ -1225,6 +1228,11 @@
     }
   }
 
+  function isDelegatedBookingFrame() {
+    return !!global.parent && global.parent !== global
+      && new URLSearchParams(global.location.search).get('embed') === '1';
+  }
+
   function initTagAdapters(consent) {
     var gtmId = global.CD1_GTM_CONTAINER_ID || '';
     var gaId = global.CD1_GA4_MEASUREMENT_ID || '';
@@ -1245,7 +1253,7 @@
         global.gtag('js', new Date());
         global.__cd1GtagBootstrapped = true;
       }
-      global.gtag('config', gaId, { anonymize_ip: true, send_page_view: true });
+      global.gtag('config', gaId, { anonymize_ip: true, send_page_view: !isDelegatedBookingFrame() });
       global.__cd1Ga4Configured = true;
     }
 
@@ -1395,6 +1403,8 @@
 
   function initPageView(pageType) {
     captureAttribution();
+    // The hub already counted the visit. The iframe still emits booking actions.
+    if (isDelegatedBookingFrame()) return;
     var ev = 'page_view';
     if (pageType === 'service') ev = 'service_page_view';
     else if (pageType === 'city') ev = 'city_page_view';

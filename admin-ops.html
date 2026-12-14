@@ -6467,15 +6467,21 @@ async function loadTechs(fetchOpts, loadOpts) {
   function renderRevopsDashboard(data) {
     const s = data.summary || {};
     const ec = s.eventCounts || data.eventCounts || {};
+    const stages = s.stageReaches || {};
     $('#revopsStats').innerHTML = [
-      ['Sessions', s.sessions || ec.page_view || 0],
-      ['Booking starts', s.bookingStarts || ec.booking_started || 0],
-      ['Garage Plan requests', s.garagePlanRequests || 0],
+      ['Category reached · v2', stages.category || 0],
+      ['Vehicle reached · v2', stages.vehicle || 0],
+      ['Package reached · v2', stages.package || 0],
+      ['Info reached · v2', stages.info || 0],
+      ['Review reached · v2', stages.review || 0],
+      ['Vehicles selected · v2', s.vehicleSelections || 0],
+      ['Contact submitted · v2', s.contactSubmissions || 0],
+      ['Validation failures · v2', s.validationFailures || 0],
+      ['Requests submitted', s.bookingSubmissions || 0],
+      ['Requests submitted · v2', s.bookingSubmissionsV2 || 0],
       ['Pipeline value', '$' + (s.estimatedPipelineValue || data.estimatedPipelineValue || 0)],
-      ['Contact captures', s.contactCaptures || 0],
-      ['Payment step reaches', s.paymentStepReaches || 0],
-      ['Submissions', s.bookingSubmissions || 0],
       ['Avg ticket', '$' + (s.averageEstimatedTicket || 0)],
+      ['Garage Plan requests', s.garagePlanRequests || 0],
     ].map(function (row) {
       return '<div class="card"><h3>' + row[0] + '</h3><div class="stat">' + row[1] + '</div></div>';
     }).join('');

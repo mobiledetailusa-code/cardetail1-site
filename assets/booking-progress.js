@@ -319,12 +319,17 @@
     applySnapshot(snap);
     var zipOk = !!global.activeZone;
     var safe = highestSafeStep(snap, requested, zipOk);
+    // Restored details can resume at Info, but only a live check opens Review.
+    if (global.BkConversion && safe === 5) safe = 4;
     if (!zipOk) {
       var pendingCat = (snap.ST && snap.ST.cat) || snap.pendingCat || '';
       var pendingPkg = snap.packageIntent || (snap.ST && snap.ST.pkgId) || '';
       if (pendingCat || pendingPkg) showPendingIntent(pendingCat, pendingPkg);
     }
     if (typeof global.bkGoTo === 'function') global.bkGoTo(safe);
+    if (safe === 4 && global.BkConversion && snap.fields && snap.fields['f-arrival-window']) {
+      global.BkConversion.setPrimaryArrivalWindow(snap.fields['f-arrival-window']);
+    }
     return { opened: true, restored: true, step: safe };
   }
 

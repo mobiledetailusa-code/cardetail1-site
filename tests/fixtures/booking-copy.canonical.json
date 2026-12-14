@@ -221,8 +221,8 @@
         "id": "customer-payments-closed-note",
         "anchor": "#bk-customer-pay-note",
         "match": "exact",
-        "texts": ["Nothing is charged when you book. Pay by card or cash at your appointment. A secure invoice can be sent if needed."],
-        "why": "While customer card payments are closed, the review step offers card at service and cash at service and does not mention a processor problem."
+        "texts": ["Nothing is charged when you book. Eligible car bookings may choose now or decide at the appointment."],
+        "why": "While customer payments are closed, eligible car requests may omit an on-site preference without recording a fictitious choice."
       },
       {
         "id": "pay-later-options",
@@ -355,8 +355,8 @@
         "id": "sms-opt-in-pending-review",
         "anchor": "#bs5 > .bdesc",
         "match": "contains",
-        "texts": ["Others, including ceramic coatings and specialty vehicles, stay under review: we'll check location, vehicle, access, and weather, then contact you to confirm. A request is not an appointment until it is confirmed. If you opted in for SMS, updates may be sent by text."],
-        "why": "The under-review sentence must not treat SMS as the confirmation channel."
+        "texts": ["What happens next: we'll review your request, including location, vehicle, access, schedule, and weather, then contact you to confirm. A request is not an appointment until it is confirmed. If you opted in for SMS, updates may be sent by text."],
+        "why": "The review-first sentence must not treat SMS as the confirmation channel or promise immediate confirmation."
       },
       {
         "id": "sms-opt-in-confirm-desc",

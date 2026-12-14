@@ -59,11 +59,11 @@ for (const { file, hub, county } of PAGES) {
     if (hub) assert.match(hero, new RegExp(`href="sms:\\${PHONE}"`));
   });
 
-  test(`${file}: hero qualifies confirmation and promises no extra offers`, () => {
+  test(`${file}: hero states review-first confirmation and promises no extra offers`, () => {
     const hero = heroOf(read(file), file);
     if (hub) {
       assert.match(hero, /class="hero-confirm-note"/);
-      assert.match(hero, /can be confirmed right away; others are confirmed by call or text/);
+      assert.match(hero, /We'll review the request, check location and access, and contact you to confirm the appointment\./);
     }
     assert.doesNotMatch(hero, /guaranteed|instant(ly)? confirm/i);
     // The first-booking offer is off in production (FIRST_BOOKING_OFFER_ENABLED unset);

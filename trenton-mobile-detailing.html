@@ -2178,10 +2178,10 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
         </div>
         <!-- BK_DETAILS_FORM_START -->
         <div class="fgrid bk-details-compact">
-          <div class="fg"><div class="fl">First Name *</div><input class="fi" id="f-first" type="text" placeholder="John" autocomplete="given-name" required></div>
-          <div class="fg"><div class="fl">Last Name *</div><input class="fi" id="f-last" type="text" placeholder="Smith" autocomplete="family-name" required></div>
-          <div class="fg"><div class="fl">Phone *</div><input class="fi" id="f-phone" type="tel" placeholder="(201) 555-0100" autocomplete="tel" required></div>
-          <div class="fg"><div class="fl">Email *</div><input class="fi" id="f-email" type="email" placeholder="john@email.com" autocomplete="email" required></div>
+          <div class="fg"><label class="fl" for="f-first">First Name *</label><input class="fi" id="f-first" type="text" placeholder="First name" autocomplete="given-name" required></div>
+          <div class="fg"><label class="fl" for="f-last">Last Name *</label><input class="fi" id="f-last" type="text" placeholder="Last name" autocomplete="family-name" required></div>
+          <div class="fg"><label class="fl" for="f-phone">Phone *</label><input class="fi" id="f-phone" type="tel" placeholder="Mobile number" autocomplete="tel" required></div>
+          <div class="fg"><label class="fl" for="f-email">Email *</label><input class="fi" id="f-email" type="email" placeholder="Email address" autocomplete="email" required></div>
           <div class="fg full sms-consent-card" id="booking-sms-consent" data-consent-version="cd1-txn-sms-v3-2026-08-28">
             <label class="sms-consent-check" for="sms-consent-ok">
               <input type="checkbox" id="sms-consent-ok" name="transactionalSmsConsent">
@@ -2190,13 +2190,13 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
             <p class="sms-consent-links">Transactional messages only; no marketing consent. <a href="/terms-conditions" target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a> · <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a></p>
           </div>
           <div class="fg full bk-addr-wrap">
-            <div class="fl">Service Address *</div>
+            <label class="fl" for="f-addr">Service Address *</label>
             <div class="bk-addr-zip-chip" id="bk-addr-zip-chip" hidden>
               <span>Using ZIP <strong id="bk-addr-zip-val"></strong> · <span id="bk-addr-zip-city"></span></span>
               <button type="button" class="bk-addr-zip-change" id="bk-addr-zip-change">Change ZIP</button>
             </div>
             <div class="bk-addr-field">
-              <input class="fi" id="f-addr" type="text" placeholder="Start with house number — e.g. 168 Oak" autocomplete="street-address" required aria-autocomplete="list" aria-controls="bk-addr-dd" aria-expanded="false">
+              <input class="fi" id="f-addr" type="text" placeholder="Street address, city, and state" autocomplete="street-address" required aria-autocomplete="list" aria-controls="bk-addr-dd" aria-expanded="false">
               <div class="bk-addr-dd" id="bk-addr-dd" hidden role="listbox"></div>
             </div>
             <p class="bk-addr-hint" id="bk-addr-hint" hidden></p>
@@ -2205,7 +2205,7 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
             <span class="bk-advance-notice-ico" aria-hidden="true">📅</span>
             <span>Same-day appointments may be available. Remaining slots open with about 2 hours' notice.</span>
           </div>
-          <div class="fg"><div class="fl">Preferred date *</div><input class="fi" id="f-date" type="date" required></div>
+          <div class="fg"><label class="fl" for="f-date">Preferred date *</label><input class="fi" id="f-date" type="date" required></div>
           <div class="fg full bk-arrival-pref" data-arrival-pref="primary">
             <div class="fl" id="f-arrival-heading">Preferred arrival window *</div>
             <div class="bk-arrival-choices" role="radiogroup" aria-labelledby="f-arrival-heading" aria-describedby="f-arrival-error f-arrival-anytime-help f-arrival-specific-help f-arrival-compat-msg f-arrival-closed-msg" aria-required="true">
@@ -2252,7 +2252,7 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
             </select>
           </div>
           <div class="fg full" id="f-schedule-msg" style="display:none;font-size:12.5px;color:var(--am);line-height:1.55;margin-top:-4px" role="alert"></div>
-          <div class="fg full bk-rush-note">Need sooner? <a href="tel:+15513893986">Call or Text Us</a> for cancellations.</div>
+          <div class="fg full bk-rush-note"><span>Need sooner? Check cancellations:</span> <a href="tel:+15513893986">Call us</a> <span aria-hidden="true">·</span> <a href="sms:+15513893986">Text us</a></div>
           <div class="fg full bk-alt-section">
             <label class="bk-alt-check"><input type="checkbox" id="f-has-alternate" value="1"> I have an alternate date</label>
             <div class="bk-alt-fields" id="bk-alt-fields" hidden>
@@ -2388,14 +2388,14 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
             <div class="or"><span class="ol">Email</span><span class="ov" id="c-email">—</span></div>
           </div>
           <div class="oc">
-            <div class="oc-t">Preferred payment method <span class="bk-req-mark">(choose one)</span></div>
+            <div class="oc-t" id="bk-pay-pref-title">Preferred payment method</div>
             <div class="bk-pay-pref" role="group" aria-label="Preferred payment method">
               <div class="bk-pay-pref-row">
                 <button type="button" class="pay-choice" id="pc-online" hidden disabled aria-hidden="true" tabindex="-1" aria-pressed="false"><span>Card online — charged after service</span></button>
                 <button type="button" class="pay-choice" id="pc-onsite" aria-pressed="false" onclick="selectRequestPaymentPreference('card_onsite')">Card at service</button>
                 <button type="button" class="pay-choice" id="pc-cash" aria-pressed="false" onclick="selectRequestPaymentPreference('cash_onsite')">Cash at service</button>
               </div>
-              <p class="bk-pay-pref-help" id="bk-customer-pay-note">Nothing is charged when you book. Pay by card or cash at your appointment. A secure invoice can be sent if needed.</p>
+              <p class="bk-pay-pref-help" id="bk-customer-pay-note">Nothing is charged when you book. Eligible car bookings may choose now or decide at the appointment.</p>
               <p class="bk-pay-pref-help" id="bk-onsite-card-copy" hidden>Card at service — no card needed to submit. Pay by card when we finish the job.</p>
               <p class="bk-pay-pref-help" id="bk-onsite-cash-copy" hidden>Cash at service — no card needed to submit. Pay with cash when we finish the job.</p>
               <div class="bk-online-card-wrap" id="bk-online-card-wrap" hidden>
@@ -2435,7 +2435,7 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
             </label>
           </div>
         </div>
-        <p class="bdesc" id="bk-outcome-copy">What happens next: some car requests that fit our schedule can be confirmed right away, and the next screen will say so. Others, including ceramic coatings and specialty vehicles, stay under review: we'll check location, vehicle, access, and weather, then contact you to confirm. A request is not an appointment until it is confirmed. If you opted in for SMS, updates may be sent by text.</p>
+        <p class="bdesc" id="bk-outcome-copy">What happens next: we'll review your request, including location, vehicle, access, schedule, and weather, then contact you to confirm. A request is not an appointment until it is confirmed. If you opted in for SMS, updates may be sent by text.</p>
         <div class="pay-box">
           <div class="pay-t">What happens next · <a href="/terms-conditions" target="_blank" rel="noopener noreferrer" style="color:var(--blue);text-decoration:underline;text-underline-offset:3px;font-size:10px">Read Full Terms →</a></div>
           <div class="pay-badge">✓ Nothing due today · Pay after service</div>

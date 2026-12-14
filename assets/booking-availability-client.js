@@ -126,15 +126,28 @@
     state.unavailableMessage = null;
   }
 
+  const LIVE_REQUEST_TIMEOUT_MS = 15000;
+  async function fetchAvailability(url) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), LIVE_REQUEST_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        credentials: 'omit',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      let data = null;
+      try { data = await res.json(); } catch (_) { /* reject invalid availability bodies */ }
+      return { res, data };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   async function fetchSnapshot() {
-    const res = await fetch('/.netlify/functions/booking-availability', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      credentials: 'omit',
-      cache: 'no-store',
-    });
-    let data = null;
-    try { data = await res.json(); } catch (_) { data = null; }
+    const { res, data } = await fetchAvailability('/.netlify/functions/booking-availability');
     if (!res.ok || !data || data.ok === false) {
       const err = new Error((data && data.error) || ('availability_http_' + res.status));
       err.userMessage = data && data.userMessage;
@@ -281,16 +294,8 @@
         preferredArrivalWindow: String(windowVal || ''),
       });
       appendDemand(params, demand);
-      const res = await fetch('/.netlify/functions/booking-availability?' + params.toString(), {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        credentials: 'omit',
-        cache: 'no-store',
-      });
-      let data = null;
-      try { data = await res.json(); } catch (_) { data = null; }
+      const { res, data } = await fetchAvailability('/.netlify/functions/booking-availability?' + params.toString());
       if (!res.ok) {
-        if (data && data.error === 'availability_unavailable') markUnavailable(data.error, data.userMessage);
         return { ok: false, error: data && data.error, userMessage: data && data.userMessage };
       }
       return data || { ok: false };
