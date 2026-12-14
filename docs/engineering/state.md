@@ -1,39 +1,48 @@
 # Current state
 
-_Git state verified 2026-12-12 (master `97f67109`). Published deploy `6b1b4189` and flags were last independently recorded 2026-12-11; production access was unavailable during containment, so re-verify them before acting._
+_Verified 2026-12-14 (read-only): master `25f4bb00`, published deploy `6b1f9ab4`, production deployment variables listed by name/value for non-secret flags only. Canonical roadmap, release gates and F1–F12 closure matrix: [roadmap-handoff.md](roadmap-handoff.md)._
 
 ## Production
 | Item | Value |
 |---|---|
-| Published deploy | `6b1b4189` (2026-12-10, master `755e1475` = #466 CRM; CRM **active**: `CD1_CRM_ASSISTED_BOOKING=true`, validity 4 h, min lead 2 h) |
-| Rollback target | `6b1b3d64` (same code, CRM gates OFF). It still contains F1 and is not a confirmation-safety rollback. Pre-CRM: `6b19eba2` (master `859f907a`) |
-| Code in production | `755e1475` (#465+#466 squashed). 88 functions (+`admin-crm`, `crm-proposal`), 4 schedules |
-| Netlify site | `cardetail1`, `stop_builds=true` (no Git auto-deploys; CLI releases only) |
+| Published deploy | `6b1f9ab4a1af3e0be44a08ff` (published 2026-12-14 07:45Z, CLI release; Netlify records no commit ref). Reported built from master `25f4bb00` (#476 F1 + #477 F2/F4, F2/F4 flags OFF) |
+| Rollback target | `6b1ec583be4cb8761214cd5e` (validated F1 deploy, master `fd2c5336`, CRM writes OFF). Do **not** roll back to `6b1b4189` or `6b1b3d64`: both predate F1 |
+| Netlify site | `stop_builds=true` (no Git auto-deploys; CLI releases only) |
+| Public checks 2026-12-14 | home 200; `db-health` configured + reachable; `stripe-config` customerPayments=false |
 | Non-production deploys | visitor access Private (team login); anonymous → 401 |
 
 ## master
-`97f67109` — recovery implementation closure (#475). Production remains an older deploy.
+`25f4bb00` — F2/F4 durable booking reconciliation and conflict-safe account links (#477), on top of `fd2c5336` (#476 F1). Documentation for both was not refreshed in those PRs; this file corrects it.
 
 ## Active PRs (release candidates)
-Draft PR #476 (`fix/f1-confirm-occupancy`): F1 confirmation/occupancy remediation. Claude handoff head `f45146ed` had CI 6/6; subsequent independent changes require fresh CI before review or release.
+| PR | Head | State |
+|---|---|---|
+| #478 commercial booking UX + analytics integrity | `2789538b` | Draft, CI 6/6, independent review **GO** (2026-12-14). Not merged, not deployed. Release gates in roadmap-handoff.md |
+
+Behaviour note for #477 (live with F2 OFF): booking writes are now conditional on the stored version. A concurrent change returns `409 version_conflict` on admin/booking paths. `stripe-webhook` maps the same conflict to `500` with `retryable: true` (not 409), so Stripe redelivers. Signature failure 400, missing webhook secret 503.
 
 ## Recovery readiness
 | Item | State |
 |---|---|
 | Blob backup tool | merged (#468, 2026-12-10; `git log --grep '#468'`); synthetic restore drill 9/9; daily script + policy in runbooks §6.1a (proposed: RPO 24 h, RTO 4 h, retention 30 d) |
 | Production Blob backup | **taken + verified 2026-12-10** (`blobs-2026-12-10-1639.cd1bak`, sha256 `8386e56e…1989300`, 37 stores / **24,978 keys** (= sum of per-store counts and of restored keys; a "25,031" in one chat report was an arithmetic error, not data) / 5.56 MB, read window 21:39–22:30Z). Isolated in-memory restore: 24,978/24,978 byte-identical, 0 mismatches; `cd1-bookings` 509 records. Copies: `%USERPROFILE%\cd1-backups` (C: BitLocker) + `%OneDrive%\cd1-backups` |
-| Scheduled backups | **active**: `cd1-backup-daily` 03:00 (BLOB + PG independent), `cd1-backup-check` 09:00 (alerts unless both < 26 h); runner `worktrees\backup-runner` at master `4c3c23d5`; 30-day retention; copies C: (BitLocker) + OneDrive. Details §6.7 |
+| Scheduled backups | Windows Task Scheduler on the owner PC (`cd1-backup-daily` 03:00, `cd1-backup-check` 09:00), both last result 0 on 2026-12-14. **Depends on the owner PC being on.** Log evidence: `SUMMARY COMPLETE` on 12-11 (20:31, manual), 12-12 (22:04, not the 03:00 slot), **none on 12-13**, 12-14 (00:14 PARTIAL: Blob export 403; 01:31 COMPLETE; 03:00 COMPLETE with both components already verified). Details §6.7 |
 | Postgres backups (Prisma Console) | **verified 2026-12-10**: Starter $10/mo, snapshots ~3-hourly, 7 days, restore to new DB; no PITR. Kept Starter (downgrade blocked: Free has no backups and the independent dump is not yet running on production) |
-| Independent Postgres dump | **WORKING 2026-12-11**: production identity pinned (system id `7663705647851110431`, BookingRecord 8,758 = Studio), first dump verified and restored into an isolated local DB with identical counts and money sums (runbooks §6.4a). Daily PG runs from 2026-12-12 03:00. Prisma Starter retained until 7 consecutive `SUMMARY COMPLETE` days + restore passed. |
+| Independent Postgres dump | **WORKING since 2026-12-11**: production identity pinned (identifier kept in owner-private records; BookingRecord 8,758 = Studio), first dump restored into an isolated local DB with identical counts and money sums (runbooks §6.4a). Prisma Starter retained. **Consecutive-day streak:** 12-11, 12-12, then a gap on 12-13; the 7-day downgrade streak restarts on 2026-12-14 |
 | Prisma usage | Nov 22.4K ops (11% of Free 200K), 0.05 GiB (2.5% of 2 GB); Dec 1–10 7.2K |
 | Postgres test restore | **PASSED 2026-12-11** (isolated local DB, identical counts/sums; runbooks §6.4a). Lineage/test-data audit pending (§6.7) |
 
 
-## Production flags (last verified 2026-12-11, production context; not re-verified during 2026-12-12 containment)
-CD1_AD_ATTRIBUTION_CAPTURE=on, CD1_AD_ATTRIBUTION_REPORT=on, CD1_AD_ATTRIBUTION_RETENTION_PURGE=on, CD1_AUTO_CONFIRMATION=enforce, CD1_AUTO_CONFIRM_GEOGRAPHY=enforce, CD1_CONFIRMED_CAPACITY_ENFORCEMENT=true, CD1_CRM_ASSISTED_BOOKING=true, CD1_CRM_PROPOSAL_MIN_LEAD_HOURS=2, CD1_CRM_PROPOSAL_VALIDITY_HOURS=4, CD1_DURATION_ENFORCEMENT=enforce, CD1_FLEXIBLE_ARRIVAL_START=enforce, CD1_REQUEST_CAPACITY_MODE=atomic, CD1_REQUEST_EXPIRY=shadow, CUSTOMER_TRANSACTIONAL_SMS_ENABLED=true, OWNER_STUDIO_ENABLED=false, TWILIO_ENABLED=true, TWILIO_OUTBOX_ENABLED=true, TWILIO_PRODUCTION_SENDS_ENABLED=true. Absent (= off): CD1_CRM_VERBAL_SMS_CONSENT, CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED.
+## Production deployment flags (verified 2026-12-14)
+Deployment variables, production context: `CD1_REQUEST_CAPACITY_MODE=atomic`, `CD1_CONFIRMED_CAPACITY_ENFORCEMENT=true`, `CD1_DURATION_ENFORCEMENT=enforce`, `CD1_FLEXIBLE_ARRIVAL_START=enforce`, `CD1_AUTO_CONFIRMATION=enforce`, `CD1_AUTO_CONFIRM_GEOGRAPHY=enforce`, `CD1_REQUEST_EXPIRY=shadow`, `CD1_CRM_ASSISTED_BOOKING=false`, `CD1_CRM_PROPOSAL_VALIDITY_HOURS=4`, `CD1_CRM_PROPOSAL_MIN_LEAD_HOURS=2`, `CD1_DURABLE_BOOKING_MIRROR=false`, `CD1_CONFLICT_SAFE_ACCOUNT_LINK=false`, `CD1_AD_ATTRIBUTION_CAPTURE/REPORT/RETENTION_PURGE=on`.
 
-## Containment status 2026-12-12
-No containment change was made. Owner Studio was not authenticated, so automatic confirmation could not be paused. `CD1_CRM_ASSISTED_BOOKING` is deployment-frozen; disabling it requires a republish/restore, which was outside the no-deploy authorization. Public pending-review intake was not changed. Treat automatic, manual and CRM confirmation as exposed to F1 until containment is verified or #476 is released.
+## Automatic confirmation: two separate controls
+| Control | Where | State |
+|---|---|---|
+| Deployment flag `CD1_AUTO_CONFIRMATION` | Netlify environment, frozen into each deploy; changing it needs a republish | `enforce` (verified 2026-12-14) |
+| Live emergency switch (running / paused) | Owner Studio → booking policy; stored at runtime, takes effect without a deploy | **UNVERIFIED** — needs an owner session. Required state: **paused** |
+
+Auto-confirmation acts only when the flag is `enforce` **and** the switch is running. Pausing the switch is the emergency stop; the flag is not.
 
 ## CRM release verification (2026-12-10)
 - Pre-release: fresh Blob backup `blobs-2026-12-10-1802.cd1bak` verify OK + 2 copies; Prisma snapshot 16:15 Completed.
@@ -50,6 +59,6 @@ Roughly 40 older draft PRs (#191–#417) are **not release candidates**. They ar
 ```powershell
 git fetch origin; git log -1 --format='%h %s' origin/master
 gh pr list --repo mobiledetailusa-code/cardetail1-site --state open --json number,headRefOid,baseRefName,isDraft
-gh pr checks 476 --repo mobiledetailusa-code/cardetail1-site
+gh pr checks 478 --repo mobiledetailusa-code/cardetail1-site
 .github/netlify-build/node_modules/.bin/netlify api getSite --data '{\"site_id\":\"d7e5f77c-1f0b-4209-a9df-3d6aae380dd0\"}'   # published_deploy
 ```

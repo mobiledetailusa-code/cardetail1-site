@@ -9,7 +9,7 @@ States: proposed / approved / implemented / merged / deployed / enabled (see `AG
 | Terms version `2026-12-price-approval` (price-approval wording) | approved, enabled | `customer-policy.js` `TERMS_POLICY_VERSION`, PR #452/#453 |
 | Request capacity policy 5 / 24 h / 4 h / hybrid | approved, deployed | `docs/availability/capacity-engine-v1.md` |
 | Booking Policy v1, confirmation mode `instant` | approved (owner, 2026-12-04); inert while request capacity is `atomic` | `docs/availability/booking-policy-manager.md` |
-| Auto-confirmation running: NJ, 15 estimated miles, 83 ZIPs; same-day different-ZIP goes to manual | approved, enabled | `docs/availability/smart-auto-confirmation-v1.md`, `docs/data/auto-confirm-territory-*.csv` |
+| Auto-confirmation territory: NJ, 15 estimated miles, 83 ZIPs; same-day different-ZIP goes to manual | approved; **operation on hold** (live switch must be paused until the gates in roadmap-handoff.md are met) | `docs/availability/smart-auto-confirmation-v1.md`, `docs/data/auto-confirm-territory-*.csv` |
 | Service durations draft rev 3 (buffers 45+30, 08–17) | proposed, **not approved** | `docs/availability/service-duration-manager.md` |
 | Customer card payments in production | off (`customerPayments=false`) | runbooks → release checks |
 | Review requests (SMS/e-mail asks) | off until a new consent version plus a campaign update | `docs/review-request-activation-checklist.md` |
@@ -17,14 +17,17 @@ States: proposed / approved / implemented / merged / deployed / enabled (see `AG
 | CRM verbal SMS consent script `cd1-verbal-txn-sms-v1-2026-12-10` | proposed; needs an A2P campaign update | `docs/crm-verbal-sms-consent.md` (PR #466) |
 | Ad phone number (551) 389-3986 | approved | marketing pages / ads |
 
-## Feature flags (production state as of 2026-12-10)
+## Feature flags (production deployment variables, verified 2026-12-14, deploy `6b1f9ab4`)
+
+These are deployment variables, frozen into each deploy. The automatic-confirmation **live switch** (Owner Studio → booking policy) is a separate runtime control; see `state.md` → "Automatic confirmation: two separate controls".
+
 | Flag | Production | Meaning |
 |---|---|---|
 | `CD1_REQUEST_CAPACITY_MODE` | `atomic` | Requests take capacity atomically |
 | `CD1_CONFIRMED_CAPACITY_ENFORCEMENT` | `true` | Confirmation re-checks capacity |
 | `CD1_DURATION_ENFORCEMENT` | `enforce` | Duration plan drives occupancy |
 | `CD1_FLEXIBLE_ARRIVAL_START` | `enforce` | Floating start within the window |
-| `CD1_AUTO_CONFIRMATION` | `enforce`, switch **running** | Smart auto-confirm (pause: Owner Studio → booking policy) |
+| `CD1_AUTO_CONFIRMATION` | `enforce` (deployment flag). Live switch: **unverified, must be paused** | Smart auto-confirm acts only if the flag is `enforce` and the live switch is running. Emergency stop = pause the live switch |
 | `CD1_AUTO_CONFIRM_GEOGRAPHY` | `enforce` | Territory gate |
 | `CD1_REQUEST_EXPIRY` | `shadow` | Observes expiry only |
 | `CD1_CAPACITY_LANES` | off | Multi-team lanes |
@@ -34,9 +37,9 @@ States: proposed / approved / implemented / merged / deployed / enabled (see `AG
 | `STRIPE_PRODUCTION_CUSTOMER_PAYMENTS_ENABLED` | absent (off) | — |
 | `TWILIO_OUTBOX_ENABLED`, `TWILIO_ENABLED`, `CUSTOMER_TRANSACTIONAL_SMS_ENABLED`, `TWILIO_PRODUCTION_SENDS_ENABLED` | UNVERIFIED per flag (the outbox worker runs) | `twilio-runtime-policy.js` |
 | `REVIEW_SOLICITATION_*`, `REVIEW_REMINDER_AUTOMATION_ENABLED`, `REVIEW_MANUAL_RESEND_ENABLED` | absent (off) | Review asks |
-| CD1_CRM_ASSISTED_BOOKING | OFF in production since Dec 13, deploy 6b1ec583 | Reopening requires explicit owner authorization. |
-| CD1_DURABLE_BOOKING_MIRROR | OFF by default | F2 durable markers, scheduled version verification, and complete My Garage source traversal. |
-| CD1_CONFLICT_SAFE_ACCOUNT_LINK | OFF by default | F4 cross-store identity validation, durable intent and fail-closed portal visibility. |
+| `CD1_CRM_ASSISTED_BOOKING` | `false` (since 2026-12-13, deploy `6b1ec583`; still `false` in `6b1f9ab4`) | Reopening requires explicit owner authorization and the gates in roadmap-handoff.md |
+| `CD1_DURABLE_BOOKING_MIRROR` | `false` (code live in `6b1f9ab4`) | F2 durable markers, scheduled version verification, and complete My Garage source traversal. |
+| `CD1_CONFLICT_SAFE_ACCOUNT_LINK` | `false` (code live in `6b1f9ab4`) | F4 cross-store identity validation, durable intent and fail-closed portal visibility. |
 | `CD1_CRM_PROPOSAL_VALIDITY_HOURS`, `CD1_CRM_PROPOSAL_MIN_LEAD_HOURS` | **4 / 2 set in production 2026-12-10** (owner approved) | runbooks §6.6 |
 | `CD1_CRM_VERBAL_SMS_CONSENT`, `CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED` | absent (off); code not merged | Both are required |
 | `CD1_TEST_ISOLATION`, `CD1_TEST_ALLOW_NETLIFY_SITE`, `CD1_FORCE_LOCAL_STRIPE_GUARD` | tests/local only | Never set in production |
