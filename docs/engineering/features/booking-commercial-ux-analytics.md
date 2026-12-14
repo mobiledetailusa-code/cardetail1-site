@@ -1,6 +1,6 @@
 # Feature map: booking commercial UX and analytics integrity
 
-State: implemented (branch `fix/commercial-ux-analytics`; PR pending)
+State: implemented (branch `fix/commercial-ux-analytics`; draft PR #478)
 
 | Section | Content |
 |---|---|
