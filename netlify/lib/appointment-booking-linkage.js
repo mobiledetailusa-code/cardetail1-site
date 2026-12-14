@@ -204,22 +204,23 @@ async function contactBelongsToAccount(prisma, booking, accountId) {
     && match.profile.normalizedEmail === normalizedEmail && match.profile.normalizedPhone === normalizedPhone;
 }
 
-async function saveAccountLink(id, current, marker, extra = {}) {
+async function saveAccountLink(id, current, marker, extra = {}, signal) {
   if (!current.storedEtag) return { ok: false };
   return commitBooking({
     bookingId: id, expectedBookingVersion: current.booking.bookingVersion, expectedEtag: current.storedEtag,
     nextAggregate: { ...current.raw, ...extra, accountLinkReconciliation: marker },
-    syncSlots: false, requireStrong: true,
+    syncSlots: false, requireStrong: true, signal,
   });
 }
 
 const linkPending = () => ({ ok: false, result: 'link_pending' });
 const linkRefused = () => ({ ok: false, result: LINK_RESULT.OWNED_BY_OTHER_ACCOUNT });
 
-async function executeAccountLink(id, accountId, { actor, prisma, operationId } = {}) {
+async function executeAccountLink(id, accountId, { actor, prisma, operationId, resumeSqlOnly = false, signal } = {}) {
   prisma ||= require('./prisma').tryGetPrisma();
   if (!prisma) return linkPending();
   try {
+    signal?.throwIfAborted();
     let current = await getBookingRecord(id, { requireStrong: true });
     const { isVisibleSubmittedBooking } = require('./booking-visibility');
     if (!current.exists || !isVisibleSubmittedBooking(current.raw)) {
@@ -233,7 +234,7 @@ async function executeAccountLink(id, accountId, { actor, prisma, operationId } 
     const conflicts = (blobOwner && blobOwner !== accountId) || (postgresOwner && postgresOwner !== accountId);
     if (conflicts) {
       if (marker?.status === 'pending' && marker.accountId === accountId) {
-        const saved = await saveAccountLink(id, current, { ...marker, status: 'quarantined', reason: 'ownership_conflict' });
+        const saved = await saveAccountLink(id, current, { ...marker, status: 'quarantined', reason: 'ownership_conflict' }, {}, signal);
         if (!saved.ok) return linkPending();
       }
       return linkRefused();
@@ -242,16 +243,17 @@ async function executeAccountLink(id, accountId, { actor, prisma, operationId } 
       const account = await prisma.customerAccount.findUnique({ where: { id: accountId }, select: { status: true } });
       return account?.status === 'active' ? { ok: true, result: LINK_RESULT.ALREADY_LINKED, booking: current.booking } : linkRefused();
     }
+    if (resumeSqlOnly && postgresOwner !== accountId) return linkPending();
     if (!await contactBelongsToAccount(prisma, current.raw, accountId)) {
       if (marker?.status === 'pending') {
-        const saved = await saveAccountLink(id, current, { ...marker, status: 'quarantined', reason: 'identity_unverified' });
+        const saved = await saveAccountLink(id, current, { ...marker, status: 'quarantined', reason: 'identity_unverified' }, {}, signal);
         if (!saved.ok) return linkPending();
       }
       return linkRefused();
     }
     if (marker?.status !== 'pending') {
-      marker = { operationId: randomUUID(), accountId, actor, status: 'pending' };
-      if (!(await saveAccountLink(id, current, marker)).ok) return linkPending();
+      marker = { operationId: randomUUID(), accountId, actor, status: 'pending', queuedAt: new Date().toISOString() };
+      if (!(await saveAccountLink(id, current, marker, {}, signal)).ok) return linkPending();
     }
 
     // The operation fence must be strongly visible before linking the SQL row.
@@ -260,15 +262,16 @@ async function executeAccountLink(id, accountId, { actor, prisma, operationId } 
       || current.raw.accountLinkReconciliation.status !== 'pending') return linkPending();
     if ((accountIdOf(current.raw) && accountIdOf(current.raw) !== accountId)
       || !await contactBelongsToAccount(prisma, current.raw, accountId)) {
-      await saveAccountLink(id, current, { ...marker, status: 'quarantined', reason: 'precondition_changed' });
+      await saveAccountLink(id, current, { ...marker, status: 'quarantined', reason: 'precondition_changed' }, {}, signal);
       return linkRefused();
     }
 
     const { writeBookingAccountRow } = require('./customer-account-service');
-    const linked = await writeBookingAccountRow(prisma, { bookingId: id, customerAccountId: accountId, actor });
+    signal?.throwIfAborted();
+    const linked = !resumeSqlOnly && await writeBookingAccountRow(prisma, { bookingId: id, customerAccountId: accountId, actor, signal });
     const owner = await readRowOwner(prisma, id);
-    if (linked.error === 'already_linked_other' || (owner && owner !== accountId)) {
-      await saveAccountLink(id, current, { ...marker, status: 'quarantined', reason: 'ownership_conflict' });
+    if (linked?.error === 'already_linked_other' || (owner && owner !== accountId)) {
+      await saveAccountLink(id, current, { ...marker, status: 'quarantined', reason: 'ownership_conflict' }, {}, signal);
       return linkRefused();
     }
     if (owner !== accountId) return linkPending();
@@ -281,12 +284,12 @@ async function executeAccountLink(id, accountId, { actor, prisma, operationId } 
     if (current.raw.accountLinkReconciliation.status !== 'pending') return linkRefused();
     if ((accountIdOf(current.raw) && accountIdOf(current.raw) !== accountId)
       || !await contactBelongsToAccount(prisma, current.raw, accountId)) {
-      await saveAccountLink(id, current, { ...marker, status: 'quarantined', reason: 'precondition_changed' });
+      await saveAccountLink(id, current, { ...marker, status: 'quarantined', reason: 'precondition_changed' }, {}, signal);
       return linkRefused();
     }
     const saved = await saveAccountLink(id, current, { ...marker, status: 'linked' }, {
       customerAccountId: accountId, customerAccountLinkedAt: new Date().toISOString(),
-    });
+    }, signal);
     if (!saved.ok) return linkPending();
     const verified = await verifiedOwnership(id, { prisma });
     if (!verified.ok || verified.owner !== accountId || accountIdOf(verified.booking) !== accountId
@@ -295,10 +298,12 @@ async function executeAccountLink(id, accountId, { actor, prisma, operationId } 
   } catch { return linkPending(); }
 }
 
-async function reconcileAccountLink(id, marker, { prisma } = {}) {
-  if (marker.actor === 'system:crm-assisted-booking'
-    && !require('./crm-assisted-booking').assistedBookingEnabled()) return linkPending();
-  return executeAccountLink(id, marker.accountId, { ...marker, prisma });
+async function reconcileAccountLink(id, marker, { prisma, signal } = {}) {
+  // With assisted writes OFF, recovery can finish the already-authorized
+  // Blob half only. It cannot create or link a PostgreSQL booking.
+  const resumeSqlOnly = marker.actor === 'system:crm-assisted-booking'
+    && !require('./crm-assisted-booking').assistedBookingEnabled();
+  return executeAccountLink(id, marker.accountId, { ...marker, prisma, signal, resumeSqlOnly });
 }
 
 module.exports = {

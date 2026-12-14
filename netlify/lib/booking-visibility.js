@@ -28,6 +28,8 @@ function hasSubmissionMarkers(booking) {
 
 function isDraftRecord(booking) {
   if (!booking || typeof booking !== 'object') return false;
+  if (booking.isDraft === true && !booking.finalizedAt
+    && (booking.occupancyStatus === 'pending' || booking.versionedDraft === true)) return true;
   // Stale isDraft/kind must not lock out submitted appointments (Admin pending / confirmed).
   if (hasSubmissionMarkers(booking)) return false;
   if (booking.isDraft === true) return true;

@@ -20,8 +20,16 @@ function memoryStore(seed = {}) {
   const values = new Map(Object.entries(seed));
   return {
     values,
-    async get(key) { return values.get(key) || null; },
-    async setJSON(key, value) { values.set(key, structuredClone(value)); },
+    async get(key) { return structuredClone(values.get(key) || null); },
+    async getWithMetadata(key) {
+      const data = await this.get(key);
+      return data && { data, etag: JSON.stringify(data) };
+    },
+    async setJSON(key, value, options = {}) {
+      if (options.onlyIfMatch && options.onlyIfMatch !== JSON.stringify(values.get(key))) return { modified: false };
+      values.set(key, structuredClone(value));
+      return { modified: true, etag: JSON.stringify(value) };
+    },
     async list() { return { blobs: [...values.keys()].map((key) => ({ key })) }; },
   };
 }

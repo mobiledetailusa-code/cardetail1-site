@@ -63,7 +63,8 @@ exports.handler = async (event) => {
 
   try {
     const store   = await blobsStore('cd1-bookings');
-    const booking = await store.get(bookingId, { type: 'json' }).catch(() => null);
+    const snapshot = await require('../lib/tech-security').readJsonStrong(store, bookingId);
+    const booking = snapshot.data;
     if (!booking) return json(404, { ok: false, error: 'booking_not_found' });
 
     const now = new Date().toISOString();
@@ -87,7 +88,8 @@ exports.handler = async (event) => {
 
     // Patch only the allowed flags + metadata; all other fields remain exactly as stored.
     const patched = { ...booking, ...updates, eventLog, updatedAt: now };
-    await store.setJSON(bookingId, patched);
+    const saved = await require('../lib/booking-repository').writeBookingSnapshot(store, bookingId, snapshot, patched);
+    if (!saved.ok) return json(saved.statusCode, { ok: false, error: saved.error });
 
     return json(200, { ok: true, bookingId, updated: updates });
   } catch (e) {

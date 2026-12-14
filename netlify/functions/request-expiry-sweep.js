@@ -34,28 +34,49 @@ async function proposalSweep() {
   }
 }
 
+async function runReconciliation() {
+  const summary = await require('../lib/booking-prisma-mirror').sweepBookingReconciliation();
+  if (!summary) return;
+  console.info('[request-expiry-sweep] booking_reconciliation', summary);
+  if (summary.failed || summary.conflict || summary.retry || summary.identityPending || summary.retryOverflow || summary.limited || summary.timedOut
+    || summary.oldestPendingMs >= 30 * 60_000) {
+    const { ALERT_KINDS, reportOpsStabilityAlert } = require('../lib/ops-stability-alerts');
+    await reportOpsStabilityAlert({
+      kind: ALERT_KINDS.BOOKING_RECONCILIATION, email: false, sms: false,
+      detail: 'Inspect booking reconciliation markers, storage health and inventory limits before activation',
+      meta: { ...summary },
+    });
+  }
+}
+
 exports.handler = async () => {
-  // F1: open occupancy incidents are reconciled on every run, gate-independent.
-  if (!sharedPreviewContext()) {
+  const preview = sharedPreviewContext();
+  // F1 and expiry have priority over all optional reconciliation work.
+  if (!preview) {
     const occ = await require('../lib/checkout-capacity').reconcileConfirmationOccupancy();
     if (occ.open || !occ.ok) console.log('[request-expiry-sweep] occupancy', JSON.stringify(occ));
-    const reconciliation = await require('../lib/booking-prisma-mirror').sweepBookingReconciliation();
-    if (reconciliation) console.info('[request-expiry-sweep] booking_reconciliation', reconciliation);
   }
   const RequestExpiry = require('../lib/request-expiry');
   const requestsOff = RequestExpiry.expiryMode() === 'off';
   const proposalsOn = require('../lib/crm-assisted-booking').assistedBookingEnabled();
-  if (requestsOff && !proposalsOn) return json(200, { ok: true, skipped: 'off' });
-  if (sharedPreviewContext()) return json(200, { ok: true, skipped: 'preview' });
-  const proposals = await proposalSweep();
-  const proposalsFailed = !!(proposals && proposals.ok === false);
-  if (requestsOff) return json(proposalsFailed ? 503 : 200, { ok: !proposalsFailed, requests: { skipped: 'off' }, proposals });
-  try {
-    const result = await RequestExpiry.sweep();
-    const ok = result.ok && !proposalsFailed;
-    return json(ok ? 200 : 503, proposals ? { ...result, ok, proposals } : result);
-  } catch (err) {
-    console.warn('[request-expiry-sweep]', String(err && err.message || err).slice(0, 120));
-    return json(503, { ok: false, reason: 'sweep_failed', ...(proposals ? { proposals } : {}) });
+  if (preview) return json(200, { ok: true, skipped: requestsOff && !proposalsOn ? 'off' : 'preview' });
+  let response;
+  if (requestsOff && !proposalsOn) {
+    response = json(200, { ok: true, skipped: 'off' });
+  } else {
+    const proposals = await proposalSweep();
+    const proposalsFailed = proposals?.ok === false;
+    if (requestsOff) response = json(proposalsFailed ? 503 : 200, { ok: !proposalsFailed, requests: { skipped: 'off' }, proposals });
+    else {
+      try {
+        const result = await RequestExpiry.sweep();
+        const ok = result.ok && !proposalsFailed;
+        response = json(ok ? 200 : 503, proposals ? { ...result, ok, proposals } : result);
+      } catch {
+        response = json(503, { ok: false, reason: 'sweep_failed', ...(proposals ? { proposals } : {}) });
+      }
+    }
   }
+  await runReconciliation();
+  return response;
 };

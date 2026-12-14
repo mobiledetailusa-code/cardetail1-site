@@ -20,6 +20,8 @@ const { setOpsStoreOverride } = require('../netlify/lib/ops-db');
 const DATE = '2099-06-16';
 const TIME = '10:00 AM';
 
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
+
 function bookingStore() {
   const data = new Map();
   return {
@@ -120,7 +122,7 @@ describe('submit-booking with the atomic request-capacity gate', () => {
     bookings = bookingStore();
     index = indexStore();
     lockCalls = 0;
-    submit.__test.setBlobsStoreOverride(async () => bookings);
+    submit.__test.setBlobsStoreOverride(async () => withBookingBlobCas(bookings));
     setOpsStoreOverride({ get: (k) => bookings.get(k), setJSON: (k, v) => bookings.setJSON(k, v), list: () => bookings.list() });
     SlotIndex.setSlotIndexStoreOverride(index);
     CC.setCheckoutStrongStoreFactory(async () => index);

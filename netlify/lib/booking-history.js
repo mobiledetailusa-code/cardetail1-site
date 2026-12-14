@@ -358,7 +358,7 @@ async function completeGarageHistory(identity) {
   const { listRawBookingsStrict } = require('./ops-db');
   const { mirrorDigest } = require('./booking-prisma-mirror');
   const [blob, mirrored] = await Promise.allSettled([
-    listRawBookingsStrict({ maxKeys: Infinity, maxPages: Infinity, includeKeys: true }),
+    listRawBookingsStrict({ maxKeys: Infinity, maxPages: Infinity }),
     fastLookupDisabled() ? null : mirrorHistory(identity, { exhaustive: true }),
   ]);
   // A store outage must be explicit. An older mirror cannot prove which Blob
@@ -366,9 +366,8 @@ async function completeGarageHistory(identity) {
   if (blob.status !== 'fulfilled' || blob.value.truncated) {
     return { bookings: [], source: 'blobs', complete: false };
   }
-  const { bookings, keys } = blob.value;
+  const { bookings } = blob.value;
   const normalized = (id) => id.toUpperCase();
-  const seen = new Set(keys.map(normalized));
   const mirrors = new Map();
   if (mirrored.status === 'fulfilled') {
     for (const b of mirrored.value || []) {
@@ -381,17 +380,12 @@ async function completeGarageHistory(identity) {
     const id = bookingIdOf(b);
     if (!id) continue;
     const key = normalized(id);
-    seen.add(key);
     if (!bookingMatchesLookupIdentity(b, identity)) continue;
     const other = mirrors.get(key);
     const verified = other && mirrorDigest(other) === mirrorDigest(b);
     result.set(key, withSourceAuthority(b, verified ? 'postgres' : 'blob'));
   }
-  for (const [key, b] of mirrors) {
-    if (!seen.has(key) && bookingMatchesLookupIdentity(b, identity)) {
-      result.set(key, withSourceAuthority(b, 'postgres'));
-    }
-  }
+  // A mirror-only row cannot distinguish a deleted booking from legacy drift.
   return { bookings: [...result.values()], source: 'mirror+blobs',
     complete: mirrored.status === 'fulfilled' && Array.isArray(mirrored.value) };
 }

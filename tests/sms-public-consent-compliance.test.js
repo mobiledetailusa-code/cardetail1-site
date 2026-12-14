@@ -122,6 +122,8 @@ describe('public transactional SMS consent surface', () => {
   });
 });
 
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
+
 function createMemoryStore() {
   const data = new Map();
   return {
@@ -216,7 +218,7 @@ describe('booking consent evidence and no-card separation', () => {
     process.env.TWILIO_PRODUCTION_SENDS_ENABLED = 'false';
     delete process.env.STRIPE_SECRET_KEY;
     submitBooking.__test.setPreviewTransactionGuardOverride(async () => ({ previewRequest: false }));
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     originalFetch = globalThis.fetch;
     globalThis.fetch = async (url) => {
       externalCalls.push(String(url));

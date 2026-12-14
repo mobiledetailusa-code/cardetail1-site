@@ -8,7 +8,7 @@ const { BOOKINGS_STORE } = require('./ops-schema');
 const { adaptHistoricalBooking } = require('./historical-adapter');
 const { normalizeAggregate } = require('./booking-aggregate');
 const { prepareBookingMirror, scheduleBookingMirror } = require('./booking-prisma-mirror');
-const { isVisibleSubmittedBooking } = require('./booking-visibility');
+const { isDraftRecord, isVisibleSubmittedBooking } = require('./booking-visibility');
 const { listAllBlobs, fetchBlobRecords } = require('./tech-security');
 
 const STRONG_CONSISTENCY = 'strong';
@@ -102,6 +102,7 @@ async function commitBooking({
   syncSlots = true,
   requireStrong = false,
   expectedEtag = null,
+  signal,
 }) {
   const store = storeOverride || await getStore();
   const id = String(bookingId || nextAggregate?.id || '').trim();
@@ -120,6 +121,7 @@ async function commitBooking({
     delete toWrite.__etag;
     delete toWrite._etag;
     toWrite = prepareBookingMirror(toWrite);
+    signal?.throwIfAborted();
     const writeResult = typeof store.setJSON === 'function'
       ? await store.setJSON(id, toWrite, { onlyIfNew: true })
       : await store.setJSON(id, toWrite);
@@ -188,6 +190,7 @@ async function commitBooking({
   toWrite = prepareBookingMirror(toWrite);
   let writeResult;
   try {
+    signal?.throwIfAborted();
     if (current.etag && typeof store.setJSON === 'function') {
       writeResult = await store.setJSON(id, toWrite, { onlyIfMatch: current.etag });
     } else if (typeof store.setJSON === 'function') {
@@ -280,7 +283,29 @@ async function listSubmittedBookings({ includeArchivedTest = false } = {}) {
   return { bookings, quarantined };
 }
 
+// Version an exact raw snapshot. Use where the caller already owns the
+// business transition (Stripe projection, tags, capacity-managed checkout).
+async function writeBookingSnapshot(store, id, current, next, { create = false, schedule = true } = {}) {
+  if (!next || !id) return { ok: false, error: 'invalid_booking' };
+  if (current?.data && !current.etag) return { ok: false, error: 'booking_etag_unavailable', statusCode: 503 };
+  if (!current?.data && !create) return { ok: false, error: 'booking_not_found', statusCode: 404 };
+  if (current?.data && create) return { ok: false, error: 'version_conflict', statusCode: 409 };
+  const version = Math.max(0, Math.round(Number(current?.data?.bookingVersion) || 0));
+  const versioned = { ...next, id, bookingVersion: version + 1 };
+  if (next.isDraft === true && !next.finalizedAt
+    && (next.kind === 'draft' || isDraftRecord(current?.data))) versioned.versionedDraft = true;
+  else delete versioned.versionedDraft;
+  const booking = prepareBookingMirror(versioned);
+  delete booking.__etag;
+  delete booking._etag;
+  const result = await store.setJSON(id, booking, create ? { onlyIfNew: true } : { onlyIfMatch: current.etag });
+  if (!writeWasApplied(result)) return { ok: false, error: 'version_conflict', statusCode: 409 };
+  if (schedule) scheduleBookingMirror(booking);
+  return { ok: true, booking, etag: result?.etag || null };
+}
+
 module.exports = {
+  writeBookingSnapshot,
   setBookingStoreOverride,
   getStore,
   getBookingRecord,

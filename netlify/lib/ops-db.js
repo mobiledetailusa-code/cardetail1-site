@@ -87,8 +87,8 @@ async function getBooking(bookingId) {
   // payload.id sent stripe-webhook and booking-card-status through a
   // full-store hydration that no longer fits in a function timeout.
   try {
-    const { readBookingMirror } = require('./booking-prisma-mirror');
-    const mirrored = await readBookingMirror(id);
+    const { readBookingMirror, durableMirrorEnabled } = require('./booking-prisma-mirror');
+    const mirrored = durableMirrorEnabled() ? null : await readBookingMirror(id);
     if (mirrored) {
       console.log('[ops-db] getBooking resolved via mirror', { bookingRef: bookingRef(id) });
       return finalizeBookingRead(mirrored, id);
@@ -183,8 +183,8 @@ async function getBookingsByIds(bookingIds, { allowScan = true } = {}) {
   const missedKeys = new Set(ids.filter((id) => !resolved.get(id)));
   if (missedKeys.size) {
     try {
-      const { readBookingMirrors } = require('./booking-prisma-mirror');
-      const mirrored = await readBookingMirrors([...missedKeys]);
+      const { readBookingMirrors, durableMirrorEnabled } = require('./booking-prisma-mirror');
+      const mirrored = durableMirrorEnabled() ? new Map() : await readBookingMirrors([...missedKeys]);
       for (const [mirroredId, payload] of mirrored) {
         const id = normalizeBookingKey(mirroredId);
         if (id && missedKeys.has(id)) resolved.set(id, finalizeBookingRead(payload, id));
@@ -296,6 +296,7 @@ async function listBlobKeysStrict(store, limits = {}) {
   const maxKeys = Number(limits.maxKeys) > 0 ? Number(limits.maxKeys) : BLOB_UNION_MAX_KEYS;
   const maxPages = Number(limits.maxPages) > 0 ? Number(limits.maxPages) : BLOB_UNION_MAX_PAGES;
   let paged = null;
+  limits.signal?.throwIfAborted();
   try {
     paged = await Promise.resolve(store.list({ paginate: true }));
   } catch {
@@ -306,6 +307,7 @@ async function listBlobKeysStrict(store, limits = {}) {
     let pages = 0;
     let truncated = false;
     for await (const page of paged) {
+      limits.signal?.throwIfAborted();
       pages += 1;
       blobs.push(...((page && page.blobs) || []));
       if (pages >= maxPages || blobs.length >= maxKeys) {
@@ -315,6 +317,8 @@ async function listBlobKeysStrict(store, limits = {}) {
     }
     return { blobs: blobs.slice(0, maxKeys), truncated, pages };
   }
+  if (limits.requirePagination) throw new Error('booking_pagination_unavailable');
+  limits.signal?.throwIfAborted();
   const listing = await store.list();
   if (!listing || !Array.isArray(listing.blobs)) {
     throw new Error('booking_store_unavailable');

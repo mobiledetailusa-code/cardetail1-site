@@ -30,6 +30,8 @@ const BOOKING_PAGES = [
   'template-city.html',
 ];
 
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
+
 function createMemoryStore(seed = {}) {
   const data = new Map(Object.entries(seed).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))]));
   return {
@@ -240,7 +242,7 @@ describe('Booking confirmation hotfix — submit-booking persistence', () => {
   it('card setup saved + booking finalize succeeds with bookingCreated', async () => {
     const draft = baseDraft();
     const store = createMemoryStore({ [draft.id]: draft });
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     opsDb.setOpsStoreOverride(store);
     const issued = issueDraftSaveToken({ bookingId: draft.id, phone: draft.phone });
     const res = await submitBooking.handler({
@@ -273,7 +275,7 @@ describe('Booking confirmation hotfix — submit-booking persistence', () => {
       preferredTime: '8:00 AM',
     };
     const store = createMemoryStore({ [draft.id]: draft, [blocker.id]: blocker });
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     opsDb.setOpsStoreOverride(store);
     const issued = issueDraftSaveToken({ bookingId: draft.id, phone: draft.phone });
     const res = await submitBooking.handler({
@@ -302,7 +304,7 @@ describe('Booking confirmation hotfix — submit-booking persistence', () => {
       preferredTime: '10:00 AM',
     };
     const store = createMemoryStore({ [blocker.id]: blocker });
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     opsDb.setOpsStoreOverride(store);
     const draftShape = baseDraft({
       id: undefined,
@@ -336,7 +338,7 @@ describe('Booking confirmation hotfix — submit-booking persistence', () => {
   it('booking persists when email provider fails and remains Admin-visible', async () => {
     const draft = baseDraft({ id: 'CD1-HOTFIX-EMAIL' });
     const store = createMemoryStore({ [draft.id]: draft });
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     opsDb.setOpsStoreOverride(store);
     const issued = issueDraftSaveToken({ bookingId: draft.id, phone: draft.phone });
     const res = await submitBooking.handler({
@@ -357,7 +359,7 @@ describe('Booking confirmation hotfix — submit-booking persistence', () => {
   it('idempotent finalize returns existing booking without duplicating', async () => {
     const draft = baseDraft({ id: 'CD1-HOTFIX-IDEM' });
     const store = createMemoryStore({ [draft.id]: draft });
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     opsDb.setOpsStoreOverride(store);
     const issued = issueDraftSaveToken({ bookingId: draft.id, phone: draft.phone });
     const first = await submitBooking.handler({

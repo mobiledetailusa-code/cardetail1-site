@@ -915,6 +915,13 @@ describe('authority, limits, and mutations', () => {
         assert.equal(r.bookings.filter((b) => b.id === 'CD1-MIRROR').length, 1);
       })().then(() => process.exit(0), (err) => { console.error(err); process.exit(1); });
     `;
+    function mutate(p, source, from, to) {
+      const normalized = source.replace(/\r\n/g, '\n');
+      assert.ok(normalized.includes(from), 'mutation anchor missing: ' + p);
+      const mutated = normalized.replace(from, to);
+      assert.notEqual(mutated, normalized);
+      fs.writeFileSync(p, mutated);
+    }
     function probe() {
       return spawnSync(process.execPath, ['-e', probeScript], {
         cwd: ROOT,
@@ -924,17 +931,17 @@ describe('authority, limits, and mutations', () => {
       });
     }
     try {
-      fs.writeFileSync(historyPath, historyOriginal.replace(
+      mutate(historyPath, historyOriginal,
         'if (garage) {\n          return garageUnion(rows, {',
         'if (false && garage) {\n          return garageUnion(rows, {',
-      ));
+      );
       const noComplement = probe();
       assert.notEqual(noComplement.status, 0, noComplement.stdout + noComplement.stderr);
 
-      fs.writeFileSync(historyPath, historyOriginal.replace(
+      mutate(historyPath, historyOriginal,
         'if (!bookingMatchesLookupIdentity(booking, identity)) continue;',
         'if (false && !bookingMatchesLookupIdentity(booking, identity)) continue;',
-      ));
+      );
       const skipFilter = spawnSync(process.execPath, ['-e', `
         process.env.DATABASE_URL='postgres://stub/stub';
         process.env.CONTEXT='production';
@@ -975,10 +982,10 @@ describe('authority, limits, and mutations', () => {
       `], { cwd: ROOT, encoding: 'utf8', timeout: 15_000 });
       assert.notEqual(skipFilter.status, 0, skipFilter.stdout + skipFilter.stderr);
 
-      fs.writeFileSync(historyPath, historyOriginal.replace(
+      mutate(historyPath, historyOriginal,
         "return { bookings: rows || [], source: 'mirror', complete: false };",
         "return { bookings: rows || [], source: 'mirror', complete: true };",
-      ));
+      );
       const alwaysComplete = spawnSync(process.execPath, ['-e', `
         process.env.DATABASE_URL='postgres://stub/stub';
         process.env.CONTEXT='production';
@@ -1007,18 +1014,18 @@ describe('authority, limits, and mutations', () => {
       `], { cwd: ROOT, encoding: 'utf8', timeout: 15_000 });
       assert.notEqual(alwaysComplete.status, 0, alwaysComplete.stdout + alwaysComplete.stderr);
 
-      fs.writeFileSync(historyPath, historyOriginal.replace(
+      mutate(historyPath, historyOriginal,
         'for (const booking of mirrorBookings || []) {',
         'for (const booking of []) {',
-      ));
+      );
       const blobWins = probe();
       assert.notEqual(blobWins.status, 0, blobWins.stdout + blobWins.stderr);
 
       fs.writeFileSync(historyPath, historyOriginal);
-      fs.writeFileSync(portalPath, portalOriginal.replace(
+      mutate(portalPath, portalOriginal,
         'return emailOk && phoneOk;',
         'return emailOk || phoneOk;',
-      ));
+      );
       const orFilter = spawnSync(process.execPath, ['-e', `
         process.env.DATABASE_URL='postgres://stub/stub';
         process.env.CUSTOMER_SESSION_SECRET='test-customer-session-secret-32chars!!';
@@ -1094,10 +1101,10 @@ describe('authority, limits, and mutations', () => {
       assert.notEqual(orFilter.status, 0, orFilter.stdout + orFilter.stderr);
 
       fs.writeFileSync(portalPath, portalOriginal);
-      fs.writeFileSync(lockPath, lockOriginal.replace(
+      mutate(lockPath, lockOriginal,
         'canPay: false, // blob-only-lock',
         'canPay: true, // blob-only-lock',
-      ));
+      );
       const canPayMutation = spawnSync(process.execPath, ['-e', `
         process.env.DATABASE_URL='postgres://stub/stub';
         process.env.CUSTOMER_SESSION_SECRET='test-customer-session-secret-32chars!!';
@@ -1110,10 +1117,10 @@ describe('authority, limits, and mutations', () => {
       `], { cwd: ROOT, encoding: 'utf8', timeout: 10_000 });
       assert.notEqual(canPayMutation.status, 0, canPayMutation.stdout + canPayMutation.stderr);
 
-      fs.writeFileSync(lockPath, lockOriginal.replace(
+      mutate(lockPath, lockOriginal,
         'canGeneratePayLink: false, // blob-only-lock',
         'canGeneratePayLink: true, // blob-only-lock',
-      ));
+      );
       const payLinkMutation = spawnSync(process.execPath, ['-e', `
         process.env.CD1_POSTGRES_PAYMENT='1';
         const assert = require('node:assert/strict');
@@ -1124,10 +1131,10 @@ describe('authority, limits, and mutations', () => {
       assert.notEqual(payLinkMutation.status, 0, payLinkMutation.stdout + payLinkMutation.stderr);
 
       fs.writeFileSync(lockPath, lockOriginal);
-      fs.writeFileSync(payInnerPath, payInnerOriginal.replace(/\r\n/g, '\n').replace(
+      mutate(payInnerPath, payInnerOriginal,
         '  if (isBlobOnlyFinancialSource(booking)) {\n    return blobOnlyPaymentRefusal(); // blob-only-intent-lock\n  }\n  const bookingId = String(booking?.id || booking?.bookingId || \'\').trim();\n  if (!(await hasAuthoritativePostgresFinancial(bookingId))) {\n    return blobOnlyPaymentRefusal(); // blob-only-intent-lock\n  }',
         '  if (false && isBlobOnlyFinancialSource(booking)) {\n    return blobOnlyPaymentRefusal(); // blob-only-intent-lock\n  }\n  const bookingId = String(booking?.id || booking?.bookingId || \'\').trim();\n  if (false && !(await hasAuthoritativePostgresFinancial(bookingId))) {\n    return blobOnlyPaymentRefusal(); // blob-only-intent-lock\n  }',
-      ));
+      );
       const piMutation = spawnSync(process.execPath, ['-e', `
         process.env.DATABASE_URL='postgres://stub/stub';
         process.env.CD1_POSTGRES_PAYMENT='1';

@@ -27,6 +27,8 @@ function readSubmit() {
   return fs.readFileSync(path.join(ROOT, 'netlify/functions/submit-booking.js'), 'utf8');
 }
 
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
+
 function createMemoryStore(seed = {}) {
   const data = new Map(Object.entries(seed).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))]));
   const store = {
@@ -214,7 +216,7 @@ describe('finalize wiring', () => {
   it('checks for the duplicate before writing the booking', () => {
     const src = readSubmit();
     const check = src.indexOf('findDuplicateBooking(');
-    const write = src.indexOf('await store.setJSON(rawDraftId, b)');
+    const write = src.indexOf('await writeBookingSnapshot(store, rawDraftId, meta, b');
     assert.ok(check > -1 && write > check, 'the guard must run before the write');
   });
 
@@ -291,7 +293,7 @@ describe('submit-booking fail-closed duplicate guard', () => {
 
   beforeEach(() => {
     store = createMemoryStore();
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     submitBooking.__test.setSlotScanTimeoutMs(0);
     delete process.env.SLOT_INDEX_READS;
   });
@@ -491,7 +493,7 @@ describe('adversarial: persist then new draft then verification A/B/C', () => {
 
   beforeEach(() => {
     store = createMemoryStore();
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     submitBooking.__test.setSlotScanTimeoutMs(0);
   });
 

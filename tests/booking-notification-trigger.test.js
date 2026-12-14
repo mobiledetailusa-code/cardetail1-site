@@ -644,9 +644,14 @@ describe('booking persist regression: version, stripe, incomplete repair', () =>
         const value = data.get(key);
         return value == null ? null : structuredClone(value);
       },
-      async setJSON(key, value) {
+      async getWithMetadata(key) {
+        const value = await this.get(key);
+        return value && { data: value, etag: JSON.stringify(value) };
+      },
+      async setJSON(key, value, options = {}) {
+        if (options.onlyIfMatch && options.onlyIfMatch !== JSON.stringify(data.get(key))) return { modified: false };
         data.set(key, structuredClone(value));
-        return { modified: true };
+        return { modified: true, etag: JSON.stringify(value) };
       },
       // The occupancy fallback is strict: a store that cannot list is a failed
       // verification (503), not an empty store.
@@ -735,10 +740,10 @@ describe('booking persist regression: version, stripe, incomplete repair', () =>
       assert.equal(finalRes.statusCode, 200, finalRes.body);
       const finalBody = JSON.parse(finalRes.body);
       assert.equal(finalBody.bookingCreated, true);
-      assert.equal(finalBody.bookingVersion, 1);
+      assert.equal(finalBody.bookingVersion, 2);
       const saved = await store.get(draftBody.id);
       assert.equal(saved.isDraft, false);
-      assert.equal(saved.bookingVersion, 1);
+      assert.equal(saved.bookingVersion, finalBody.bookingVersion);
       assert.equal(saved.quoteVersion, 1);
       assert.equal(saved.paymentStatus, 'no_payment_required_yet');
       assert.ok(saved.notificationDelivery);
@@ -762,9 +767,9 @@ describe('booking persist regression: version, stripe, incomplete repair', () =>
       assert.equal(again.statusCode, 200);
       const againBody = JSON.parse(again.body);
       assert.equal(againBody.idempotent, true);
-      assert.equal(againBody.bookingVersion, 1);
+      assert.equal(againBody.bookingVersion, saved.bookingVersion);
       const savedAgain = await store.get(draftBody.id);
-      assert.equal(savedAgain.bookingVersion, 1);
+      assert.equal(savedAgain.bookingVersion, saved.bookingVersion);
       assert.equal(savedAgain.quoteVersion, 1);
     } finally {
       global.fetch = originalFetch;

@@ -923,6 +923,18 @@ describe('integration: CustomerAccount association (validated identity)', () => 
     assert.equal((await readStored(c3.proposal.bookingId)).accountLink.reason, 'account_not_linkable');
   });
 
+  it('M6 F4 retains a pending CRM link beyond the legacy cutoff', async () => {
+    const env = { ...ATOMIC, CD1_CONFLICT_SAFE_ACCOUNT_LINK: 'true' };
+    const created = await assisted.createProposal(fromAccount(), deps({ env }));
+    const down = deps({ env, loadAccountContact: async () => { throw new Error('identity unavailable'); } });
+    await acceptAll(created, down);
+    const id = created.proposal.bookingId;
+    for (let i = 0; i < 22; i++) await assisted.sweepProposals({}, down);
+    assert.equal((await readStored(id)).accountLink.status, 'pending');
+    assert.ok((await readStored(id)).accountLink.attempts > 20);
+    assert.deepEqual(queueKeys('crm/proposal-link/'), ['crm/proposal-link/' + id]);
+  });
+
   it('retries are bounded; a lead without a linked account queues nothing', async () => {
     const created = await assisted.createProposal(fromAccount(), deps());
     const down = deps({ loadAccountContact: async () => { throw new Error('down'); } });

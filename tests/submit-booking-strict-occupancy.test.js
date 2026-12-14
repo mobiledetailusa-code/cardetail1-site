@@ -57,6 +57,8 @@ function clone(value) {
 /** cd1-bookings double: optional paginate, per-key read faults, call counters. */
 function createBookingStore(seed = {}, { paginate = false, pageSize = 100 } = {}) {
   const data = new Map(Object.entries(seed).map(([k, v]) => [k, clone(v)]));
+  let revision = 0;
+  const etags = new Map([...data.keys()].map((key) => [key, 'etag-' + (++revision)]));
   const failing = new Set();
   const hanging = new Set();
   const store = {
@@ -71,9 +73,20 @@ function createBookingStore(seed = {}, { paginate = false, pageSize = 100 } = {}
       if (failing.has(key)) throw new Error('blob_read_failed');
       return data.has(key) ? clone(data.get(key)) : null;
     },
-    async setJSON(key, value) {
+    async getWithMetadata(key) {
+      const value = await this.get(key);
+      if (!value) return null;
+      if (!etags.has(key)) etags.set(key, 'etag-' + (++revision));
+      return { data: value, etag: etags.get(key) };
+    },
+    async setJSON(key, value, options = {}) {
+      if ((options.onlyIfNew && data.has(key)) || (options.onlyIfMatch && etags.get(key) !== options.onlyIfMatch)) {
+        return { modified: false };
+      }
       data.set(key, clone(value));
-      return { modified: true };
+      const etag = 'etag-' + (++revision);
+      etags.set(key, etag);
+      return { modified: true, etag };
     },
     async delete(key) { data.delete(key); },
     list(opts) {

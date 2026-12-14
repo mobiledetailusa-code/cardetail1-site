@@ -176,7 +176,8 @@ async function assignAuctionWinnerToBooking(jobId, adminNote) {
   const now = new Date().toISOString();
 
   const bookStore = await blobsStore('cd1-bookings');
-  const booking = await bookStore.get(jobId, { type: 'json' }).catch(() => null);
+  const snapshot = await require('./tech-security').readJsonStrong(bookStore, jobId);
+  const booking = snapshot.data;
   if (!booking) return { ok: false, error: 'booking_not_found' };
   // Awarding makes the job actionable for the technician. Like every other
   // assignment path it requires a confirmed appointment and never confirms one.
@@ -210,8 +211,7 @@ async function assignAuctionWinnerToBooking(jobId, adminNote) {
   };
   // Multi-Team Capacity V1: same technician-overlap rule as QuickOps (gate on only).
   const written = await require('./capacity-lanes').guardTechAssignment(booking, { techId: auction.winner.techId }, async () => {
-    await bookStore.setJSON(jobId, patchedBooking);
-    return { ok: true };
+    return require('./booking-repository').writeBookingSnapshot(bookStore, jobId, snapshot, patchedBooking);
   });
   if (!written || !written.ok) return written || { ok: false, error: 'assignment_failed' };
 

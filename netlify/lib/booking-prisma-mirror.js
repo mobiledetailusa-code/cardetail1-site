@@ -61,6 +61,7 @@ function prepareBookingMirror(booking) {
   if (!durableMirrorEnabled() || isDraftBooking(booking)) return booking;
   return { ...booking, mirrorReconciliation: {
     status: 'pending', version: booking.bookingVersion, digest: mirrorDigest(booking),
+    queuedAt: booking.mirrorReconciliation?.queuedAt || new Date().toISOString(),
   } };
 }
 
@@ -104,14 +105,17 @@ async function upsertBookingMirror(booking, opts = {}) {
   const { id, ...data } = row;
   const where = { id };
   try {
+    opts.signal?.throwIfAborted();
     await prisma.bookingRecord.updateMany({ where: { id, bookingVersion: { lt: row.bookingVersion } }, data });
     let stored = await prisma.bookingRecord.findUnique({ where });
     if (!stored) {
+      opts.signal?.throwIfAborted();
       try { await prisma.bookingRecord.create({ data: row }); }
       catch (err) { if (err?.code !== 'P2002') throw err; }
       stored = await prisma.bookingRecord.findUnique({ where });
       // A lower version may have won the concurrent insert.
       if (stored?.bookingVersion < row.bookingVersion) {
+        opts.signal?.throwIfAborted();
         await prisma.bookingRecord.updateMany({ where: { id, bookingVersion: { lt: row.bookingVersion } }, data });
         stored = await prisma.bookingRecord.findUnique({ where });
       }
@@ -232,54 +236,112 @@ async function reconcileMirrorRecord(store, key, { data, etag }, opts) {
     if (marker.status === status && marker.error === error) return status;
     next.mirrorReconciliation = { ...marker, status, error, failedAt: new Date().toISOString() };
   }
+  opts?.signal?.throwIfAborted();
   const written = await store.setJSON(key, next, { onlyIfMatch: etag });
   if (written?.modified === false) return 'retry';
   return next.mirrorReconciliation?.status || 'synced';
 }
 
-// The cursor schedules reads. Work stays durable in the booking CAS.
-async function sweepBookingReconciliation({ batchSize = 40, prisma, cursorStore } = {}) {
+const RECONCILIATION_BUDGET_MS = 4_000;
+const RETRY_DELAY_MS = 10 * 60_000;
+const RETRY_LIMIT = 40;
+const CURSOR_KEY = 'booking-reconciliation-cursor';
+
+// Candidate listing is deliberately capped. Hitting it alerts rather than
+// silently wrapping a prefix and starving later bookings.
+async function sweepBookingReconciliation({ batchSize = 40, prisma, cursorStore,
+  budgetMs = RECONCILIATION_BUDGET_MS, now = Date.now } = {}) {
   const mirrorOn = durableMirrorEnabled();
   const identity = require('./appointment-booking-linkage');
-  const identityOn = identity.identityLinkEnabled?.() === true;
+  const identityOn = identity.identityLinkEnabled();
   if (!mirrorOn && !identityOn) return null;
+  const limit = Math.max(1, Math.min(40, batchSize));
+  const started = now();
+  const summary = { scanned: 0, synced: 0, retry: 0, conflict: 0, identityPending: 0, failed: 0,
+    retryQueue: 0, retryOverflow: 0, oldestPendingMs: 0, maxRetryWaitMs: 0, limited: false, timedOut: false };
+  const controller = new AbortController();
+  const { signal } = controller;
   const { getStore } = require('./booking-repository');
   const { blobsStore, readJsonStrong } = require('./tech-security');
   const { listBlobKeysStrict } = require('./ops-db');
   const { isInternalBookingStoreKey } = require('./booking-visibility');
-  const cursorKey = 'booking-reconciliation-cursor';
-  const summary = { scanned: 0, synced: 0, retry: 0, conflict: 0, identityPending: 0, failed: 0 };
-  try {
+  const finish = () => ({ ...summary, elapsedMs: now() - started });
+  const work = async () => {
     const [store, cursors] = await Promise.all([getStore(), cursorStore || blobsStore('cd1-ops-settings')]);
-    const cursor = await readJsonStrong(cursors, cursorKey);
-    const listing = await listBlobKeysStrict(store, { maxKeys: Infinity, maxPages: Infinity });
-    if (listing.truncated) throw new Error('booking_listing_incomplete');
-    const keys = [...new Set(listing.blobs.map((b) => b.key))].filter((key) => key && !isInternalBookingStoreKey(key)).sort();
-    const after = keys.filter((key) => key > (cursor.data?.lastKey || ''));
-    const batch = (after.length ? after : keys).slice(0, batchSize);
+    let cursor = await readJsonStrong(cursors, CURSOR_KEY);
+    if (cursor.data && !cursor.etag) throw new Error('missing_cursor_etag');
+    let lastKey = cursor.data?.lastKey || '';
+    const retry = new Map((cursor.data?.retry || []).slice(0, RETRY_LIMIT).map((item) => [item.key, item]));
+    const tick = now();
+    const order = (a, b) => a.dueAt - b.dueAt || a.key.localeCompare(b.key);
+    const due = [...retry.values()].filter((item) => item.dueAt <= tick).sort(order).slice(0, Math.min(8, Math.max(1, Math.floor(limit / 2))));
+    signal.throwIfAborted();
+    const listing = await listBlobKeysStrict(store, { maxKeys: 1500, maxPages: 3, requirePagination: true, signal });
+    summary.limited = listing.truncated;
+    const dueIds = new Set(due.map((item) => item.key));
+    const keys = listing.truncated ? [] : [...new Set(listing.blobs.map((blob) => blob.key))]
+      .filter((key) => key && !isInternalBookingStoreKey(key)).sort();
+    const after = keys.filter((key) => key > lastKey);
+    const scan = (after.length ? after : keys).filter((key) => !dueIds.has(key)).slice(0, limit - due.length);
+    const batch = [...due.map(({ key }) => ({ key, priority: true })), ...scan.map((key) => ({ key }))];
     for (let i = 0; i < batch.length; i += 4) {
-      await Promise.all(batch.slice(i, i + 4).map(async (key) => {
+      signal.throwIfAborted();
+      const group = batch.slice(i, i + 4);
+      await Promise.all(group.map(async ({ key, priority }) => {
+        if (priority) summary.maxRetryWaitMs = Math.max(summary.maxRetryWaitMs, tick - retry.get(key).attemptedAt);
+        let again = false;
         try {
           const record = await readJsonStrong(store, key);
+          signal.throwIfAborted();
           summary.scanned++;
-          if (identityOn && record.data?.accountLinkReconciliation?.status === 'quarantined') summary.conflict++;
-          if (identityOn && record.data?.accountLinkReconciliation?.status === 'pending') {
-            const linked = await identity.reconcileAccountLink(key, record.data.accountLinkReconciliation, { prisma });
-            if (!linked.ok) summary.identityPending++;
-            return;
+          const link = record.data?.accountLinkReconciliation;
+          const marker = record.data?.mirrorReconciliation;
+          for (const at of [link?.status === 'pending' || link?.status === 'quarantined' ? link.queuedAt : null, marker?.queuedAt]) {
+            const age = now() - Date.parse(at);
+            if (Number.isFinite(age)) summary.oldestPendingMs = Math.max(summary.oldestPendingMs, age);
           }
-          if (mirrorOn && record.data?.mirrorReconciliation) {
-            const state = await reconcileMirrorRecord(store, key, record, { prisma });
+          if (identityOn && link?.status === 'quarantined') summary.conflict++;
+          if (identityOn && link?.status === 'pending') {
+            const linked = await identity.reconcileAccountLink(key, link, { prisma, signal });
+            if (!linked.ok) { summary.identityPending++; again = true; }
+          } else if (mirrorOn && marker) {
+            const state = await reconcileMirrorRecord(store, key, record, { prisma, signal });
             if (state !== 'skipped') summary[state]++;
+            again = state === 'retry';
           }
-        } catch { summary.failed++; }
+        } catch { summary.failed++; again = true; }
+        if (again) retry.set(key, { key, attemptedAt: tick, dueAt: tick + RETRY_DELAY_MS });
+        else retry.delete(key);
       }));
+      signal.throwIfAborted();
+      lastKey = group.filter((row) => !row.priority).at(-1)?.key || lastKey;
+      const pending = [...retry.values()].sort(order).slice(0, RETRY_LIMIT);
+      summary.retryQueue = pending.length;
+      summary.retryOverflow = Math.max(0, retry.size - pending.length);
+      const saved = await cursors.setJSON(CURSOR_KEY, { lastKey, retry: pending },
+        cursor.etag ? { onlyIfMatch: cursor.etag } : { onlyIfNew: true });
+      if (saved?.modified === false) break;
+      // A read-back provides the next exact ETag for stores that omit it on writes.
+      if (saved?.etag) cursor = { etag: saved.etag };
+      else {
+        signal.throwIfAborted();
+        cursor = await readJsonStrong(cursors, CURSOR_KEY);
+        if (!cursor.etag || cursor.data?.lastKey !== lastKey
+          || JSON.stringify(cursor.data.retry || []) !== JSON.stringify(pending)) break;
+      }
     }
-    if (cursor.data && !cursor.etag) throw new Error('missing_cursor_etag');
-    await cursors.setJSON(cursorKey, { lastKey: batch.at(-1) || '' },
-      cursor.etag ? { onlyIfMatch: cursor.etag } : { onlyIfNew: true });
-  } catch { summary.failed++; }
-  return summary;
+  };
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      summary.timedOut = true;
+      resolve(finish());
+    }, budgetMs);
+  });
+  try {
+    return await Promise.race([work().catch(() => { summary.failed++; }).then(finish), timeout]);
+  } finally { clearTimeout(timer); }
 }
 
 module.exports = {

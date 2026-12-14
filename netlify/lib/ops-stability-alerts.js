@@ -14,6 +14,7 @@ const ALERT_KINDS = Object.freeze({
   CHANGE_REQUEST_INDEX_LAG: 'change_request_index_lag',
   PAYMENT_RECONCILE_QUARANTINED: 'payment_reconcile_quarantined',
   PAYMENT_RECONCILE_FAILED: 'payment_reconcile_failed',
+  BOOKING_RECONCILIATION: 'booking_reconciliation_attention',
   CONFIRMATION_OCCUPANCY_UNRESOLVED: 'confirmation_occupancy_unresolved',
 });
 

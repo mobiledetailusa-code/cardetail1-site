@@ -320,7 +320,8 @@ async function settleAfterServiceBlobPayment(evt, paymentIntent) {
   }
   try {
     const store = await blobsStore('cd1-bookings');
-    const booking = await store.get(bookingId, { type: 'json' });
+    const snapshot = await require('../lib/tech-security').readJsonStrong(store, bookingId);
+    const booking = snapshot.data;
     if (!booking) return { handled: false, error: 'booking_not_found', retryable: true };
     const { observeProviderPaymentIntent } = require('../lib/db/payment-authority-service');
     const observed = await observeProviderPaymentIntent({
@@ -354,7 +355,8 @@ async function settleAfterServiceBlobPayment(evt, paymentIntent) {
     }
     if (!applied.ignored && !applied.duplicate) {
       booking.updatedAt = new Date().toISOString();
-      await store.setJSON(bookingId, booking);
+      const written = await require('../lib/booking-repository').writeBookingSnapshot(store, bookingId, snapshot, booking);
+      if (!written.ok) return { handled: false, retryable: true, error: written.error };
     }
     return {
       handled: true,
@@ -413,13 +415,15 @@ async function settleCeramicBlobPayment(evt, paymentIntent) {
   if (!bookingId) return { handled: false, error: 'missing_booking_id' };
   try {
     const store = await blobsStore('cd1-bookings');
-    const booking = await store.get(bookingId, { type: 'json' });
+    const snapshot = await require('../lib/tech-security').readJsonStrong(store, bookingId);
+    const booking = snapshot.data;
     if (!booking) return { handled: false, error: 'booking_not_found' };
     const applied = applyStripePaymentIntent(booking, paymentIntent, { stripeEventId: evt && evt.id });
     if (!applied.ok) return { handled: false, error: applied.error };
     if (applied.settled) {
       booking.updatedAt = new Date().toISOString();
-      await store.setJSON(bookingId, booking);
+      const written = await require('../lib/booking-repository').writeBookingSnapshot(store, bookingId, snapshot, booking);
+      if (!written.ok) return { handled: false, retryable: true, error: written.error };
     }
     return {
       handled: true,
@@ -495,14 +499,20 @@ async function mirrorLegacyCapturedPayment(bookingId, paymentIntent, projection)
   }
   try {
     const store = await blobsStore('cd1-bookings');
-    const booking = await store.get(bookingId, { type: 'json' });
+    const snapshot = await require('../lib/tech-security').readJsonStrong(store, bookingId);
+    const booking = snapshot.data;
     if (!booking) return { updated: false, reason: 'booking not found: ' + bookingId };
     const updated = mirrorLegacyCapturedPaymentRecord(booking, paymentIntent, projection);
-    await store.setJSON(bookingId, updated);
-    return { updated: true, booking: updated };
+    const written = await require('../lib/booking-repository').writeBookingSnapshot(store, bookingId, snapshot, updated);
+    if (!written.ok) return { updated: false, reason: written.error, retryable: true };
+    return { updated: true, booking: written.booking };
   } catch (e) {
-    return { updated: false, reason: e.message };
+    return { updated: false, reason: 'booking_projection_unavailable', retryable: true };
   }
+}
+
+function retryBookingProjection(result) {
+  return { statusCode: 500, body: JSON.stringify({ received: false, retryable: true, error: result.reason }) };
 }
 
 async function updateBookingPayment(bookingId, updates) {
@@ -511,13 +521,15 @@ async function updateBookingPayment(bookingId, updates) {
   }
   try {
     const store = await blobsStore('cd1-bookings');
-    const booking = await store.get(bookingId, { type: 'json' });
+    const snapshot = await require('../lib/tech-security').readJsonStrong(store, bookingId);
+    const booking = snapshot.data;
     if (!booking) return { updated: false, reason: 'booking not found: ' + bookingId };
     const updated = { ...booking, ...updates, updatedAt: new Date().toISOString() };
-    await store.setJSON(bookingId, updated);
-    return { updated: true, booking: updated };
+    const written = await require('../lib/booking-repository').writeBookingSnapshot(store, bookingId, snapshot, updated);
+    if (!written.ok) return { updated: false, reason: written.error, retryable: true };
+    return { updated: true, booking: written.booking };
   } catch (e) {
-    return { updated: false, reason: e.message };
+    return { updated: false, reason: 'booking_projection_unavailable', retryable: true };
   }
 }
 
@@ -855,6 +867,7 @@ exports.handler = async (event) => {
     if (evt.type === 'payment_intent.succeeded') {
       if (legacy.projection && legacy.projection.paymentStatus === 'paid') {
         results.update = await mirrorLegacyCapturedPayment(bookingId, pi, legacy.projection);
+        if (results.update.retryable) return retryBookingProjection(results.update);
       }
       await notifyAdmin(
         `Cardetail1 — payment captured $${dollars} · ${bookingId}`,
@@ -933,6 +946,7 @@ exports.handler = async (event) => {
         paymentIntentId: pi.id,
         amountAuthorizedCents: pi.amount,
       });
+      if (results.update.retryable) return retryBookingProjection(results.update);
       // Trigger auction only if the Blobs write succeeded.
       if (results.update.updated) {
         results.auction = await triggerAuction(results.update.booking);
@@ -954,6 +968,7 @@ exports.handler = async (event) => {
         amountCapturedCents: pi.amount_received != null ? pi.amount_received : pi.amount,
         capturedAt: new Date().toISOString(),
       });
+      if (results.update.retryable) return retryBookingProjection(results.update);
       await notifyAdmin(
         `Cardetail1 — payment captured $${dollars} · ${bookingId}`,
         `Payment of $${dollars} captured for booking ${bookingId}.\nPaymentIntent: ${pi.id}`
@@ -968,6 +983,7 @@ exports.handler = async (event) => {
         paymentIntentId: pi.id,
         paymentFailureReason: reason,
       });
+      if (results.update.retryable) return retryBookingProjection(results.update);
       await notifyAdmin(
         `Cardetail1 — payment FAILED · ${bookingId}`,
         `Payment failed for booking ${bookingId}.\nPaymentIntent: ${pi.id}`
@@ -982,6 +998,7 @@ exports.handler = async (event) => {
         paymentIntentId: pi.id,
         paymentCancelReason: cancelReason,
       });
+      if (results.update.retryable) return retryBookingProjection(results.update);
       await notifyAdmin(
         `Cardetail1 — payment CANCELED · ${bookingId}`,
         `PaymentIntent canceled for booking ${bookingId}.\nPaymentIntent: ${pi.id}`
@@ -995,6 +1012,7 @@ exports.handler = async (event) => {
         paymentWorkflowStatus: 'payment_action_required',
         paymentIntentId: pi.id,
       });
+      if (results.update.retryable) return retryBookingProjection(results.update);
       break;
     }
 

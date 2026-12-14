@@ -12,6 +12,8 @@ const { issueDraftSaveToken } = require('../netlify/lib/draft-save-token');
 
 const ROOT = path.join(__dirname, '..');
 
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
+
 function createMemoryStore(seed = {}) {
   const data = new Map(Object.entries(seed).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))]));
   return {
@@ -180,7 +182,7 @@ describe('Card-on-file finalize flow', () => {
   it('succeeded SetupIntent + delayed webhook reconciles on finalize', async () => {
     const draft = baseDraft({ cardOnFileStatus: 'pending' });
     const store = createMemoryStore({ [draft.id]: draft });
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     const issued = issueDraftSaveToken({ bookingId: draft.id, phone: draft.phone });
     assert.equal(issued.ok, true);
 
@@ -207,7 +209,7 @@ describe('Card-on-file finalize flow', () => {
       cardOnFileSavedAt: '2026-07-17T12:05:00.000Z',
     });
     const store = createMemoryStore({ [draft.id]: draft });
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     const issued = issueDraftSaveToken({ bookingId: draft.id, phone: draft.phone });
     const beforeCalls = stripeCalls.length;
     const res = await submitBooking.handler({
@@ -225,7 +227,7 @@ describe('Card-on-file finalize flow', () => {
   it('lost or changed draft ID fails closed', async () => {
     const draft = baseDraft();
     const store = createMemoryStore({ [draft.id]: draft });
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     const issued = issueDraftSaveToken({ bookingId: draft.id, phone: draft.phone });
     const res = await submitBooking.handler({
       httpMethod: 'POST',
@@ -239,7 +241,7 @@ describe('Card-on-file finalize flow', () => {
   it('invalid draft token is rejected', async () => {
     const draft = baseDraft({ cardOnFileStatus: 'saved' });
     const store = createMemoryStore({ [draft.id]: draft });
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     const res = await submitBooking.handler({
       httpMethod: 'POST',
       headers: {},
@@ -252,7 +254,7 @@ describe('Card-on-file finalize flow', () => {
   it('missing draftSaveToken is rejected (Release A regression)', async () => {
     const draft = baseDraft({ cardOnFileStatus: 'saved' });
     const store = createMemoryStore({ [draft.id]: draft });
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     const body = finalizeBody(draft, 'unused');
     delete body.draftSaveToken;
     const res = await submitBooking.handler({
@@ -267,7 +269,7 @@ describe('Card-on-file finalize flow', () => {
   it('idempotent resubmission after finalize returns same booking', async () => {
     const draft = baseDraft({ cardOnFileStatus: 'saved', stripePaymentMethodId: 'pm_x' });
     const store = createMemoryStore({ [draft.id]: draft });
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     const issued = issueDraftSaveToken({ bookingId: draft.id, phone: draft.phone });
     const first = await submitBooking.handler({
       httpMethod: 'POST',

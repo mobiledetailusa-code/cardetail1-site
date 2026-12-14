@@ -264,6 +264,7 @@ async function writeBookingAccountRow(prisma, {
   bookingId,
   customerAccountId,
   actor = 'system:customer-identity',
+  signal,
 }) {
   if (!prisma || !bookingId || !customerAccountId) {
     return { ok: false, error: 'invalid_args' };
@@ -276,6 +277,7 @@ async function writeBookingAccountRow(prisma, {
 
   if (!existing) {
     try {
+      signal?.throwIfAborted();
       await prisma.booking.create({
         data: {
           id: String(bookingId),
@@ -284,6 +286,7 @@ async function writeBookingAccountRow(prisma, {
           isDraft: false,
         },
       });
+      signal?.throwIfAborted();
       await emitIdentityAudit(prisma, {
         actor,
         action: 'customer_account.booking_linked',
@@ -304,12 +307,14 @@ async function writeBookingAccountRow(prisma, {
     return { ok: false, error: 'already_linked_other', existingAccountId: existing.customerAccountId };
   }
 
+  signal?.throwIfAborted();
   const updated = await prisma.booking.updateMany({
     where: { id: String(bookingId), customerAccountId: null },
     data: { customerAccountId: String(customerAccountId) },
   });
 
   if (updated.count === 1) {
+    signal?.throwIfAborted();
     await emitIdentityAudit(prisma, {
       actor,
       action: 'customer_account.booking_linked',

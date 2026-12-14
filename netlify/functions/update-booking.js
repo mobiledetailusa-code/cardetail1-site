@@ -312,7 +312,8 @@ exports.handler = async (event) => {
   // ── Blobs write ───────────────────────────────────────────────────────────
   try {
     const store   = await blobsStore('cd1-bookings');
-    const booking = await store.get(bookingId, { type: 'json' }).catch(() => null);
+    const snapshot = await require('../lib/tech-security').readJsonStrong(store, bookingId);
+    const booking = snapshot.data;
     if (!booking) return json(404, { ok: false, error: 'booking_not_found' });
 
     // Archived / test protection — require explicit override.
@@ -413,7 +414,9 @@ exports.handler = async (event) => {
         emailResults.confirmationEmail = await sendConfirmationEmail(patched);
       }
     } else {
-      await store.setJSON(bookingId, patched);
+      const saved = await require('../lib/booking-repository').writeBookingSnapshot(store, bookingId, snapshot, patched);
+      if (!saved.ok) return json(saved.statusCode, { ok: false, error: saved.error });
+      patched = saved.booking;
     }
 
     // Log field names only — never values, never notes, never secrets.
