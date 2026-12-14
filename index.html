@@ -735,8 +735,12 @@ body.rv-overlay-lock{overflow:hidden}
 .booking-modal-ov.open{display:flex}
 /* six-step booking modal sizing */
 .booking-modal{background:var(--bg1);border:1px solid var(--bbr);border-radius:var(--rx);width:100%;max-width:920px;min-height:min(78vh,720px);margin:auto;position:relative;overflow:hidden}
-.booking-close{position:absolute;top:16px;right:18px;background:rgba(255,255,255,.07);border:none;color:var(--mu);width:32px;height:32px;border-radius:50%;font-size:16px;cursor:pointer;z-index:10;display:flex;align-items:center;justify-content:center;transition:.2s}
+.booking-close{position:absolute;top:10px;right:12px;background:rgba(255,255,255,.07);border:none;color:var(--mu);width:40px;height:40px;border-radius:50%;font-size:16px;cursor:pointer;z-index:10;display:flex;align-items:center;justify-content:center;transition:.2s}
 .booking-close:hover{background:rgba(255,255,255,.14);color:var(--white)}
+.bk-contact-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:8px 64px 8px 16px;border-bottom:1px solid rgba(255,255,255,.05);background:var(--bg2)}
+.bk-contact-actions span{font-size:11.5px;color:var(--mu);margin-right:auto}
+.bk-contact-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:7px 13px;border:1px solid var(--line);border-radius:999px;color:var(--ink);font-size:12px;font-weight:700;text-decoration:none;white-space:nowrap}
+.bk-contact-actions a:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 
 /* BOOKING PROGRESS */
 .bprog{background:var(--bg2);border-bottom:1px solid rgba(255,255,255,.05);padding:0 20px;display:flex;overflow-x:auto}
@@ -1543,10 +1547,12 @@ a.loc-card.loc-card-link{display:block;color:inherit;text-decoration:none}
   /* ── BOOKING MODAL ── */
   .booking-modal-ov{padding:0;align-items:flex-end}
   .booking-modal{border-radius:var(--rx) var(--rx) 0 0;max-height:95svh;margin:0;border-bottom:none;overflow-y:auto;-webkit-overflow-scrolling:touch}
-  .booking-close{width:44px;height:44px;font-size:18px;top:12px;right:12px} /* larger touch target */
+  .booking-close{width:44px;height:44px;font-size:18px;top:6px;right:8px} /* larger touch target */
   .bcontent{padding:20px 16px 24px}
-  .bprog{padding:0 12px}
+  .bprog{padding:0 60px 0 12px}
   .bpt{padding:12px 8px;font-size:9.5px;gap:4px}
+  .bk-contact-actions{justify-content:flex-start;padding:8px 12px;overflow-x:auto}
+  .bk-contact-actions span{display:none}
 
   /* Booking steps — full width inputs */
   .bsec-title{font-size:18px}
@@ -3294,7 +3300,7 @@ body.luxury-surface .hero h1{
 <div class="radar-toast" id="radar-toast"></div>
 <div class="booking-modal-ov" id="bk-ov">
   <div class="booking-modal">
-    <button type="button" class="booking-close" onclick="closeBooking()">✕</button>
+    <button type="button" class="booking-close" aria-label="Close booking" onclick="closeBooking()">✕</button>
 
     <!-- PROGRESS -->
         <div class="bprog" id="bprog" aria-label="Booking progress — 6 steps">
@@ -3304,6 +3310,11 @@ body.luxury-surface .hero h1{
       <div class="bpt" id="bpt4"><div class="bpn">4</div><span>Info</span></div>
       <div class="bpt" id="bpt5"><div class="bpn">5</div><span>Review &amp; Submit</span></div>
       <div class="bpt" id="bpt6"><div class="bpn">6</div><span>Request Sent</span></div>
+    </div>
+    <div class="bk-contact-actions" aria-label="Contact Cardetail1">
+      <span>Questions while booking?</span>
+      <a href="tel:+15513893986" aria-label="Call Cardetail1 at 551 389 3986">Call (551) 389-3986</a>
+      <a href="sms:+15513893986" aria-label="Text Cardetail1 at 551 389 3986">Text us</a>
     </div>
 
     <div class="bcontent">
@@ -3633,10 +3644,10 @@ body.luxury-surface .hero h1{
         </div>
         <!-- BK_DETAILS_FORM_START -->
         <div class="fgrid bk-details-compact">
-          <div class="fg"><div class="fl">First Name *</div><input class="fi" id="f-first" type="text" placeholder="John" autocomplete="given-name" required></div>
-          <div class="fg"><div class="fl">Last Name *</div><input class="fi" id="f-last" type="text" placeholder="Smith" autocomplete="family-name" required></div>
-          <div class="fg"><div class="fl">Phone *</div><input class="fi" id="f-phone" type="tel" placeholder="(201) 555-0100" autocomplete="tel" required></div>
-          <div class="fg"><div class="fl">Email *</div><input class="fi" id="f-email" type="email" placeholder="john@email.com" autocomplete="email" required></div>
+          <div class="fg"><label class="fl" for="f-first">First Name *</label><input class="fi" id="f-first" type="text" placeholder="First name" autocomplete="given-name" required></div>
+          <div class="fg"><label class="fl" for="f-last">Last Name *</label><input class="fi" id="f-last" type="text" placeholder="Last name" autocomplete="family-name" required></div>
+          <div class="fg"><label class="fl" for="f-phone">Phone *</label><input class="fi" id="f-phone" type="tel" placeholder="Mobile number" autocomplete="tel" required></div>
+          <div class="fg"><label class="fl" for="f-email">Email *</label><input class="fi" id="f-email" type="email" placeholder="Email address" autocomplete="email" required></div>
           <div class="fg full sms-consent-card" id="booking-sms-consent" data-consent-version="cd1-txn-sms-v3-2026-08-28">
             <label class="sms-consent-check" for="sms-consent-ok">
               <input type="checkbox" id="sms-consent-ok" name="transactionalSmsConsent">
@@ -3645,13 +3656,13 @@ body.luxury-surface .hero h1{
             <p class="sms-consent-links">Transactional messages only; no marketing consent. <a href="/terms-conditions" target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a> · <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a></p>
           </div>
           <div class="fg full bk-addr-wrap">
-            <div class="fl">Service Address *</div>
+            <label class="fl" for="f-addr">Service Address *</label>
             <div class="bk-addr-zip-chip" id="bk-addr-zip-chip" hidden>
               <span>Using ZIP <strong id="bk-addr-zip-val"></strong> · <span id="bk-addr-zip-city"></span></span>
               <button type="button" class="bk-addr-zip-change" id="bk-addr-zip-change">Change ZIP</button>
             </div>
             <div class="bk-addr-field">
-              <input class="fi" id="f-addr" type="text" placeholder="Start with house number — e.g. 168 Oak" autocomplete="street-address" required aria-autocomplete="list" aria-controls="bk-addr-dd" aria-expanded="false">
+              <input class="fi" id="f-addr" type="text" placeholder="Street address, city, and state" autocomplete="street-address" required aria-autocomplete="list" aria-controls="bk-addr-dd" aria-expanded="false">
               <div class="bk-addr-dd" id="bk-addr-dd" hidden role="listbox"></div>
             </div>
             <p class="bk-addr-hint" id="bk-addr-hint" hidden></p>
@@ -3660,7 +3671,7 @@ body.luxury-surface .hero h1{
             <span class="bk-advance-notice-ico" aria-hidden="true">📅</span>
             <span>Same-day appointments may be available. Remaining slots open with about 2 hours' notice.</span>
           </div>
-          <div class="fg"><div class="fl">Preferred date *</div><input class="fi" id="f-date" type="date" required></div>
+          <div class="fg"><label class="fl" for="f-date">Preferred date *</label><input class="fi" id="f-date" type="date" required></div>
           <div class="fg full bk-arrival-pref" data-arrival-pref="primary">
             <div class="fl" id="f-arrival-heading">Preferred arrival window *</div>
             <div class="bk-arrival-choices" role="radiogroup" aria-labelledby="f-arrival-heading" aria-describedby="f-arrival-error f-arrival-anytime-help f-arrival-specific-help f-arrival-compat-msg f-arrival-closed-msg" aria-required="true">
@@ -3707,7 +3718,7 @@ body.luxury-surface .hero h1{
             </select>
           </div>
           <div class="fg full" id="f-schedule-msg" style="display:none;font-size:12.5px;color:var(--am);line-height:1.55;margin-top:-4px" role="alert"></div>
-          <div class="fg full bk-rush-note">Need sooner? <a href="tel:+15513893986">Call or Text Us</a> for cancellations.</div>
+          <div class="fg full bk-rush-note"><span>Need sooner? Check cancellations:</span> <a href="tel:+15513893986">Call us</a> <span aria-hidden="true">·</span> <a href="sms:+15513893986">Text us</a></div>
           <div class="fg full bk-alt-section">
             <label class="bk-alt-check"><input type="checkbox" id="f-has-alternate" value="1"> I have an alternate date</label>
             <div class="bk-alt-fields" id="bk-alt-fields" hidden>
@@ -3843,14 +3854,14 @@ body.luxury-surface .hero h1{
             <div class="or"><span class="ol">Email</span><span class="ov" id="c-email">—</span></div>
           </div>
           <div class="oc">
-            <div class="oc-t">Preferred payment method <span class="bk-req-mark">(choose one)</span></div>
+            <div class="oc-t" id="bk-pay-pref-title">Preferred payment method</div>
             <div class="bk-pay-pref" role="group" aria-label="Preferred payment method">
               <div class="bk-pay-pref-row">
                 <button type="button" class="pay-choice" id="pc-online" hidden disabled aria-hidden="true" tabindex="-1" aria-pressed="false"><span>Card online — charged after service</span></button>
                 <button type="button" class="pay-choice" id="pc-onsite" aria-pressed="false" onclick="selectRequestPaymentPreference('card_onsite')">Card at service</button>
                 <button type="button" class="pay-choice" id="pc-cash" aria-pressed="false" onclick="selectRequestPaymentPreference('cash_onsite')">Cash at service</button>
               </div>
-              <p class="bk-pay-pref-help" id="bk-customer-pay-note">Nothing is charged when you book. Pay by card or cash at your appointment. A secure invoice can be sent if needed.</p>
+              <p class="bk-pay-pref-help" id="bk-customer-pay-note">Nothing is charged when you book. Eligible car bookings may choose now or decide at the appointment.</p>
               <p class="bk-pay-pref-help" id="bk-onsite-card-copy" hidden>Card at service — no card needed to submit. Pay by card when we finish the job.</p>
               <p class="bk-pay-pref-help" id="bk-onsite-cash-copy" hidden>Cash at service — no card needed to submit. Pay with cash when we finish the job.</p>
               <div class="bk-online-card-wrap" id="bk-online-card-wrap" hidden>
@@ -3890,7 +3901,7 @@ body.luxury-surface .hero h1{
             </label>
           </div>
         </div>
-        <p class="bdesc" id="bk-outcome-copy">What happens next: some car requests that fit our schedule can be confirmed right away, and the next screen will say so. Others, including ceramic coatings and specialty vehicles, stay under review: we'll check location, vehicle, access, and weather, then contact you to confirm. A request is not an appointment until it is confirmed. If you opted in for SMS, updates may be sent by text.</p>
+        <p class="bdesc" id="bk-outcome-copy">What happens next: we'll review your request, including location, vehicle, access, schedule, and weather, then contact you to confirm. A request is not an appointment until it is confirmed. If you opted in for SMS, updates may be sent by text.</p>
         <div class="pay-box">
           <div class="pay-t">What happens next · <a href="/terms-conditions" target="_blank" rel="noopener noreferrer" style="color:var(--blue);text-decoration:underline;text-underline-offset:3px;font-size:10px">Read Full Terms →</a></div>
           <div class="pay-badge">✓ Nothing due today · Pay after service</div>
@@ -6439,26 +6450,30 @@ function bkBackFromVehicle() {
 }
 
 function bkContinueFromContact() {
+  if(window.BkConversion && typeof BkConversion.validateDetailsFields==='function'){
+    const details=BkConversion.validateDetailsFields();
+    if(!details.ok){ BkConversion.focusInvalidField(details.firstInvalid); return; }
+  }
   const req = ['f-first', 'f-last', 'f-phone', 'f-email', 'f-addr', 'f-date', 'f-arrival-window'];
   const missing = req.find(id => !document.getElementById(id)?.value?.trim());
   if (missing) {
-    if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onValidationError(4, 'required_fields');
+    if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onValidationError(4, 'required', ({'f-first':'first_name','f-last':'last_name','f-phone':'phone','f-email':'email','f-addr':'service_address','f-date':'preferred_date','f-arrival-window':'arrival_window'})[missing]);
     const el = document.getElementById(missing);
     if (el) { el.focus(); el.scrollIntoView({ block: 'center' }); }
-    alert('Please fill in all required fields marked with *');
     return;
   }
   const phone = bkValidateContactPhone();
   if (!phone.ok) {
-    if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onValidationError(4, 'invalid_phone');
-    alert(phone.message);
+    if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onValidationError(4, 'invalid_phone', 'phone');
+    if(window.BkConversion){ BkConversion.setFieldError('f-phone',phone.message); BkConversion.focusInvalidField('f-phone'); }
     return;
   }
   if (typeof window.bkSyncOperationalSlot === 'function') window.bkSyncOperationalSlot();
   const sched = bkValidateScheduleSelection();
   if (!sched.ok) {
-    if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onValidationError(4, 'invalid_schedule');
+    if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onValidationError(4, 'invalid_schedule', sched.field==='f-arrival-window'?'arrival_window':'preferred_date');
     bkShowScheduleMsg(sched.message);
+    if(window.BkConversion){ BkConversion.setFieldError(sched.field||'f-date',sched.message); BkConversion.focusInvalidField(sched.field||'f-date'); }
     return;
   }
   bkShowScheduleMsg('');
@@ -8940,6 +8955,7 @@ function commitCurrentVehicleToCart(){
 function addCurrentVehicleToCart(){
   const item = commitCurrentVehicleToCart();
   if(!item){ alert('Please select a package and vehicle first.'); return; }
+  if(window.CD1BookingAnalyticsV2) CD1BookingAnalyticsV2.trackVehicleSelected();
   renderVehicleCart();
   ST._editingVehicleIndex = null;
   ST._startingAdditionalVehicle = true;
@@ -8957,6 +8973,7 @@ function addCurrentVehicleAndContinue(){
     }
     renderPackages('cars');
     syncPackageStepChrome();
+    if(window.CD1BookingAnalyticsV2) CD1BookingAnalyticsV2.trackVehicleSelected();
     if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onStepCompleted(3);
     bkGoTo(2);
     return;
@@ -8964,6 +8981,7 @@ function addCurrentVehicleAndContinue(){
   const item = commitCurrentVehicleToCart();
   if(!item && !ST.vehicles.length){ alert('Please configure at least one vehicle.'); return; }
   renderVehicleCart();
+  if(window.CD1BookingAnalyticsV2) CD1BookingAnalyticsV2.trackVehicleSelected();
   if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onStepCompleted(3);
   bkGoTo(4);
 }
@@ -9030,6 +9048,7 @@ function restartBooking(){
   cardInitNonce++;
   cardInitInProgress=false;
   ST={cat:'',pkgId:'',pkg:null,tierKey:'',tier:null,vehicleLabel:'',basePrice:0,addons:[],addonTotal:0,lengthFt:0,units:1,cardToken:'',cardBrand:'',cardLast4:'',vehicles:[],zoneSurcharge:0,travelFee:0,travelFeeMiles:0,payMethod:'',bookingId:'',draftRegistered:false,draftSaveToken:null,draftSaveTokenExp:null,cardSetupConfirmed:false,cardOnFileSaved:false,bookingPersisted:false,submitInFlight:false,lastPersistedBooking:null};
+  if(window.CD1BookingAnalyticsV2) CD1BookingAnalyticsV2.resetSession();
   destroyStripePaymentUI(); stripePI=null;
   ['f-first','f-last','f-phone','f-email','f-addr','f-date','f-notes'].forEach(id=>{const el=document.getElementById(id); if(el)el.value='';});
   ['sms-consent-ok','terms-ok','cof-policy-ok'].forEach(id=>{const el=document.getElementById(id); if(el)el.checked=false;});
@@ -10357,6 +10376,7 @@ body.cd1-booking-embed .nav,
 body.cd1-booking-embed .specialty-service-nav,
 body.cd1-booking-embed .mobile-sticky-bar,
 body.cd1-booking-embed #cd-chat{display:none!important}
+body.cd1-booking-embed .booking-close{display:none!important}
 </style>
 
 <!-- ════════════════════════════════════════════ -->

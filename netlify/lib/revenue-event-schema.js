@@ -15,6 +15,8 @@ const APPROVED_EVENTS = Object.freeze([
   'offer_viewed', 'promotion_selected', 'package_view', 'package_selected',
   'zip_check_started', 'zip_check_valid', 'zip_check_rejected',
   'booking_started', 'booking_step_viewed', 'booking_step_completed',
+  'booking_stage_viewed', 'booking_vehicle_selected',
+  'booking_contact_submitted', 'booking_validation_failed',
   'contact_captured', 'vehicle_added', 'multi_vehicle_detected',
   'garage_plan_started', 'garage_plan_completed',
   'schedule_selected', 'payment_step_viewed', 'payment_method_saved',
@@ -44,7 +46,8 @@ const APPROVED_PROPERTIES = Object.freeze([
   'booking_reference', 'lead_temperature', 'household_segment',
   'error_code', 'event_origin', 'offer_id', 'multi_vehicle_band',
   'flexibility_mode', 'weekend_selected', 'funnel_step', 'failure_code',
-  'service_category',
+  'service_category', 'booking_session_id', 'booking_stage',
+  'event_definition_version', 'field_name',
 ]);
 
 const PII_PROPERTY_KEYS = Object.freeze([
@@ -91,6 +94,14 @@ function sanitizePropertyValue(key, value) {
   }
   if (typeof value === 'boolean') return value;
   const str = String(value).trim().slice(0, MAX_PROPERTY_VALUE_LEN);
+  if (key === 'booking_session_id' && !/^bks_[A-Za-z0-9-]{6,128}$/.test(str)) return undefined;
+  if (key === 'booking_stage' && !['category', 'vehicle', 'package', 'info', 'review', 'review_submit', 'success'].includes(str)) return undefined;
+  if (key === 'event_definition_version' && str !== 'booking-funnel-v2-2026-12-13') return undefined;
+  if (key === 'field_name' && ![
+    'first_name', 'last_name', 'phone', 'email', 'service_address',
+    'preferred_date', 'arrival_window', 'alternate_date',
+    'alternate_arrival_window', 'package', 'vehicle',
+  ].includes(str)) return undefined;
   return str || undefined;
 }
 

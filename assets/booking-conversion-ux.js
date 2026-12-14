@@ -131,10 +131,15 @@
     });
     const call = document.createElement('a');
     call.href = 'tel:+15513893986';
-    call.textContent = 'Call or text (551) 389-3986';
-    call.style.cssText = 'min-height:44px;display:inline-flex;align-items:center;padding:8px 4px;font-weight:700';
+    call.textContent = 'Call (551) 389-3986';
+    call.style.cssText = 'min-height:44px;display:inline-flex;align-items:center;padding:8px 4px;font-weight:700;white-space:nowrap';
+    const textLink = document.createElement('a');
+    textLink.href = 'sms:+15513893986';
+    textLink.textContent = 'Text us';
+    textLink.style.cssText = 'min-height:44px;display:inline-flex;align-items:center;padding:8px 4px;font-weight:700;white-space:nowrap';
     actions.appendChild(retry);
     actions.appendChild(call);
+    actions.appendChild(textLink);
     box.appendChild(text);
     box.appendChild(actions);
   }
@@ -197,6 +202,166 @@
     }
   }
 
+  const VALIDATION_FIELD_NAMES = {
+    'f-first': 'first_name',
+    'f-last': 'last_name',
+    'f-phone': 'phone',
+    'f-email': 'email',
+    'f-addr': 'service_address',
+    'f-date': 'preferred_date',
+    'f-arrival-window': 'arrival_window',
+    'f-alt-date': 'alternate_date',
+    'f-alt-arrival-window': 'alternate_arrival_window',
+  };
+
+  const REQUIRED_FIELD_MESSAGES = {
+    'f-first': 'Enter your first name.',
+    'f-last': 'Enter your last name.',
+    'f-phone': 'Enter a mobile phone number.',
+    'f-email': 'Enter your email address.',
+    'f-addr': 'Enter the service address.',
+    'f-date': 'Select a preferred date.',
+    'f-arrival-window': 'Select a preferred arrival window.',
+  };
+
+  function analyticsValidation(fieldId, code) {
+    if (!window.Cardetail1CheckoutAnalytics) return;
+    window.Cardetail1CheckoutAnalytics.onValidationError(
+      4,
+      code || 'validation_failed',
+      VALIDATION_FIELD_NAMES[fieldId]
+    );
+  }
+
+  function describedBy(el, id) {
+    if (!el || !id) return;
+    const ids = String(el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+    if (!ids.includes(id)) ids.push(id);
+    el.setAttribute('aria-describedby', ids.join(' '));
+  }
+
+  function ensureFieldError(fieldId) {
+    if (fieldId === 'f-arrival-window') return document.getElementById('f-arrival-error');
+    if (fieldId === 'f-alt-arrival-window') return document.getElementById('f-alt-arrival-error');
+    const field = document.getElementById(fieldId);
+    if (!field) return null;
+    const id = fieldId + '-error';
+    let error = document.getElementById(id);
+    if (!error) {
+      error = document.createElement('p');
+      error.id = id;
+      error.className = 'bk-field-error';
+      error.setAttribute('role', 'alert');
+      error.hidden = true;
+      const host = field.closest('.fg') || field.parentNode;
+      if (host) host.appendChild(error);
+    }
+    describedBy(field, id);
+    return error;
+  }
+
+  function setFieldError(fieldId, message) {
+    if (fieldId === 'f-arrival-window' && primaryArrival) {
+      primaryArrival.showError(message);
+    } else if (fieldId === 'f-alt-arrival-window' && altArrival) {
+      altArrival.showError(message);
+    } else {
+      const error = ensureFieldError(fieldId);
+      if (error) {
+        error.textContent = message || '';
+        error.hidden = !message;
+      }
+    }
+    const field = document.getElementById(fieldId);
+    if (field) field.setAttribute('aria-invalid', message ? 'true' : 'false');
+  }
+
+  function clearFieldError(fieldId) {
+    if (fieldId === 'f-arrival-window' && primaryArrival) primaryArrival.clearError();
+    else if (fieldId === 'f-alt-arrival-window' && altArrival) altArrival.clearError();
+    else {
+      const error = document.getElementById(fieldId + '-error');
+      if (error) { error.textContent = ''; error.hidden = true; }
+    }
+    const field = document.getElementById(fieldId);
+    if (field) field.setAttribute('aria-invalid', 'false');
+  }
+
+  function focusInvalidField(fieldId) {
+    let target = document.getElementById(fieldId);
+    if (fieldId === 'f-arrival-window') {
+      target = document.getElementById('f-arrival-mode-anytime') || document.getElementById('f-arrival-window-select');
+    } else if (fieldId === 'f-alt-arrival-window') {
+      target = document.getElementById('f-alt-arrival-mode-anytime') || document.getElementById('f-alt-arrival-window-select');
+    }
+    if (!target) return;
+    if (typeof target.scrollIntoView === 'function') {
+      try { target.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) { target.scrollIntoView(); }
+    }
+    try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); }
+  }
+
+  function validateDetailsFields() {
+    const required = ['f-first', 'f-last', 'f-phone', 'f-email', 'f-addr', 'f-date', 'f-arrival-window'];
+    const invalid = [];
+    required.forEach((fieldId) => {
+      const field = document.getElementById(fieldId);
+      if (!field || !String(field.value || '').trim()) {
+        const message = REQUIRED_FIELD_MESSAGES[fieldId] || 'Complete this field.';
+        setFieldError(fieldId, message);
+        analyticsValidation(fieldId, 'required');
+        invalid.push(fieldId);
+      } else {
+        clearFieldError(fieldId);
+      }
+    });
+
+    const email = document.getElementById('f-email');
+    if (email && String(email.value || '').trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email.value).trim())) {
+      setFieldError('f-email', 'Enter a valid email address, such as name@example.com.');
+      analyticsValidation('f-email', 'invalid_email');
+      if (!invalid.includes('f-email')) invalid.push('f-email');
+    }
+
+    const phone = typeof window.bkValidateContactPhone === 'function'
+      ? window.bkValidateContactPhone()
+      : { ok: true };
+    if (phone && phone.ok === false && document.getElementById('f-phone')?.value?.trim()) {
+      setFieldError('f-phone', phone.message || 'Enter a valid mobile phone number.');
+      analyticsValidation('f-phone', 'invalid_phone');
+      if (!invalid.includes('f-phone')) invalid.push('f-phone');
+    }
+    const first = required.find((id) => invalid.includes(id)) || invalid[0] || '';
+    return { ok: !first, firstInvalid: first };
+  }
+
+  function wireInlineValidation() {
+    const placeholders = {
+      'f-first': 'First name',
+      'f-last': 'Last name',
+      'f-phone': 'Mobile number',
+      'f-email': 'Email address',
+      'f-addr': 'Street address, city, and state',
+    };
+    Object.keys(placeholders).forEach((fieldId) => {
+      const field = document.getElementById(fieldId);
+      if (!field) return;
+      field.placeholder = placeholders[fieldId];
+      ensureFieldError(fieldId);
+      if (field.dataset.bkValidationBound) return;
+      field.dataset.bkValidationBound = '1';
+      field.addEventListener(fieldId === 'f-date' ? 'change' : 'input', () => clearFieldError(fieldId));
+    });
+    ['f-date', 'f-alt-date'].forEach((fieldId) => {
+      const field = document.getElementById(fieldId);
+      if (!field) return;
+      ensureFieldError(fieldId);
+      if (field.dataset.bkValidationBound) return;
+      field.dataset.bkValidationBound = '1';
+      field.addEventListener('change', () => clearFieldError(fieldId));
+    });
+  }
+
   function ensureStyles() {
     const cssText = [
       '.bk-details-compact{gap:10px 14px}',
@@ -205,6 +370,9 @@
       '.bk-details-compact .fi,.bk-details-compact .fsel,.bk-details-compact .fta{min-height:44px}',
       '.bk-details-compact .fta{min-height:72px;resize:vertical}',
       '.bk-field-help{margin:4px 0 0;font-size:12px;line-height:1.45;color:var(--mu,#666)}',
+      '.bk-field-error{margin:5px 0 0;color:#b42318;font-size:12.5px;font-weight:600;line-height:1.4}',
+      '.bk-field-error[hidden]{display:none!important}',
+      '.bk-details-compact [aria-invalid="true"]{border-color:#b42318!important;box-shadow:0 0 0 2px rgba(180,35,24,.12)}',
       '.bk-alt-section{display:flex;flex-direction:column;gap:8px;padding-top:2px}',
       '.bk-alt-check{display:flex;align-items:center;gap:10px;font-size:13.5px;font-weight:600;cursor:pointer;min-height:44px}',
       '.bk-alt-check input{width:18px;height:18px;flex:0 0 auto}',
@@ -235,7 +403,8 @@
       '.bk-nearby-list{display:flex;flex-direction:column;gap:6px}',
       '.bk-nearby-list button{text-align:left;padding:10px 12px;border-radius:10px;border:1px solid rgba(0,0,0,.12);background:#fff;cursor:pointer;font:inherit;font-size:13px;min-height:44px}',
       '.bk-site-summary{font-size:13px;line-height:1.55;color:#333}',
-      '.bk-rush-note{font-size:12.5px;line-height:1.45;color:var(--mu,#666);margin:0}',
+      '.bk-rush-note{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12.5px;line-height:1.45;color:var(--mu,#666);margin:0}',
+      '.bk-rush-note a{white-space:nowrap}',
     ].join('');
     let css = document.getElementById('bk-conversion-styles');
     if (!css) {
@@ -359,6 +528,15 @@
     return 'Please choose an available date and time.';
   }
 
+  function arrivalDateIsUsable(iso, allowed) {
+    if (!iso || !Array.isArray(allowed) || !allowed.length || availabilityUnavailable()) return false;
+    const parsed = typeof window.bkIsoParts === 'function' ? window.bkIsoParts(iso) : null;
+    if (!parsed) return false;
+    try { if (pageHolidayClosed(parsed.iso || iso)) return false; } catch (_) { return false; }
+    const minIso = typeof window.bkEarliestBookable === 'function' ? window.bkEarliestBookable() : '';
+    return !minIso || iso >= minIso;
+  }
+
   /**
    * Shared arrival-preference controller for primary + alternate.
    * Mode radios + optional specific select write to a hidden canonical field.
@@ -429,7 +607,7 @@
       const options = opts || {};
       const iso = dateEl?.value || '';
       const allowed = slotsForIso(iso);
-      const closed = !iso || !allowed.length;
+      const closed = !arrivalDateIsUsable(iso, allowed);
       const prevSpecific = selectEl.value;
       let keep = '';
 
@@ -449,16 +627,28 @@
       selectEl.disabled = closed || mode() !== 'specific';
 
       if (closed) {
+        const closedMode = mode();
         if (prevSpecific) selectEl.value = '';
+        if (closedMode === 'anytime') anytimeRadio.checked = false;
         setMsg(compatMsg, false);
-        setMsg(closedMsg, mode() === 'specific', CLOSED_MSG);
-        if (mode() === 'specific') setHidden('', !!options.emit);
-        else if (mode() === 'anytime') setHidden('', !!options.emit);
+        setMsg(closedMsg, closedMode === 'specific', CLOSED_MSG);
+        if (closedMode === 'specific' || closedMode === 'anytime') setHidden('', !!options.emit);
         updateDisclosure();
         return { closed: true, cleared: !!prevSpecific, preserved: false };
       }
 
       setMsg(closedMsg, false);
+
+      if (!mode() && cfg.preselectAnytime) {
+        const anytimeOk = fittingSlotsForWindow('anytime', allowed, iso, scheduleDemand()).length > 0;
+        if (anytimeOk) {
+          anytimeRadio.checked = true;
+          specificRadio.checked = false;
+          selectEl.value = '';
+          setHidden('anytime', !!options.emit);
+          clearError();
+        }
+      }
 
       if (mode() === 'specific') {
         if (prevSpecific && !keep) {
@@ -773,6 +963,7 @@
         closedMsgId: 'f-arrival-closed-msg',
         errorId: 'f-arrival-error',
         dateId: 'f-date',
+        preselectAnytime: true,
         onChange: () => {
           if (typeof window.bkShowScheduleMsg === 'function') window.bkShowScheduleMsg('');
           syncOperationalSlot();
@@ -1114,31 +1305,31 @@
       window.bkValidateScheduleSelection = function () {
         const iso = document.getElementById('f-date')?.value || '';
         const win = document.getElementById('f-arrival-window')?.value || '';
-        if (!iso) return { ok: false, message: 'Please select a preferred date.' };
+        if (!iso) return { ok: false, field: 'f-date', message: 'Please select a preferred date.' };
         const p = typeof window.bkIsoParts === 'function' ? window.bkIsoParts(iso) : null;
-        if (!p) return { ok: false, message: 'Please select a valid date.' };
+        if (!p) return { ok: false, field: 'f-date', message: 'Please select a valid date.' };
         if (availabilityUnavailable()) {
-          return { ok: false, message: availabilityUnavailableMessage() };
+          return { ok: false, field: 'f-date', message: availabilityUnavailableMessage() };
         }
         if (pageHolidayClosed(p.iso)) {
-          return { ok: false, message: 'Closed for the holiday. Please choose another date.' };
+          return { ok: false, field: 'f-date', message: 'Closed for the holiday. Please choose another date.' };
         }
         const minIso = typeof window.bkEarliestBookable === 'function' ? window.bkEarliestBookable() : '';
         if (minIso && p.iso < minIso) {
-          return { ok: false, message: ADVANCE_UNAVAILABLE_MSG };
+          return { ok: false, field: 'f-date', message: ADVANCE_UNAVAILABLE_MSG };
         }
-        if (!slotsForIso(iso).length) return { ok: false, message: DATE_UNAVAILABLE_MSG };
+        if (!slotsForIso(iso).length) return { ok: false, field: 'f-date', message: DATE_UNAVAILABLE_MSG };
         const mode = primaryArrival ? primaryArrival.mode() : '';
         if (!mode) {
           if (primaryArrival) primaryArrival.showError('Please select a preferred arrival window.');
-          return { ok: false, message: 'Please select a preferred arrival window.' };
+          return { ok: false, field: 'f-arrival-window', message: 'Please select a preferred arrival window.' };
         }
         if (mode === 'specific' && !win) {
           if (primaryArrival) primaryArrival.showError('Please select an available arrival window.');
-          return { ok: false, message: 'Please select an available arrival window.' };
+          return { ok: false, field: 'f-arrival-window', message: 'Please select an available arrival window.' };
         }
-        if (!win) return { ok: false, message: 'Please select a preferred arrival window.' };
-        if (!isKnownWindow(win)) return { ok: false, message: 'Please select a valid arrival window.' };
+        if (!win) return { ok: false, field: 'f-arrival-window', message: 'Please select a preferred arrival window.' };
+        if (!isKnownWindow(win)) return { ok: false, field: 'f-arrival-window', message: 'Please select a valid arrival window.' };
         if (typeof window.bkRefreshTimeSlots === 'function') window.bkRefreshTimeSlots();
         const time = document.getElementById('f-time')?.value || '';
         const allowed = typeof window.bkSlotsFor === 'function' ? window.bkSlotsFor(iso) : [];
@@ -1149,41 +1340,42 @@
           const late = demand.durationMinutes > 120 && eligible.length > 0;
           return {
             ok: false,
+            field: 'f-arrival-window',
             message: late ? DURATION_MSG : 'That arrival window is unavailable on the selected date. Please choose another window.',
           };
         }
         if (lastSelection && lastSelection.date === iso && lastSelection.window === win && lastSelection.available === false) {
-          return { ok: false, message: lastSelection.message || SLOT_TAKEN_MSG };
+          return { ok: false, field: 'f-arrival-window', message: lastSelection.message || SLOT_TAKEN_MSG };
         }
         if (primaryArrival) primaryArrival.clearError();
         const hasAlt = !!document.getElementById('f-has-alternate')?.checked;
         if (hasAlt) {
           const altDate = document.getElementById('f-alt-date')?.value || '';
           const altWin = document.getElementById('f-alt-arrival-window')?.value || '';
-          if (!altDate) return { ok: false, message: 'Please enter an alternate date, or uncheck the alternate date option.' };
-          if (altDate === iso) return { ok: false, message: 'Alternate date must be different from your preferred date.' };
+          if (!altDate) return { ok: false, field: 'f-alt-date', message: 'Please enter an alternate date, or uncheck the alternate date option.' };
+          if (altDate === iso) return { ok: false, field: 'f-alt-date', message: 'Alternate date must be different from your preferred date.' };
           const ap = typeof window.bkIsoParts === 'function' ? window.bkIsoParts(altDate) : null;
-          if (!ap) return { ok: false, message: 'Please select a valid alternate date.' };
+          if (!ap) return { ok: false, field: 'f-alt-date', message: 'Please select a valid alternate date.' };
           if (pageHolidayClosed(ap.iso)) {
-            return { ok: false, message: 'Alternate date is closed for the holiday.' };
+            return { ok: false, field: 'f-alt-date', message: 'Alternate date is closed for the holiday.' };
           }
           if (minIso && ap.iso < minIso) {
-            return { ok: false, message: ALT_ADVANCE_MSG };
+            return { ok: false, field: 'f-alt-date', message: ALT_ADVANCE_MSG };
           }
           const altAllowed = typeof window.bkSlotsFor === 'function' ? window.bkSlotsFor(altDate) : [];
           if (!altAllowed.length) {
-            return { ok: false, message: 'Alternate date is unavailable. Please choose another day.' };
+            return { ok: false, field: 'f-alt-date', message: 'Alternate date is unavailable. Please choose another day.' };
           }
           const altMode = altArrival ? altArrival.mode() : '';
           if (!altMode || !altWin || !isKnownWindow(altWin)) {
             if (altArrival) altArrival.showError('Please select an alternate arrival preference.');
-            return { ok: false, message: 'Please select an alternate arrival window.' };
+            return { ok: false, field: 'f-alt-arrival-window', message: 'Please select an alternate arrival window.' };
           }
           if (altMode === 'specific' && !altWin) {
-            return { ok: false, message: 'Please select an alternate arrival window.' };
+            return { ok: false, field: 'f-alt-arrival-window', message: 'Please select an alternate arrival window.' };
           }
           if (!eligibleSlotsForWindow(altWin, altAllowed).length) {
-            return { ok: false, message: 'That alternate arrival window is unavailable on the alternate date.' };
+            return { ok: false, field: 'f-alt-arrival-window', message: 'That alternate arrival window is unavailable on the alternate date.' };
           }
           if (altArrival) altArrival.clearError();
         }
@@ -1193,43 +1385,32 @@
       const origContinue = window.bkContinueFromContact;
       if (typeof origContinue === 'function' && !origContinue._bkCompact) {
         window.bkContinueFromContact = async function () {
-          const req = ['f-first', 'f-last', 'f-phone', 'f-email', 'f-addr', 'f-date', 'f-arrival-window'];
-          const missing = req.find((id) => !document.getElementById(id)?.value?.trim());
-          if (missing) {
-            if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onValidationError(4, 'required_fields');
-            if (missing === 'f-arrival-window' && primaryArrival) {
-              primaryArrival.showError('Please select a preferred arrival window.');
-              const focusEl = document.getElementById('f-arrival-mode-anytime')
-                || document.getElementById('f-arrival-window-select');
-              if (focusEl) { focusEl.focus(); focusEl.scrollIntoView({ block: 'center' }); }
-            } else {
-              const el = document.getElementById(missing);
-              if (el) { el.focus(); el.scrollIntoView({ block: 'center' }); }
-            }
-            alert('Please fill in all required fields marked with *');
-            return;
-          }
-          const phone = typeof window.bkValidateContactPhone === 'function'
-            ? window.bkValidateContactPhone()
-            : { ok: true };
-          if (!phone.ok) {
-            if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onValidationError(4, 'invalid_phone');
-            alert(phone.message);
+          const details = validateDetailsFields();
+          if (!details.ok) {
+            focusInvalidField(details.firstInvalid);
             return;
           }
           if (typeof window.bkRefreshTimeSlots === 'function') window.bkRefreshTimeSlots();
           const sched = window.bkValidateScheduleSelection();
           if (!sched.ok) {
-            if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onValidationError(4, 'invalid_schedule');
+            const fieldId = sched.field || 'f-date';
+            setFieldError(fieldId, sched.message);
+            analyticsValidation(fieldId, 'invalid_schedule');
             if (typeof window.bkShowScheduleMsg === 'function') window.bkShowScheduleMsg(sched.message);
+            focusInvalidField(fieldId);
             return;
           }
           const live = await reconcileSelection();
           if (live && live.ok === false) {
-            if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onValidationError(4, 'invalid_schedule');
+            setFieldError('f-arrival-window', live.message || SLOT_TAKEN_MSG);
+            analyticsValidation('f-arrival-window', live.error || 'invalid_schedule');
+            focusInvalidField('f-arrival-window');
             return;
           }
           if (typeof window.bkShowScheduleMsg === 'function') window.bkShowScheduleMsg('');
+          if (window.CD1BookingAnalyticsV2 && typeof window.CD1BookingAnalyticsV2.trackContactSubmitted === 'function') {
+            window.CD1BookingAnalyticsV2.trackContactSubmitted();
+          }
           if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onStepCompleted(4);
           if (typeof window.bkGoTo === 'function') window.bkGoTo(5);
         };
@@ -1274,12 +1455,6 @@
     if (typeof origFill === 'function') {
       window.fillConfirm = function () {
         origFill.apply(this, arguments);
-        track('booking_review_reached', {
-          funnel_step: 'confirm',
-          device_type: deviceType(),
-          flexibility_mode: document.getElementById('f-flexibility')?.value || 'exact',
-        });
-
         const win = document.getElementById('f-arrival-window')?.value || '';
         const dateIso = document.getElementById('f-date')?.value || '';
         const summary = customerArrivalSummary(win);
@@ -1450,6 +1625,7 @@
       console.warn('[BkConversion] Compact details form markers missing; sync booking pages.');
     }
     wireArrivalPreferences();
+    wireInlineValidation();
     wireAlternateDate();
     wireUtilitiesTrack();
     wireWeekendLabel();
@@ -1485,6 +1661,10 @@
     eligibleSlotsForWindow,
     setPrimaryArrivalWindow,
     customerArrivalSummary,
+    validateDetailsFields,
+    focusInvalidField,
+    setFieldError,
+    clearFieldError,
     wireSpecialtySuggestionDismissal,
     ARRIVAL_WINDOWS,
     SPECIFIC_WINDOWS,

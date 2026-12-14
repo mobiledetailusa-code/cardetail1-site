@@ -686,6 +686,54 @@ if (JSDOM) {
     assert.ok(BkConversion.SPECIFIC_WINDOWS.includes('09:00-12:00'));
   });
 
+  test('DOM arrival preference: anytime is preselected only for a valid open date', async () => {
+    const { doc, window } = await mountArrivalUx({
+      '2026-07-06': ['8:00 AM', '10:00 AM'],
+      '2026-07-07': [],
+      '2026-07-03': ['8:00 AM'],
+    });
+    const date = doc.getElementById('f-date');
+    const anytime = doc.getElementById('f-arrival-mode-anytime');
+    const hidden = doc.getElementById('f-arrival-window');
+
+    date.value = '2026-07-06';
+    date.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(anytime.checked, true);
+    assert.equal(hidden.value, 'anytime');
+
+    date.value = '2026-07-07';
+    date.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(anytime.checked, false);
+    assert.equal(hidden.value, '');
+
+    date.value = '2026-07-03';
+    date.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(anytime.checked, false, 'past date must not receive a default');
+    assert.equal(hidden.value, '');
+  });
+
+  test('DOM details validation renders inline errors and focuses the first invalid field', async () => {
+    const { doc, window, BkConversion } = await mountArrivalUx({});
+    const events = [];
+    window.Cardetail1CheckoutAnalytics = {
+      onValidationError(step, code, field) { events.push({ step, code, field }); },
+    };
+    const result = BkConversion.validateDetailsFields();
+    assert.equal(result.ok, false);
+    assert.equal(result.firstInvalid, 'f-first');
+    BkConversion.focusInvalidField(result.firstInvalid);
+    assert.equal(doc.activeElement, doc.getElementById('f-first'));
+    assert.equal(doc.getElementById('f-first').getAttribute('aria-invalid'), 'true');
+    assert.match(doc.getElementById('f-first-error').textContent, /first name/i);
+    assert.equal(doc.getElementById('f-first-error').hidden, false);
+    assert.ok(events.some((event) => event.field === 'first_name' && event.code === 'required'));
+
+    doc.getElementById('f-first').value = 'Taylor';
+    doc.getElementById('f-first').dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.equal(doc.getElementById('f-first-error').hidden, true);
+    assert.equal(doc.getElementById('f-first').getAttribute('aria-invalid'), 'false');
+  });
+
   test('DOM arrival preference: date change preserves compatible window and clears incompatible', async () => {
     const { doc, window } = await mountArrivalUx({
       '2026-07-06': ['8:00 AM', '10:00 AM', '12:00 PM', '2:00 PM'],
@@ -923,10 +971,15 @@ test('conversion funnel events are allowlisted without PII properties', () => {
     'booking_review_reached', 'setup_intent_started',
     'booking_submit_attempted', 'booking_submit_succeeded', 'booking_submit_failed',
     'arrival_window_selected',
+    'booking_stage_viewed', 'booking_vehicle_selected',
+    'booking_contact_submitted', 'booking_validation_failed',
   ]) {
     assert.ok(APPROVED_EVENTS.includes(ev), ev);
   }
-  for (const prop of ['flexibility_mode', 'weekend_selected', 'funnel_step', 'device_type', 'error_code']) {
+  for (const prop of [
+    'flexibility_mode', 'weekend_selected', 'funnel_step', 'device_type', 'error_code',
+    'booking_session_id', 'booking_stage', 'event_definition_version', 'field_name',
+  ]) {
     assert.ok(APPROVED_PROPERTIES.includes(prop), prop);
   }
   assert.ok(!APPROVED_PROPERTIES.includes('email'));

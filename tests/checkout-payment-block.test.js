@@ -111,6 +111,39 @@ test('cash and card at service do not require the hidden card authorization', as
   assert.equal(w.document.getElementById('bk-online-card-wrap').hidden, true);
 });
 
+test('eligible car request may omit an on-site preference without inventing one', async () => {
+  const { w } = boot('https://cardetail1.com/');
+  const R = w.Cardetail1BookingReview;
+  w.ST.cat = 'cars';
+  w.document.getElementById('terms-ok').checked = true;
+  let sent = null;
+  w.buildBookingPayload = function () {
+    return { id: 'CD1-OPTIONAL', vehicleCategory: 'cars', totalPrice: 250 };
+  };
+  w.fetch = async (_url, options) => {
+    sent = JSON.parse(options.body);
+    return { ok: true, json: async () => ({ ok: true, bookingCreated: true, id: 'CD1-OPTIONAL' }) };
+  };
+  R.fillReviewSubmit();
+  assert.match(w.document.getElementById('bk-pay-pref-title').textContent, /Optional/);
+  const result = await w.submitBooking();
+  assert.equal(result.ok, true);
+  assert.equal(sent.paymentMethod, '');
+  assert.equal(sent.paymentMethodPreference, '');
+  assert.equal(sent.cardOnFileRequired, false);
+  assert.equal(w.ST.payMethod, '');
+});
+
+test('non-car request still requires an explicit payment preference', async () => {
+  const { w } = boot('https://cardetail1.com/');
+  w.ST.cat = 'rvs';
+  w.document.getElementById('terms-ok').checked = true;
+  const result = await w.submitBooking();
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'payment_preference_required');
+  assert.match(w.document.getElementById('bk-pay-pref-title').textContent, /Choose one/);
+});
+
 test('ceramic pay at service offers card or cash and does not charge to reserve', () => {
   const { w, ctx } = boot('https://cardetail1.com/');
   w.ST.pkgId = 'ceramic_1yr';

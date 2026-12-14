@@ -303,6 +303,7 @@
 
   function fillReviewSubmit() {
     var ST = getST();
+    syncPaymentRequirement();
     var totals = presentationTotals();
     renderBkFinancialSummary({
       servicePrice: totals.service,
@@ -362,7 +363,7 @@
     var timeVal = val('f-time');
     text('c-date', (formatDateLabel(dateIso) + ' · ' + formatArrival(windowVal, timeVal)).replace(/^ · /, '') || '—');
     var pmEl = root.document && root.document.getElementById('c-pay-method');
-    if (pmEl) pmEl.textContent = preferenceLabel(ST.payMethod) || 'Select a preference';
+    if (pmEl) pmEl.textContent = preferenceLabel(ST.payMethod) || (onsitePreferenceOptional(ST) ? 'Not specified — decide at service' : 'Select a preference');
     syncPreferenceButtons(ST.payMethod);
     return totals;
   }
@@ -383,6 +384,30 @@
       card_onsite: REQUEST_PREFERENCES.card_onsite,
       cash_onsite: REQUEST_PREFERENCES.cash_onsite,
     };
+  }
+
+  function onsitePreferenceOptional(st) {
+    var ST = st || getST();
+    var vehicles = Array.isArray(ST.vehicles) ? ST.vehicles : [];
+    var category = String(ST.cat || (vehicles[0] && vehicles[0].cat) || '').trim().toLowerCase();
+    return !customerPaymentsOpen && category === 'cars';
+  }
+
+  function syncPaymentRequirement() {
+    var doc = root.document;
+    if (!doc) return;
+    var optional = onsitePreferenceOptional();
+    var title = doc.getElementById('bk-pay-pref-title');
+    if (title) title.textContent = optional
+      ? 'Preferred payment method — Optional'
+      : 'Preferred payment method — Choose one';
+    var note = doc.getElementById('bk-customer-pay-note');
+    if (note && !customerPaymentsOpen) {
+      note.hidden = false;
+      note.textContent = optional
+        ? 'No payment choice is required now. Pay by card or cash after the service; you may choose a preference or decide at the appointment.'
+        : CUSTOMER_BOOKING_COPY;
+    }
   }
 
   function normalizeResumedPreference(value) {
@@ -471,6 +496,7 @@
       clearOnlineCardForm(doc);
       syncPreferenceButtons(ST.payMethod || '');
     }
+    syncPaymentRequirement();
   }
 
   function revealOnlineCardPanel(opts) {
@@ -719,7 +745,8 @@
       }
       text('ok-date', formatDateLabel(b.preferredDate || val('f-date')) + ' · ' + formatArrival(b.preferredArrivalWindow || val('f-arrival-window'), b.preferredTime || val('f-time')));
       text('ok-ref', b.id || '—');
-      text('ok-pay', preferenceLabel(b.paymentMethodPreference || b.paymentMethod || ST.payMethod) || '—');
+      text('ok-pay', preferenceLabel(b.paymentMethodPreference || b.paymentMethod || ST.payMethod)
+        || (String(b.vehicleCategory || ST.cat || '').toLowerCase() === 'cars' ? 'Not specified — decide at service' : '—'));
       var confirmed = paintOutcome(b);
       var subEl = root.document && root.document.getElementById('ok-sub');
       if (subEl) {
@@ -918,7 +945,7 @@
       }
       return { ok: false, kind: 'rejected', code: 'customer_payments_unavailable' };
     }
-    if (!isKnownPreference(ST.payMethod)) {
+    if (!isKnownPreference(ST.payMethod) && !onsitePreferenceOptional(ST)) {
       var prefErr = win.document.getElementById('bk-pay-pref-err');
       if (prefErr) {
         prefErr.hidden = false;
@@ -927,6 +954,10 @@
         alert('Please choose a preferred payment method.');
       }
       return { ok: false, kind: 'rejected', code: 'payment_preference_required' };
+    }
+    if (!isKnownPreference(ST.payMethod)) {
+      var optionalErr = win.document.getElementById('bk-pay-pref-err');
+      if (optionalErr) { optionalErr.hidden = true; optionalErr.textContent = ''; }
     }
 
     if (preferenceRequiresCard(ST.payMethod)) {
@@ -1241,6 +1272,7 @@
     customerPaymentsEnabled: function () { return customerPaymentsOpen === true; },
     setCustomerPaymentsEnabled: setCustomerPaymentsEnabled,
     offeredRequestPreferences: offeredRequestPreferences,
+    onsitePreferenceOptional: onsitePreferenceOptional,
     normalizeResumedPreference: normalizeResumedPreference,
     applyCustomerPaymentsAvailability: applyCustomerPaymentsAvailability,
     preferenceLabel: preferenceLabel,

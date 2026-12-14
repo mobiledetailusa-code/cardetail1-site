@@ -12,6 +12,14 @@ const MAX_RANGE_DAYS = 90;
 const MAX_EVENTS = 500;
 const MAX_OPPORTUNITIES = 200;
 const MAX_PRIORITY = 50;
+const BOOKING_EVENT_DEFINITION_VERSION = 'booking-funnel-v2-2026-12-13';
+const CORRECTED_BOOKING_STAGES = [
+  { key: 'category', label: 'Category viewed' },
+  { key: 'package', label: 'Package viewed' },
+  { key: 'vehicle', label: 'Vehicle viewed' },
+  { key: 'info', label: 'Info viewed' },
+  { key: 'review', label: 'Review viewed' },
+];
 
 const FUNNEL_STEPS = [
   { key: 'page_view', label: 'Page view' },
@@ -266,6 +274,59 @@ function buildFunnel(eventCounts) {
   });
 }
 
+function buildCorrectedBookingFunnel(events = []) {
+  const stageSessions = new Map(CORRECTED_BOOKING_STAGES.map((stage) => [stage.key, new Set()]));
+  const actionSessions = {
+    vehicleSelected: new Set(),
+    contactSubmitted: new Set(),
+    bookingSubmitted: new Set(),
+  };
+  let vehicleSelections = 0;
+  let contactSubmissions = 0;
+  let validationFailures = 0;
+
+  for (const ev of events) {
+    const p = ev && ev.properties && typeof ev.properties === 'object' ? ev.properties : {};
+    if (p.event_definition_version !== BOOKING_EVENT_DEFINITION_VERSION) continue;
+    const session = String(p.booking_session_id || p.anonymous_session_id || '').trim();
+    if (!session) continue;
+    if (ev.event === 'booking_stage_viewed' && stageSessions.has(p.booking_stage)) {
+      stageSessions.get(p.booking_stage).add(session);
+    } else if (ev.event === 'booking_vehicle_selected') {
+      vehicleSelections += 1;
+      actionSessions.vehicleSelected.add(session);
+    } else if (ev.event === 'booking_contact_submitted') {
+      contactSubmissions += 1;
+      actionSessions.contactSubmitted.add(session);
+    } else if (ev.event === 'booking_validation_failed') {
+      validationFailures += 1;
+    } else if (ev.event === 'booking_submitted') {
+      actionSessions.bookingSubmitted.add(session);
+    }
+  }
+
+  const stageReaches = Object.fromEntries(
+    CORRECTED_BOOKING_STAGES.map((stage) => [stage.key, stageSessions.get(stage.key).size])
+  );
+  return {
+    version: BOOKING_EVENT_DEFINITION_VERSION,
+    stageReaches,
+    // Stage reach is unique per booking session. Action totals intentionally
+    // retain legitimate reselections and corrected contact retries.
+    vehicleSelections,
+    vehicleSelectionSessions: actionSessions.vehicleSelected.size,
+    contactSubmissions,
+    contactSubmissionSessions: actionSessions.contactSubmitted.size,
+    validationFailures,
+    bookingSubmissions: actionSessions.bookingSubmitted.size,
+    steps: CORRECTED_BOOKING_STAGES.map((stage) => ({
+      step: stage.key,
+      label: stage.label,
+      count: stageReaches[stage.key],
+    })),
+  };
+}
+
 function channelFromLegacy(p) {
   const medium = String(p.utm_medium || '').toLowerCase();
   if (medium === 'cpc' || medium === 'ppc' || medium === 'paid' || medium === 'paid_social') return 'paid';
@@ -310,15 +371,31 @@ function buildSummary(eventCounts, opportunities, events = []) {
   const ticketCount = opportunities.filter((o) => o.estimatedValue > 0).length;
   const avgTicket = ticketCount ? Math.round((pipelineValue / ticketCount) * 100) / 100 : 0;
   const approved = approvedRevenueAtConfirmation(events);
+  const corrected = buildCorrectedBookingFunnel(events);
 
   return {
     sessions: eventCounts.session_started || eventCounts.page_view || 0,
     servicePageViews: eventCounts.service_page_view || eventCounts.page_view || 0,
     packageSelections: (eventCounts.package_selected || 0) + (eventCounts.package_viewed || 0),
     bookingStarts: eventCounts.booking_started || 0,
-    contactCaptures: (eventCounts.contact_captured || 0) + (eventCounts.lead_created || 0),
-    paymentStepReaches: eventCounts.payment_step_reached || eventCounts.payment_step_viewed || 0,
+    contactCaptures: corrected.contactSubmissions,
+    contactSubmissions: corrected.contactSubmissions,
+    contactSubmissionSessions: corrected.contactSubmissionSessions,
+    vehicleSelections: corrected.vehicleSelections,
+    vehicleSelectionSessions: corrected.vehicleSelectionSessions,
+    validationFailures: corrected.validationFailures,
+    // booking_submitted already represented a durable successful request before
+    // the stage-definition correction, so its historical total stays reliable.
     bookingSubmissions: eventCounts.booking_submitted || 0,
+    bookingSubmissionsV2: corrected.bookingSubmissions,
+    stageReaches: corrected.stageReaches,
+    bookingEventDefinitionVersion: corrected.version,
+    historicalBookingMetrics: {
+      reliability: 'unreliable',
+      reason: 'legacy_stage_events_were_mapped_to_navigation',
+      contactCaptures: (eventCounts.contact_captured || 0) + (eventCounts.lead_created || 0),
+      paymentStepReaches: eventCounts.payment_step_reached || eventCounts.payment_step_viewed || 0,
+    },
     garagePlanRequests: (eventCounts.garage_plan_completed || 0) + (eventCounts.garage_plan_started || 0),
     confirmedBookings: eventCounts.booking_confirmed || 0,
     approvedRevenueAtConfirmation: approved.amount,
@@ -403,7 +480,11 @@ async function buildRevopsDashboard(query = {}) {
   const eventCounts = countEventsByName(eventResult.events);
   const opportunities = oppResult.items;
   const summary = buildSummary(eventCounts, opportunities, eventResult.events);
+  const correctedFunnel = buildCorrectedBookingFunnel(eventResult.events);
+  // Keep the operational lifecycle funnel stable for confirmed/completed
+  // consumers. The corrected booking-stage funnel is separate and versioned.
   const funnel = buildFunnel(eventCounts);
+  const bookingFunnelV2 = correctedFunnel.steps;
   const breakdowns = buildBreakdowns(eventResult.events);
   const priorityQueue = buildPriorityQueue(opportunities);
   const garagePlans = garagePlanOpportunities(opportunities);
@@ -414,6 +495,12 @@ async function buildRevopsDashboard(query = {}) {
     range: { from: range.from, to: range.to },
     summary,
     funnel,
+    bookingFunnelV2,
+    analyticsDefinition: {
+      version: BOOKING_EVENT_DEFINITION_VERSION,
+      corrected: true,
+      historicalReliability: 'legacy contact and navigation-derived booking-stage metrics are unreliable; submitted, confirmed and completed lifecycle events remain reliable',
+    },
     sources: breakdowns.sources,
     channels: breakdowns.channels,
     categories: breakdowns.categories,
@@ -561,6 +648,7 @@ module.exports = {
   projectBookingAttribution,
   loadOpportunities,
   buildRevopsDashboard,
+  buildCorrectedBookingFunnel,
   sanitizeOpportunityForAdmin,
   buildPriorityQueue,
   newRequestId,
