@@ -1,21 +1,19 @@
 # Roadmap and current hand-off (canonical)
 
-_Updated 2026-12-14 ET after the consolidated independent audit. Master `25f4bb00`; production deploy `6b1f9ab4`. This file is the single roadmap, release-gate list and F1–F12 closure matrix. Facts about production live in [state.md](state.md); flag meanings in [policies-and-flags.md](policies-and-flags.md)._
+_Updated 2026-12-14 ET after the consolidated independent audit. Master `148ec19f`; production deploy `6b20754d` (#478 released). This file is the single roadmap, release-gate list and F1–F12 closure matrix. Facts about production live in [state.md](state.md); flag meanings in [policies-and-flags.md](policies-and-flags.md)._
 
 _This repository is public. The full audit, including security detail, credential inventory and host-level findings, is kept in owner-private storage and is not reproduced here. Do not add credential names, locations, identifiers or exploit detail to these files._
 
 ## Immediate state
 
-- F1 is live (since `6b1ec583`, kept in `6b1f9ab4`). F2 and F4 code is live with both flags OFF.
+- F1 is live (since `6b1ec583`). F2 and F4 code is live with both flags OFF. #478 (booking UX + analytics integrity) is live since `6b20754d`.
 - CRM assisted writes are OFF. Capacity guards `atomic` + confirmed enforcement are ON and must stay ON, including during rollback.
-- Automatic confirmation: the deployment flag is `enforce`; the live Owner Studio switch is **unverified**. First action: an owner session confirms the switch is **paused** and records it in `state.md`.
+- Automatic confirmation: the deployment flag is `enforce`; the live Owner Studio switch is **paused** (verified 2026-12-14). It stays paused until the gates below are met.
 - Public pending-review intake stays open. No historical cleanup, backfill or financial remediation is authorized.
 
-## Release candidate
+## Last release
 
-| Candidate | Verdict | Gates before release |
-|---|---|---|
-| #478 `2789538b` booking UX + analytics integrity | **GO** (independent review 2026-12-14: payment predicate, live availability/resume, funnel consent state, vehicle event source all corrected; CI 6/6; 232/232 focused tests) | CI 6/6 on the exact head; same-day backup `SUMMARY COMPLETE`; CLI release per runbooks §3 with `--match-head-commit`; rollback `6b1f9ab4`; smoke without production submissions; update `state.md` in the same step |
+#478 `2789538b` → squash `148ec19f` → deploy `6b20754d` (2026-12-14). Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE`, live switch paused, F2/F4/CRM OFF, `atomic` + enforcement ON. Post-release checks in `state.md`. Rollback `6b1f9ab4`.
 
 Known #478 limits: the inline hub fallback (used only when the hub bridge script fails) does not emit `vehicle_selected`; availability can change after Review (the server gates still apply); historical v1 funnel events cannot be corrected.
 
@@ -23,7 +21,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 
 | Decision | Verdict | Gate to change it |
 |---|---|---|
-| Release #478 | GO | Gates above |
+| Release #478 | Done (2026-12-14) | — |
 | Activate F2 (`CD1_DURABLE_BOOKING_MIRROR`) | NO-GO | Read-only production dry-run reviewed; same-day backup; then owner approval |
 | Activate F4 (`CD1_CONFLICT_SAFE_ACCOUNT_LINK`) | NO-GO | After F2; paired identity dry-run; two-store disposable verification |
 | Automatic confirmation | NO-GO to run; confirm paused | F1 owner alert and pending queue validated; F5 minimum; owner decision |
@@ -52,8 +50,8 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 ## Minimum work for a stable 12-month baseline
 
 Mandatory, in order:
-1. Confirm the live auto-confirmation switch is paused (owner session) and record it.
-2. Release #478.
+1. Done 2026-12-14: live switch verified paused; #478 released.
+2. Keep the switch paused; Google Ads/MRI evaluation starts only after ≥ 14 days of v2 events.
 3. F9: off-host backup execution with an external heartbeat; complete the 7-day streak and a timed restore.
 4. F7: coordinated rotation.
 5. F2, then F4: dry-runs, activation, authorized backfill.
@@ -65,11 +63,11 @@ Optional: `vehicle_selected` in the hub fallback; automatic retry of `409` on ad
 
 ## Rollback
 
-`6b1f9ab4` → `6b1ec583` (F1, CRM off). Never restore a pre-F1 deploy (`6b1b4189`, `6b1b3d64`). Capacity enforcement stays on.
+`6b20754d` → `6b1f9ab4` (pre-#478) → `6b1ec583` (F1 only, CRM off). Never restore a pre-F1 deploy (`6b1b4189`, `6b1b3d64`). Capacity enforcement stays on.
 
 ## Evidence index
 
 - F1: [features/f1-confirm-occupancy.md](features/f1-confirm-occupancy.md), [review-pr-476.md](review-pr-476.md).
 - F2/F4: [features/f2-booking-mirror.md](features/f2-booking-mirror.md), [features/f4-customer-identity-linking.md](features/f4-customer-identity-linking.md).
-- #478: `features/booking-commercial-ux-analytics.md` (on the PR branch).
+- #478: [features/booking-commercial-ux-analytics.md](features/booking-commercial-ux-analytics.md).
 - Backup/recovery: runbooks §6.

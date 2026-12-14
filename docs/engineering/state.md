@@ -1,23 +1,23 @@
 # Current state
 
-_Verified 2026-12-14 (read-only): master `25f4bb00`, published deploy `6b1f9ab4`, production deployment variables listed by name/value for non-secret flags only. Canonical roadmap, release gates and F1–F12 closure matrix: [roadmap-handoff.md](roadmap-handoff.md)._
+_Verified 2026-12-14 after the #478 release: master `148ec19f`, published deploy `6b20754d`, production deployment variables listed by name/value for non-secret flags only. Canonical roadmap, release gates and F1–F12 closure matrix: [roadmap-handoff.md](roadmap-handoff.md)._
 
 ## Production
 | Item | Value |
 |---|---|
-| Published deploy | `6b1f9ab4a1af3e0be44a08ff` (published 2026-12-14 07:45Z, CLI release; Netlify records no commit ref). Reported built from master `25f4bb00` (#476 F1 + #477 F2/F4, F2/F4 flags OFF) |
-| Rollback target | `6b1ec583be4cb8761214cd5e` (validated F1 deploy, master `fd2c5336`, CRM writes OFF). Do **not** roll back to `6b1b4189` or `6b1b3d64`: both predate F1 |
+| Published deploy | `6b20754d460de45c47777579` (2026-12-14 ~23:20Z, CLI release per runbooks §3 from a fresh worktree at master `148ec19f` = #478 squash, tree identical to tested head `2789538b`). 88 functions, 0 null `bd`, 4 schedules |
+| Rollback target | `6b1f9ab4a1af3e0be44a08ff` (master `25f4bb00`, F1 + F2/F4 code, flags OFF). Next: `6b1ec583` (F1 only). Do **not** roll back to `6b1b4189` or `6b1b3d64`: both predate F1 |
 | Netlify site | `stop_builds=true` (no Git auto-deploys; CLI releases only) |
-| Public checks 2026-12-14 | home 200; `db-health` configured + reachable; `stripe-config` customerPayments=false |
+| Post-release checks 2026-12-14 | home/sitemap/`recent-work` 200; `tech-auth` invalid 401; `db-health` configured + reachable; `stripe-config` customerPayments=false; availability `available` and a live selection returns matching date/window; v2 funnel definition served; with Analytics denied no funnel/checkout session keys are stored; Hudson hub delegates to the embedded booking (`cars`) on mobile. No production booking submitted |
 | Non-production deploys | visitor access Private (team login); anonymous → 401 |
 
 ## master
-`25f4bb00` — F2/F4 durable booking reconciliation and conflict-safe account links (#477), on top of `fd2c5336` (#476 F1). Documentation for both was not refreshed in those PRs; this file corrects it.
+`148ec19f` — booking UX and analytics integrity (#478), on top of `25f4bb00` (#477 F2/F4) and `fd2c5336` (#476 F1).
 
 ## Active PRs (release candidates)
 | PR | Head | State |
 |---|---|---|
-| #478 commercial booking UX + analytics integrity | `2789538b` | Draft, CI 6/6, independent review **GO** (2026-12-14). Not merged, not deployed. Release gates in roadmap-handoff.md |
+| — | — | No release candidate open. #478 merged and released 2026-12-14 |
 
 Behaviour note for #477 (live with F2 OFF): booking writes are now conditional on the stored version. A concurrent change returns `409 version_conflict` on admin/booking paths. `stripe-webhook` maps the same conflict to `500` with `retryable: true` (not 409), so Stripe redelivers. Signature failure 400, missing webhook secret 503.
 
@@ -40,7 +40,7 @@ Deployment variables, production context: `CD1_REQUEST_CAPACITY_MODE=atomic`, `C
 | Control | Where | State |
 |---|---|---|
 | Deployment flag `CD1_AUTO_CONFIRMATION` | Netlify environment, frozen into each deploy; changing it needs a republish | `enforce` (verified 2026-12-14) |
-| Live emergency switch (running / paused) | Owner Studio → booking policy; stored at runtime, takes effect without a deploy | **UNVERIFIED** — needs an owner session. Required state: **paused** |
+| Live emergency switch (running / paused) | Owner Studio → booking policy; stored at runtime, takes effect without a deploy | **paused** (read with the owner session 2026-12-14, before the #478 release). Must stay paused |
 
 Auto-confirmation acts only when the flag is `enforce` **and** the switch is running. Pausing the switch is the emergency stop; the flag is not.
 

@@ -17,7 +17,7 @@ States: proposed / approved / implemented / merged / deployed / enabled (see `AG
 | CRM verbal SMS consent script `cd1-verbal-txn-sms-v1-2026-12-10` | proposed; needs an A2P campaign update | `docs/crm-verbal-sms-consent.md` (PR #466) |
 | Ad phone number (551) 389-3986 | approved | marketing pages / ads |
 
-## Feature flags (production deployment variables, verified 2026-12-14, deploy `6b1f9ab4`)
+## Feature flags (production deployment variables, verified 2026-12-14; unchanged by deploy `6b20754d`)
 
 These are deployment variables, frozen into each deploy. The automatic-confirmation **live switch** (Owner Studio → booking policy) is a separate runtime control; see `state.md` → "Automatic confirmation: two separate controls".
 
@@ -27,7 +27,7 @@ These are deployment variables, frozen into each deploy. The automatic-confirmat
 | `CD1_CONFIRMED_CAPACITY_ENFORCEMENT` | `true` | Confirmation re-checks capacity |
 | `CD1_DURATION_ENFORCEMENT` | `enforce` | Duration plan drives occupancy |
 | `CD1_FLEXIBLE_ARRIVAL_START` | `enforce` | Floating start within the window |
-| `CD1_AUTO_CONFIRMATION` | `enforce` (deployment flag). Live switch: **unverified, must be paused** | Smart auto-confirm acts only if the flag is `enforce` and the live switch is running. Emergency stop = pause the live switch |
+| `CD1_AUTO_CONFIRMATION` | `enforce` (deployment flag). Live switch: **paused** (verified 2026-12-14); must stay paused | Smart auto-confirm acts only if the flag is `enforce` and the live switch is running. Emergency stop = pause the live switch |
 | `CD1_AUTO_CONFIRM_GEOGRAPHY` | `enforce` | Territory gate |
 | `CD1_REQUEST_EXPIRY` | `shadow` | Observes expiry only |
 | `CD1_CAPACITY_LANES` | off | Multi-team lanes |
