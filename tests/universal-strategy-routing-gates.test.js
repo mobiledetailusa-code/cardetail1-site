@@ -402,7 +402,7 @@ test('submit-booking handler rejects fleet draft with fleet_quote_required', asy
     async get() { return null; },
     async setJSON(key, value) { this.data.set(key, JSON.stringify(value)); },
   };
-  __test.setBlobsStoreOverride(() => store);
+  __test.setBlobsStoreOverride(() => require('./support/booking-blob-cas.cjs').withBookingBlobCas(store));
   const res = await handler({
     httpMethod: 'POST',
     headers: { 'x-forwarded-for': '203.0.113.10' },

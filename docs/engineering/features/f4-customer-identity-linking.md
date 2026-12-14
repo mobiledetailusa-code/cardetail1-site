@@ -1,20 +1,20 @@
-# F4 — conflict-safe customer identity linking (prepared, not implemented)
+# F4 — conflict-safe customer identity linking
 
-## Verified gap
+**Original finding.** A successful Blob link followed by a refused Postgres link could leave conflicting owners. Existing CRM retries could exhaust and drop the partial operation. Portal history could prefer one owner over a conflicting owner.
 
-`crm-assisted-booking.attemptLink()` first links the authoritative Blob booking, then links the Postgres Booking row. If the second step reports ownership by another account or remains unavailable through the retry limit, the two stores can disagree. Current contact revalidation and per-store conditional writes prevent blind reassignment inside each store, but do not make the cross-store outcome atomic.
+- With CD1_CONFLICT_SAFE_ACCOUNT_LINK=true, appointment-booking-linkage.js and customer-account-service.js use one link operation for CRM, appointment token exchange and notifications. Before a new association, check Blob and Booking.customerAccountId, then require one active contact match with both booking email and phone. An existing matching two-store association remains idempotent. One-sided legacy links are withheld from the portal. A signed appointment link may attempt reconciliation before a new session is issued.
+- Persist accountLinkReconciliation with an operation ID by Blob ETag CAS before linking Postgres. Strongly re-read the intent before the SQL conditional insert/update and revalidate contact before SQL and before final Blob CAS. The final Blob version carries the confirmed owner and linked state. Success requires rereading the final owner in both stores.
+- The shared worker retries a pending marker with its original operation ID. An ownership conflict after a partial write, or a changed contact, quarantines the operation. No owner is reassigned or unlinked. With CRM assisted-booking OFF, a fenced CRM operation may complete its Blob half only after rereading the same active owner already committed in SQL and revalidating the contact. It cannot create a SQL row, set a SQL owner, open a proposal, confirm a booking or send a notification. An intent without the SQL owner stays pending. Older CRM queue entries without a Blob intent require review. Login does not run legacy automatic historical association in this mode.
+- booking-customer-auth.js, customer-appointment-access.js and customer-portal-data.js check authoritative ownership. Missing authority, conflicts and unresolved intents fail closed. My Garage discards old rendered booking data when verification restricts the response. An unresolved token exchange cannot consume the token or mint a new account session.
 
-## Proposed saga using existing mechanisms
+## Read-only inventory and visibility before activation
 
-1. Persist an operation id and `accountLink.status=pending` before mutation.
-2. Revalidate active account/contact and preflight ownership in both stores. Any different owner aborts before either write.
-3. Perform conditional links with the same operation id; each step is idempotent and refuses a different owner.
-4. Strongly re-read both stores. Mark `linked` only when both equal the intended account.
-5. On a conflict introduced between preflight and commit, run conditional compensation only for the side written by this operation and only while its operation id/current owner still match. Otherwise quarantine for owner review; never overwrite or unlink another operation.
-6. Keep the durable queue until convergence or quarantine. Retry exhaustion must not silently become a terminal `failed` while stores disagree.
+Run node scripts/booking-identity-dry-run.js with complete mutually consistent snapshots on stdin. Supply bookings (raw flags, optional customerAccountId and reconciliation marker), ownershipRows (id and customerAccountId), and accounts (id and status). Supply emailFingerprint and phoneFingerprint on records and accounts from the same keyed normalization of lowercase email and normalized phone. Keep the key and original contacts with the authorized snapshot reader. The tool emits counts only, with estimates of affected bookings, known owners and owners whose entire known linked history might become unavailable.
 
-## Required failure tests
+The isolated fixture had one Blob-only link, one SQL-only link, one active conflict, one ambiguous contact and one SQL-only row without a Blob. Three of four active bookings were potentially withheld, across three known accounts. Two accounts could lose all known linked history. These values exercise the estimator.
 
-Postgres conflict after Blob link; Blob conflict after Postgres link; crash after either write; two account ids racing for one booking; contact/status change after preflight; compensation CAS conflict; repeated worker runs; unavailable identity store. Assert no reassignment, no duplicate account history and a visible durable quarantine state.
+The December 11 production audit reported zero active two-owner conflicts and two archived/test disagreements. It inspected 194 non-archived, non-test Blob records. Without a paired ownership/contact snapshot, the historical bound for active Blob records potentially withheld is 0–194. That bound excludes unknown mirror-only or SQL-only history. A current aggregate for unilateral links, ambiguity and per-account loss remains an activation gate. Keep F4 OFF until that inventory is authorized, produced and reviewed.
 
-No implementation, migration, backfill or production identity write is included in #476.
+## Release limits
+
+The flag is OFF by default. Mixed writers from older deployments cannot participate in the intent protocol. Activation requires compatible writers and disposable two-store verification before the owner authorizes enabling the flag. One-factor bookings, unavailable stores, ambiguous contact, orphaned legacy records and quarantined operations can require owner review. PostgreSQL lacks an operation-ID field, so there is no automatic compensation or transfer of an account link. The portal denies cross-store conflicts while an authorized owner investigates. No merge or historical write is part of this PR.

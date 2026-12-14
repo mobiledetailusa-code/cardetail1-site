@@ -155,7 +155,14 @@ beforeEach(async () => {
     token: TOKEN,
     siteID: 'isolated-preview-site',
   });
-  bookings = open('cd1-bookings');
+  const bookingStore = open('cd1-bookings');
+  bookings = forwardingStore(bookingStore);
+  bookings.getWithMetadata = async (key, opts) => {
+    const read = await bookingStore.getWithMetadata(key, opts);
+    if (!read || read.etag) return read;
+    const { blobs } = await bookingStore.list({ prefix: key });
+    return { ...read, etag: blobs.find((blob) => decodeURIComponent(blob.key) === key)?.etag };
+  };
   const slotStore = open('cd1-slot-index');
   slots = forwardingStore(slotStore);
   // The loopback emulator lists filesystem-encoded keys and omits the ETag

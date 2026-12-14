@@ -524,7 +524,7 @@ describe('concurrency, preview, and mutations', () => {
     process.env.RESEND_API_KEY = '';
     process.env.TWILIO_SEND_ENABLED = 'false';
     delete process.env.STRIPE_SECRET_KEY;
-    submit.__test.setBlobsStoreOverride(async () => store);
+    submit.__test.setBlobsStoreOverride(async () => require('./support/booking-blob-cas.cjs').withBookingBlobCas(store));
     globalThis.fetch = async () => { throw new Error('unexpected_external_call'); };
     try {
       const res = await submit.handler({

@@ -7,6 +7,8 @@ require('./helpers/availability-store').useDefaultAvailabilityStore();
  * bkMoney false-failure, total parity, single submit surface, payment preference
  * metadata, and hub/city runtime identity.
  */
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
+
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -681,7 +683,7 @@ describe('submit-booking preference persistence without Stripe', () => {
     process.env.CONTEXT = 'deploy-preview';
     delete process.env.NETLIFY_DEV;
     delete process.env.STRIPE_SECRET_KEY;
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     globalThis.fetch = async (url) => {
       externalCalls.push(String(url));
       throw new Error('unexpected_external_call');

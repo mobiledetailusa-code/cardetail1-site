@@ -210,7 +210,7 @@ function shapeHistoryRecords(rawRecords) {
  * @returns {Promise<object[]|null>} matching bookings, or null when the mirror
  *   cannot answer (disabled / no client) so the caller falls back to Blobs.
  */
-async function mirrorHistory({ phone, email, emailHash }) {
+async function mirrorHistory({ phone, email, emailHash }, { exhaustive = false } = {}) {
   const { readFallbackEnabled } = require('./booking-prisma-mirror');
   if (!readFallbackEnabled()) return null;
 
@@ -231,7 +231,7 @@ async function mirrorHistory({ phone, email, emailHash }) {
          OR (${emailHash}::text <> '' AND rtrim(translate(encode(sha256(convert_to(lower(trim(coalesce(email, ''))), 'UTF8')), 'base64'), '+/', '-_'), '=') = ${emailHash}::text)
            )
      ORDER BY "updatedAt" DESC
-     LIMIT ${HISTORY_LOOKUP_LIMIT}
+     LIMIT ${exhaustive ? null : HISTORY_LOOKUP_LIMIT}::int
   `;
 
   return shapeHistoryRecords((rows || []).map((row) => row && row.payload));
@@ -301,6 +301,9 @@ async function listBookingsForIdentity(rawIdentity, options = {}) {
   }
 
   const garage = options.completeWithBlobs === true;
+  if (garage && require('./booking-prisma-mirror').durableMirrorEnabled()) {
+    return completeGarageHistory(identity);
+  }
 
   async function garageUnion(rows, extras) {
     try {
@@ -349,6 +352,42 @@ async function listBookingsForIdentity(rawIdentity, options = {}) {
   const { listRawBookings } = require('./ops-db');
   const bookings = await listRawBookings().catch(() => []);
   return { bookings, source: 'blobs', complete: true };
+}
+
+async function completeGarageHistory(identity) {
+  const { listRawBookingsStrict } = require('./ops-db');
+  const { mirrorDigest } = require('./booking-prisma-mirror');
+  const [blob, mirrored] = await Promise.allSettled([
+    listRawBookingsStrict({ maxKeys: Infinity, maxPages: Infinity }),
+    fastLookupDisabled() ? null : mirrorHistory(identity, { exhaustive: true }),
+  ]);
+  // A store outage must be explicit. An older mirror cannot prove which Blob
+  // records exist, were withdrawn, or have since changed owners.
+  if (blob.status !== 'fulfilled' || blob.value.truncated) {
+    return { bookings: [], source: 'blobs', complete: false };
+  }
+  const { bookings } = blob.value;
+  const normalized = (id) => id.toUpperCase();
+  const mirrors = new Map();
+  if (mirrored.status === 'fulfilled') {
+    for (const b of mirrored.value || []) {
+      const id = bookingIdOf(b);
+      if (id) mirrors.set(normalized(id), b);
+    }
+  }
+  const result = new Map();
+  for (const b of bookings) {
+    const id = bookingIdOf(b);
+    if (!id) continue;
+    const key = normalized(id);
+    if (!bookingMatchesLookupIdentity(b, identity)) continue;
+    const other = mirrors.get(key);
+    const verified = other && mirrorDigest(other) === mirrorDigest(b);
+    result.set(key, withSourceAuthority(b, verified ? 'postgres' : 'blob'));
+  }
+  // A mirror-only row cannot distinguish a deleted booking from legacy drift.
+  return { bookings: [...result.values()], source: 'mirror+blobs',
+    complete: mirrored.status === 'fulfilled' && Array.isArray(mirrored.value) };
 }
 
 async function listBookingHistoryForBooking(booking) {

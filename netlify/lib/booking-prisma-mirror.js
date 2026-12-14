@@ -9,6 +9,7 @@
  * - Disable Prisma read fallback with PRISMA_BOOKING_READ=0.
  */
 
+const { createHash } = require('node:crypto');
 const { tryGetPrisma, prismaConfigured } = require('./prisma');
 
 function mirrorEnabled() {
@@ -34,6 +35,36 @@ function isDraftBooking(booking) {
   return false;
 }
 
+function durableMirrorEnabled(env = process.env) {
+  return env.CD1_DURABLE_BOOKING_MIRROR === 'true';
+}
+
+function mirrorPayload(booking) {
+  const { mirrorReconciliation, accountLinkReconciliation, __etag, _etag, ...payload } = booking;
+  return payload;
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+  }
+  return value;
+}
+
+function mirrorDigest(booking) {
+  const payload = JSON.parse(JSON.stringify(mirrorPayload(booking)));
+  return createHash('sha256').update(JSON.stringify(canonical(payload))).digest('hex');
+}
+
+function prepareBookingMirror(booking) {
+  if (!durableMirrorEnabled() || isDraftBooking(booking)) return booking;
+  return { ...booking, mirrorReconciliation: {
+    status: 'pending', version: booking.bookingVersion, digest: mirrorDigest(booking),
+    queuedAt: booking.mirrorReconciliation?.queuedAt || new Date().toISOString(),
+  } };
+}
+
 function toMirrorRow(booking) {
   const id = String(booking?.id || booking?.bookingId || '').trim();
   if (!id) return null;
@@ -56,7 +87,7 @@ function toMirrorRow(booking) {
     phone: booking.phone || booking.customerPhone || null,
     email: booking.email || null,
     preferredDate: booking.preferredDate || booking.confirmedDate || null,
-    payload: booking,
+    payload: mirrorPayload(booking),
   };
 }
 
@@ -64,37 +95,38 @@ function toMirrorRow(booking) {
  * Upsert submitted booking into Prisma. Never throws.
  * @returns {Promise<{ ok: boolean, skipped?: boolean, error?: string }>}
  */
-async function upsertBookingMirror(booking) {
+async function upsertBookingMirror(booking, opts = {}) {
+  if (!mirrorEnabled()) return { ok: false, skipped: true, reason: 'mirror_disabled' };
+  if (isDraftBooking(booking)) return { ok: false, skipped: true, reason: 'draft' };
+  const row = toMirrorRow(booking);
+  if (!row) return { ok: false, skipped: true, reason: 'missing_id' };
+  const prisma = opts.prisma || tryGetPrisma();
+  if (!prisma) return { ok: false, skipped: true, reason: 'no_client' };
+  const { id, ...data } = row;
+  const where = { id };
   try {
-    if (!mirrorEnabled()) return { ok: false, skipped: true, reason: 'mirror_disabled' };
-    if (isDraftBooking(booking)) return { ok: false, skipped: true, reason: 'draft' };
-    const row = toMirrorRow(booking);
-    if (!row) return { ok: false, skipped: true, reason: 'missing_id' };
-    const prisma = tryGetPrisma();
-    if (!prisma) return { ok: false, skipped: true, reason: 'no_client' };
-
-    await prisma.bookingRecord.upsert({
-      where: { id: row.id },
-      create: row,
-      update: {
-        bookingVersion: row.bookingVersion,
-        quoteVersion: row.quoteVersion,
-        schemaVersion: row.schemaVersion,
-        kind: row.kind,
-        jobStatus: row.jobStatus,
-        paymentWorkflowStatus: row.paymentWorkflowStatus,
-        paymentStatus: row.paymentStatus,
-        phone: row.phone,
-        email: row.email,
-        preferredDate: row.preferredDate,
-        payload: row.payload,
-      },
-    });
+    opts.signal?.throwIfAborted();
+    await prisma.bookingRecord.updateMany({ where: { id, bookingVersion: { lt: row.bookingVersion } }, data });
+    let stored = await prisma.bookingRecord.findUnique({ where });
+    if (!stored) {
+      opts.signal?.throwIfAborted();
+      try { await prisma.bookingRecord.create({ data: row }); }
+      catch (err) { if (err?.code !== 'P2002') throw err; }
+      stored = await prisma.bookingRecord.findUnique({ where });
+      // A lower version may have won the concurrent insert.
+      if (stored?.bookingVersion < row.bookingVersion) {
+        opts.signal?.throwIfAborted();
+        await prisma.bookingRecord.updateMany({ where: { id, bookingVersion: { lt: row.bookingVersion } }, data });
+        stored = await prisma.bookingRecord.findUnique({ where });
+      }
+    }
+    if (stored?.bookingVersion > row.bookingVersion) return { ok: false, reason: 'newer_mirror' };
+    if (stored?.bookingVersion !== row.bookingVersion || !stored.payload) return { ok: false, reason: 'mirror_not_verified' };
+    if (mirrorDigest(stored.payload) !== mirrorDigest(row.payload)) return { ok: false, reason: 'same_version_conflict' };
     return { ok: true };
-  } catch (err) {
-    const message = err && err.message ? err.message : String(err);
-    console.warn('[booking-prisma-mirror] upsert_failed', message);
-    return { ok: false, error: message };
+  } catch {
+    console.warn('[booking-prisma-mirror] upsert_failed');
+    return { ok: false, reason: 'postgres_unavailable' };
   }
 }
 
@@ -102,6 +134,7 @@ async function upsertBookingMirror(booking) {
  * Fire-and-forget safe mirror (does not reject).
  */
 function scheduleBookingMirror(booking) {
+  if (durableMirrorEnabled()) return;
   Promise.resolve()
     .then(() => upsertBookingMirror(booking))
     .catch(() => {});
@@ -185,7 +218,138 @@ async function listBookingMirrors() {
   }
 }
 
+async function reconcileMirrorRecord(store, key, { data, etag }, opts) {
+  const marker = data?.mirrorReconciliation;
+  if (!marker || isDraftBooking(data)) return 'skipped';
+  if (require('./slot-index').reconciliationIsOpen(data)) return 'retry';
+  if (marker.status === 'conflict') return 'conflict';
+  if (!etag) throw new Error('missing_etag');
+  const sameSnapshot = marker.version === data.bookingVersion && marker.digest === mirrorDigest(data);
+  const result = sameSnapshot ? await upsertBookingMirror(data, opts) : { ok: false, reason: 'source_changed_without_version' };
+  const next = { ...data };
+  if (result.ok) {
+    delete next.mirrorReconciliation;
+  } else {
+    const error = result.reason || 'mirror_not_verified';
+    const conflict = ['source_changed_without_version', 'newer_mirror', 'same_version_conflict'].includes(error);
+    const status = conflict ? 'conflict' : 'retry';
+    if (marker.status === status && marker.error === error) return status;
+    next.mirrorReconciliation = { ...marker, status, error, failedAt: new Date().toISOString() };
+  }
+  opts?.signal?.throwIfAborted();
+  const written = await store.setJSON(key, next, { onlyIfMatch: etag });
+  if (written?.modified === false) return 'retry';
+  return next.mirrorReconciliation?.status || 'synced';
+}
+
+const RECONCILIATION_BUDGET_MS = 4_000;
+const RETRY_DELAY_MS = 10 * 60_000;
+const RETRY_LIMIT = 40;
+const CURSOR_KEY = 'booking-reconciliation-cursor';
+
+// Candidate listing is deliberately capped. Hitting it alerts rather than
+// silently wrapping a prefix and starving later bookings.
+async function sweepBookingReconciliation({ batchSize = 40, prisma, cursorStore,
+  budgetMs = RECONCILIATION_BUDGET_MS, now = Date.now } = {}) {
+  const mirrorOn = durableMirrorEnabled();
+  const identity = require('./appointment-booking-linkage');
+  const identityOn = identity.identityLinkEnabled();
+  if (!mirrorOn && !identityOn) return null;
+  const limit = Math.max(1, Math.min(40, batchSize));
+  const started = now();
+  const summary = { scanned: 0, synced: 0, retry: 0, conflict: 0, identityPending: 0, failed: 0,
+    retryQueue: 0, retryOverflow: 0, oldestPendingMs: 0, maxRetryWaitMs: 0, limited: false, timedOut: false };
+  const controller = new AbortController();
+  const { signal } = controller;
+  const { getStore } = require('./booking-repository');
+  const { blobsStore, readJsonStrong } = require('./tech-security');
+  const { listBlobKeysStrict } = require('./ops-db');
+  const { isInternalBookingStoreKey } = require('./booking-visibility');
+  const finish = () => ({ ...summary, elapsedMs: now() - started });
+  const work = async () => {
+    const [store, cursors] = await Promise.all([getStore(), cursorStore || blobsStore('cd1-ops-settings')]);
+    let cursor = await readJsonStrong(cursors, CURSOR_KEY);
+    if (cursor.data && !cursor.etag) throw new Error('missing_cursor_etag');
+    let lastKey = cursor.data?.lastKey || '';
+    const retry = new Map((cursor.data?.retry || []).slice(0, RETRY_LIMIT).map((item) => [item.key, item]));
+    const tick = now();
+    const order = (a, b) => a.dueAt - b.dueAt || a.key.localeCompare(b.key);
+    const due = [...retry.values()].filter((item) => item.dueAt <= tick).sort(order).slice(0, Math.min(8, Math.max(1, Math.floor(limit / 2))));
+    signal.throwIfAborted();
+    const listing = await listBlobKeysStrict(store, { maxKeys: 1500, maxPages: 3, requirePagination: true, signal });
+    summary.limited = listing.truncated;
+    const dueIds = new Set(due.map((item) => item.key));
+    const keys = listing.truncated ? [] : [...new Set(listing.blobs.map((blob) => blob.key))]
+      .filter((key) => key && !isInternalBookingStoreKey(key)).sort();
+    const after = keys.filter((key) => key > lastKey);
+    const scan = (after.length ? after : keys).filter((key) => !dueIds.has(key)).slice(0, limit - due.length);
+    const batch = [...due.map(({ key }) => ({ key, priority: true })), ...scan.map((key) => ({ key }))];
+    for (let i = 0; i < batch.length; i += 4) {
+      signal.throwIfAborted();
+      const group = batch.slice(i, i + 4);
+      await Promise.all(group.map(async ({ key, priority }) => {
+        if (priority) summary.maxRetryWaitMs = Math.max(summary.maxRetryWaitMs, tick - retry.get(key).attemptedAt);
+        let again = false;
+        try {
+          const record = await readJsonStrong(store, key);
+          signal.throwIfAborted();
+          summary.scanned++;
+          const link = record.data?.accountLinkReconciliation;
+          const marker = record.data?.mirrorReconciliation;
+          for (const at of [link?.status === 'pending' || link?.status === 'quarantined' ? link.queuedAt : null, marker?.queuedAt]) {
+            const age = now() - Date.parse(at);
+            if (Number.isFinite(age)) summary.oldestPendingMs = Math.max(summary.oldestPendingMs, age);
+          }
+          if (identityOn && link?.status === 'quarantined') summary.conflict++;
+          if (identityOn && link?.status === 'pending') {
+            const linked = await identity.reconcileAccountLink(key, link, { prisma, signal });
+            if (!linked.ok) { summary.identityPending++; again = true; }
+          } else if (mirrorOn && marker) {
+            const state = await reconcileMirrorRecord(store, key, record, { prisma, signal });
+            if (state !== 'skipped') summary[state]++;
+            again = state === 'retry';
+          }
+        } catch { summary.failed++; again = true; }
+        if (again) retry.set(key, { key, attemptedAt: tick, dueAt: tick + RETRY_DELAY_MS });
+        else retry.delete(key);
+      }));
+      signal.throwIfAborted();
+      lastKey = group.filter((row) => !row.priority).at(-1)?.key || lastKey;
+      const pending = [...retry.values()].sort(order).slice(0, RETRY_LIMIT);
+      summary.retryQueue = pending.length;
+      summary.retryOverflow = Math.max(0, retry.size - pending.length);
+      const saved = await cursors.setJSON(CURSOR_KEY, { lastKey, retry: pending },
+        cursor.etag ? { onlyIfMatch: cursor.etag } : { onlyIfNew: true });
+      if (saved?.modified === false) break;
+      // A read-back provides the next exact ETag for stores that omit it on writes.
+      if (saved?.etag) cursor = { etag: saved.etag };
+      else {
+        signal.throwIfAborted();
+        cursor = await readJsonStrong(cursors, CURSOR_KEY);
+        if (!cursor.etag || cursor.data?.lastKey !== lastKey
+          || JSON.stringify(cursor.data.retry || []) !== JSON.stringify(pending)) break;
+      }
+    }
+  };
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      summary.timedOut = true;
+      resolve(finish());
+    }, budgetMs);
+  });
+  try {
+    return await Promise.race([work().catch(() => { summary.failed++; }).then(finish), timeout]);
+  } finally { clearTimeout(timer); }
+}
+
 module.exports = {
+  durableMirrorEnabled,
+  prepareBookingMirror,
+  mirrorDigest,
+  reconcileMirrorRecord,
+  sweepBookingReconciliation,
   mirrorEnabled,
   readFallbackEnabled,
   isDraftBooking,

@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
 const { getPrisma } = require('../netlify/lib/prisma');
 const { financialProjection } = require('../netlify/lib/payment-service');
 const { chargeSavedCardAfterService, PURPOSE } = require('../netlify/lib/charge-saved-card-after-service');
@@ -32,7 +33,7 @@ function memoryStore(seed = {}) {
   };
 }
 
-const stores = { 'cd1-bookings': memoryStore() };
+const stores = { 'cd1-bookings': withBookingBlobCas(memoryStore()) };
 let webhook;
 let seq = 0;
 
@@ -376,6 +377,12 @@ test('a repeated legacy webhook and two concurrent deliveries credit one settlem
   ]);
   assert.ok(responses.every((response) => response.statusCode === 200 || response.statusCode === 500));
   assert.ok(responses.some((response) => response.statusCode === 200));
+  for (const response of responses.filter(({ statusCode }) => statusCode === 500)) {
+    assert.equal(JSON.parse(response.body).retryable, true);
+    const retry = await webhook.handler(signedRequest(concurrent));
+    assert.equal(retry.statusCode, 200, retry.body);
+    assert.equal(JSON.parse(retry.body).duplicate, true);
+  }
   const stored = await rows(otherId);
   assert.equal(captureRows(stored.ledger, otherPi).length, 1);
   assert.equal(stored.attempts.length, 1);

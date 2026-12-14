@@ -128,14 +128,10 @@ async function createAdminAppointment(store, body, opts = {}) {
   }
 
   const write = async () => {
-    if (opts.id) {
-      // Pre-generated id: create-only, a replay can never overwrite a record.
-      const res = await store.setJSON(id, booking, { onlyIfNew: true });
-      if (res && typeof res === 'object' && res.modified === false) return { ok: false, error: 'booking_exists', statusCode: 409 };
-      return { ok: true, bookingId: id, booking };
-    }
-    await store.setJSON(id, booking);
-    return { ok: true, bookingId: id, booking };
+    const { writeBookingSnapshot } = require('./booking-repository');
+    const saved = await writeBookingSnapshot(store, id, null, booking, { create: true });
+    if (!saved.ok) return { ok: false, error: 'booking_exists', statusCode: 409 };
+    return { ok: true, bookingId: id, booking: saved.booking };
   };
   // Atomic request capacity (CD1_REQUEST_CAPACITY_MODE=atomic, off by default):
   // the span is reserved under the day lock before the record is written.

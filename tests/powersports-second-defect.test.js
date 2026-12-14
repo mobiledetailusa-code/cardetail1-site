@@ -196,6 +196,8 @@ function reachReview(pkgId, machine) {
   return item;
 }
 
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
+
 function createMemoryStore() {
   const data = new Map();
   return {
@@ -443,7 +445,7 @@ describe('test submit persists once and retry is idempotent', () => {
     process.env.CONTEXT = 'deploy-preview';
     delete process.env.NETLIFY_DEV;
     delete process.env.STRIPE_SECRET_KEY;
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     globalThis.fetch = async () => { throw new Error('unexpected_external_call'); };
   });
 

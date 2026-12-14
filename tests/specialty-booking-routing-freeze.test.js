@@ -151,6 +151,8 @@ function loadProgress(overrides) {
   return ctx;
 }
 
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
+
 function createMemoryStore() {
   const data = new Map();
   return {
@@ -526,7 +528,7 @@ describe('local submit of specialty fixtures persists once', () => {
     process.env.CONTEXT = 'deploy-preview';
     delete process.env.NETLIFY_DEV;
     delete process.env.STRIPE_SECRET_KEY;
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     globalThis.fetch = async () => { throw new Error('unexpected_external_call'); };
   });
 

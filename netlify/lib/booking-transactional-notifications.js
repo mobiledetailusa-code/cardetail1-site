@@ -1121,6 +1121,7 @@ async function sendCustomerSms(toE164, _body, metadata = {}) {
 }
 
 async function resolveCustomerAccountForBooking(booking, opts = {}) {
+  const secureIdentity = require('./appointment-booking-linkage').identityLinkEnabled();
   try {
     const { resolveOrCreateCustomerAccount, linkBookingToAccount } = require('./customer-account-service');
     const resolution = await resolveOrCreateCustomerAccount({
@@ -1139,17 +1140,18 @@ async function resolveCustomerAccountForBooking(booking, opts = {}) {
       prisma: opts.prisma,
     });
     if (!resolution.ok || !resolution.customerAccountId) {
-      return { customerAccountId: booking.customerAccountId || null, resolution };
+      return { customerAccountId: secureIdentity ? null : booking.customerAccountId || null, resolution };
     }
     const bookingId = booking.id || booking.bookingId;
     if (bookingId) {
       const { tryGetPrisma } = require('./prisma');
       const prisma = opts.prisma || tryGetPrisma();
       if (prisma) {
-        await linkBookingToAccount(prisma, {
+        const linked = await linkBookingToAccount(prisma, {
           bookingId,
           customerAccountId: resolution.customerAccountId,
         }).catch(() => null);
+        if (secureIdentity && !linked?.ok) return { customerAccountId: null, resolution };
       }
     }
     return { customerAccountId: resolution.customerAccountId, resolution };
@@ -1230,7 +1232,7 @@ async function emitBookingNotification(booking, eventType, opts = {}) {
     working = refResult.booking;
 
     const account = await resolveCustomerAccountForBooking(working, opts);
-    if (account.customerAccountId) {
+    if (account.customerAccountId || require('./appointment-booking-linkage').identityLinkEnabled()) {
       working = { ...working, customerAccountId: account.customerAccountId };
     }
     if (

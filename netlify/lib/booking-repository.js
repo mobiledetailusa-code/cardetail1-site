@@ -7,7 +7,8 @@ const { blobsStore } = require('./tech-security');
 const { BOOKINGS_STORE } = require('./ops-schema');
 const { adaptHistoricalBooking } = require('./historical-adapter');
 const { normalizeAggregate } = require('./booking-aggregate');
-const { isVisibleSubmittedBooking } = require('./booking-visibility');
+const { prepareBookingMirror, scheduleBookingMirror } = require('./booking-prisma-mirror');
+const { isDraftRecord, isVisibleSubmittedBooking } = require('./booking-visibility');
 const { listAllBlobs, fetchBlobRecords } = require('./tech-security');
 
 const STRONG_CONSISTENCY = 'strong';
@@ -66,6 +67,7 @@ async function getBookingRecord(bookingId, { storeOverride = null, requireStrong
       booking: norm.ok ? norm.aggregate : booking,
       etag: result.etag || (requireStrong ? `v${Number(result.data.bookingVersion) || 0}:${result.data.updatedAt || ''}` : null),
       raw: cloneStoredRecord(result.data),
+      storedEtag: result.etag || null,
       quarantined: adapted.quarantined,
     };
   }
@@ -98,34 +100,35 @@ async function commitBooking({
   createIfMissing = false,
   storeOverride = null,
   syncSlots = true,
+  requireStrong = false,
+  expectedEtag = null,
+  signal,
 }) {
   const store = storeOverride || await getStore();
   const id = String(bookingId || nextAggregate?.id || '').trim();
   if (!id) return { ok: false, error: 'missing_booking_id' };
 
-  const current = await getBookingRecord(id, { storeOverride: store });
+  const current = await getBookingRecord(id, { storeOverride: store, requireStrong });
   const expected = Math.max(0, Math.round(Number(expectedBookingVersion)));
 
   if (!current.exists) {
     if (!createIfMissing) return { ok: false, error: 'not_found' };
-    const toWrite = {
+    let toWrite = {
       ...nextAggregate,
       id,
       bookingVersion: Math.max(1, Math.round(Number(nextAggregate.bookingVersion) || 1)),
     };
     delete toWrite.__etag;
     delete toWrite._etag;
+    toWrite = prepareBookingMirror(toWrite);
+    signal?.throwIfAborted();
     const writeResult = typeof store.setJSON === 'function'
       ? await store.setJSON(id, toWrite, { onlyIfNew: true })
       : await store.setJSON(id, toWrite);
     if (!writeWasApplied(writeResult)) {
       return { ok: false, error: 'version_conflict', statusCode: 409 };
     }
-    // Dual-write Prisma (fail-open) — Blobs already committed
-    try {
-      const { scheduleBookingMirror } = require('./booking-prisma-mirror');
-      scheduleBookingMirror(toWrite);
-    } catch { /* never block Blob authority */ }
+    scheduleBookingMirror(toWrite);
     if (syncSlots) {
       try {
         const { syncSlotIndex } = require('./slot-index');
@@ -136,7 +139,7 @@ async function commitBooking({
   }
 
   const actualVersion = Math.max(0, Math.round(Number(current.booking?.bookingVersion) || 0));
-  if (actualVersion !== expected) {
+  if (actualVersion !== expected || (expectedEtag !== null && current.storedEtag !== expectedEtag)) {
     return {
       ok: false,
       error: 'version_conflict',
@@ -184,13 +187,15 @@ async function commitBooking({
     try { await compensateServiceChange(); } catch { /* fail closed: extra own keys only over-protect */ }
   };
 
+  toWrite = prepareBookingMirror(toWrite);
   let writeResult;
   try {
+    signal?.throwIfAborted();
     if (current.etag && typeof store.setJSON === 'function') {
       writeResult = await store.setJSON(id, toWrite, { onlyIfMatch: current.etag });
     } else if (typeof store.setJSON === 'function') {
       // Test memory stores: simulate CAS via __etag / bookingVersion re-read
-      const fresh = await getBookingRecord(id, { storeOverride: store });
+      const fresh = await getBookingRecord(id, { storeOverride: store, requireStrong });
       const freshVersion = Math.max(0, Math.round(Number(fresh.booking?.bookingVersion) || 0));
       if (freshVersion !== expected) {
         await undoServiceChange();
@@ -224,11 +229,7 @@ async function commitBooking({
     };
   }
 
-  // Dual-write Prisma (fail-open) — Blobs already committed; never affect checkout/CAS.
-  try {
-    const { scheduleBookingMirror } = require('./booking-prisma-mirror');
-    scheduleBookingMirror(toWrite);
-  } catch { /* never block Blob authority */ }
+  scheduleBookingMirror(toWrite);
 
   // Slot index (fail-open, awaited): this is the choke point every Admin/portal
   // cancellation and non-span edit goes through. Reschedule passes syncSlots
@@ -282,7 +283,29 @@ async function listSubmittedBookings({ includeArchivedTest = false } = {}) {
   return { bookings, quarantined };
 }
 
+// Version an exact raw snapshot. Use where the caller already owns the
+// business transition (Stripe projection, tags, capacity-managed checkout).
+async function writeBookingSnapshot(store, id, current, next, { create = false, schedule = true } = {}) {
+  if (!next || !id) return { ok: false, error: 'invalid_booking' };
+  if (current?.data && !current.etag) return { ok: false, error: 'booking_etag_unavailable', statusCode: 503 };
+  if (!current?.data && !create) return { ok: false, error: 'booking_not_found', statusCode: 404 };
+  if (current?.data && create) return { ok: false, error: 'version_conflict', statusCode: 409 };
+  const version = Math.max(0, Math.round(Number(current?.data?.bookingVersion) || 0));
+  const versioned = { ...next, id, bookingVersion: version + 1 };
+  if (next.isDraft === true && !next.finalizedAt
+    && (next.kind === 'draft' || isDraftRecord(current?.data))) versioned.versionedDraft = true;
+  else delete versioned.versionedDraft;
+  const booking = prepareBookingMirror(versioned);
+  delete booking.__etag;
+  delete booking._etag;
+  const result = await store.setJSON(id, booking, create ? { onlyIfNew: true } : { onlyIfMatch: current.etag });
+  if (!writeWasApplied(result)) return { ok: false, error: 'version_conflict', statusCode: 409 };
+  if (schedule) scheduleBookingMirror(booking);
+  return { ok: true, booking, etag: result?.etag || null };
+}
+
 module.exports = {
+  writeBookingSnapshot,
   setBookingStoreOverride,
   getStore,
   getBookingRecord,

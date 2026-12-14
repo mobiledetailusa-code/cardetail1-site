@@ -177,6 +177,8 @@ function dollars(text) {
 const cents = (v) => Math.round(Number(v) * 100);
 
 // ── server harness (same pattern as booking-submit-incident.test.js) ──
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
+
 function createMemoryStore() {
   const data = new Map();
   return {
@@ -206,7 +208,7 @@ let bookings;
 let ipSeq = 10;
 function freshStores() {
   bookings = createMemoryStore();
-  submitBooking.__test.setBlobsStoreOverride(async () => bookings);
+  submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(bookings));
   setSlotIndexStoreOverride(createMemoryStore());
 }
 async function post(body) {

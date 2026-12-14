@@ -72,17 +72,25 @@ async function reconcileCardOnFileFromStripe(store, existing, env = process.env,
       return existing;
     }
 
-    const savedAt = existing.cardOnFileSavedAt || new Date().toISOString();
+    const { readJsonStrong } = require('./tech-security');
+    const { writeBookingSnapshot } = require('./booking-repository');
+    const current = await readJsonStrong(store, existing.id);
+    const latest = current.data;
+    if (!latest?.isDraft || latest.setupIntentId !== setupIntentId) return existing;
+    if (latest.cardOnFileStatus === 'saved') return latest;
+    const savedAt = latest.cardOnFileSavedAt || new Date().toISOString();
     const updated = {
-      ...existing,
+      ...latest,
+      kind: 'draft',
       cardOnFileStatus: 'saved',
       setupIntentId: si.id,
-      stripeCustomerId: si.customer || existing.stripeCustomerId || null,
-      stripePaymentMethodId: si.payment_method || existing.stripePaymentMethodId || null,
+      stripeCustomerId: si.customer || latest.stripeCustomerId || null,
+      stripePaymentMethodId: si.payment_method || latest.stripePaymentMethodId || null,
       cardOnFileSavedAt: savedAt,
       updatedAt: new Date().toISOString(),
     };
-    await store.setJSON(existing.id, updated);
+    const saved = await writeBookingSnapshot(store, existing.id, current, updated);
+    if (!saved.ok) return existing;
     console.log('[card-on-file] reconcile succeeded', {
       draftBookingId: existing.id || null,
       setupIntentIdPrefix: siIdPrefix(setupIntentId),
@@ -90,7 +98,7 @@ async function reconcileCardOnFileFromStripe(store, existing, env = process.env,
       cardOnFileStatusBefore: beforeStatus,
       cardOnFileStatusAfter: 'saved',
     });
-    return updated;
+    return saved.booking;
   } catch (e) {
     console.log('[card-on-file] reconcile exception', {
       draftBookingId: existing.id || null,

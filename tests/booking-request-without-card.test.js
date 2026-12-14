@@ -9,6 +9,8 @@ const { projectJobForAdmin } = require('../netlify/lib/ops-workflow');
 const { projectBookingForCustomer } = require('../netlify/lib/ops-schema');
 const { sessionBookingAllowed } = require('../netlify/lib/booking-customer-auth');
 
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
+
 function createMemoryStore() {
   const data = new Map();
   return {
@@ -98,7 +100,7 @@ describe('initial booking request without card collection', () => {
     process.env.CONTEXT = 'deploy-preview';
     delete process.env.NETLIFY_DEV;
     delete process.env.STRIPE_SECRET_KEY;
-    submitBooking.__test.setBlobsStoreOverride(async () => store);
+    submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(store));
     globalThis.fetch = async (url) => {
       externalCalls.push(String(url));
       throw new Error('unexpected_external_call');

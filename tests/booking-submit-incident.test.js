@@ -33,6 +33,8 @@ const NEXT_DAY = isoUtcDate(new Date(WEEKDAY_DATE.getTime() + 24 * 60 * 60 * 100
 const DAY_AFTER = isoUtcDate(new Date(WEEKDAY_DATE.getTime() + 2 * 24 * 60 * 60 * 1000));
 const GENERIC_CARD_FALLBACK = 'Could not register booking. Please try again.';
 
+const { withBookingBlobCas } = require('./support/booking-blob-cas.cjs');
+
 function createMemoryStore() {
   const data = new Map();
   return {
@@ -160,7 +162,7 @@ let submitBooking;
 function useStores() {
   bookings = createMemoryStore();
   slots = createMemoryStore();
-  submitBooking.__test.setBlobsStoreOverride(async () => bookings);
+  submitBooking.__test.setBlobsStoreOverride(async () => withBookingBlobCas(bookings));
   setSlotIndexStoreOverride(slots);
 }
 

@@ -636,6 +636,8 @@ describe('single confirmation authority (source guards)', () => {
     const auction = strip(read('netlify/lib/auction-ops.js'));
     const award = auction.slice(auction.indexOf('async function assignAuctionWinnerToBooking'));
     assert.match(award, /apptStatus !== 'confirmed'/);
-    assert.ok(award.indexOf("booking_not_confirmed") < award.indexOf('setJSON(jobId, patchedBooking)'));
+    const confirmationGuard = award.indexOf('booking_not_confirmed');
+    const bookingWrite = award.indexOf('writeBookingSnapshot(bookStore, jobId, snapshot, patchedBooking)');
+    assert.ok(confirmationGuard >= 0 && bookingWrite > confirmationGuard);
   });
 });

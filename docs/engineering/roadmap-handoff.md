@@ -1,6 +1,6 @@
 # Roadmap and current hand-off
 
-_Updated 2026-12-12. Master `97f67109`; production `6b1b4189`; rollback `6b1b3d64`; draft PR #476._
+_Updated 2026-12-13 ET. Master fd2c5336. F1 validated on production deploy 6b1ec583be4cb8761214cd5e._
 
 ## Immediate state
 
@@ -30,8 +30,8 @@ Prepared rotation order; **do not execute without a separate owner window**:
 
 ## Prepared next remediations
 
-- **F2 — durable BookingRecord mirroring:** design prepared in `features/f2-booking-mirror.md`. No backfill, migration or production write authorized.
-- **F4 — conflict-safe customer identity linking:** design prepared in `features/f4-customer-identity-linking.md`. No identity mutation authorized.
+- F2 and F4 are implemented on the review branch. See [F2](features/f2-booking-mirror.md) and [F4](features/f4-customer-identity-linking.md) for invariants, dry-run and activation constraints.
+- Keep automatic confirmation paused, CRM assisted writes OFF and both F1 capacity guards enabled. Production stays on the validated F1 deploy pending separate review and authorization.
 - Historical cleanup and financial remediation remain out of scope.
 
 ## Release boundary for #476

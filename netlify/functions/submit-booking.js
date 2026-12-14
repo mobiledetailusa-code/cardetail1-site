@@ -573,6 +573,8 @@ function buildDraftRecord(b, draftId, now, existing = null) {
   return {
     id: draftId,
     isDraft: true,
+    kind: 'draft',
+    ...(existing ? { versionedDraft: true } : {}),
     bookingVersion: existing
       ? Math.max(0, Math.round(Number(existing.bookingVersion) || 0)) + 1
       : 0,
@@ -972,13 +974,23 @@ async function deliverBookingCreatedNotifications(booking, event) {
   return withDelivery;
 }
 
+function mergeNotificationLedger(current, incoming) {
+  if (!incoming) return current;
+  const merged = { ...current };
+  for (const [key, entry] of Object.entries(incoming)) {
+    const prior = merged[key];
+    if (!prior || Date.parse(entry?.at || '') >= Date.parse(prior.at || '')) merged[key] = entry;
+  }
+  return merged;
+}
+
 function mergeNotificationFields(latest, notified) {
   if (!notified) return latest;
   if (!latest) return notified;
   return {
     ...latest,
     notificationDelivery: notified.notificationDelivery || latest.notificationDelivery,
-    transactionalNotifications: notified.transactionalNotifications || latest.transactionalNotifications,
+    transactionalNotifications: mergeNotificationLedger(latest.transactionalNotifications, notified.transactionalNotifications),
     lastTransactionalNotificationAt:
       notified.lastTransactionalNotificationAt || latest.lastTransactionalNotificationAt,
     lastTransactionalNotificationEvent:
@@ -1121,7 +1133,7 @@ async function waitForConfirmedBooking(store, bookingId) {
 
 async function readBookingMeta(store, bookingId) {
   if (!store || typeof store.getWithMetadata !== 'function') return null;
-  return store.getWithMetadata(bookingId, { type: 'json' }).catch(() => null);
+  return store.getWithMetadata(bookingId, { type: 'json', consistency: 'strong' }).catch(() => null);
 }
 
 function recordIsConfirmed(booking) {
@@ -1137,6 +1149,23 @@ async function notifyConfirmedBooking(store, booking, event) {
     console.warn('[submit-booking] transactional notify failed:', e.message);
     return booking;
   }
+}
+
+async function repairConfirmedNotifications(store, booking, event) {
+  if (!shouldRepairConfirmedNotifications(booking)) return booking;
+  try {
+    const current = await readBookingMeta(store, booking.id);
+    if (!current?.etag || !shouldRepairConfirmedNotifications(current.data)
+      || current.data.bookingVersion !== booking.bookingVersion) return booking;
+    const { writeBookingSnapshot } = require('../lib/booking-repository');
+    const claim = await writeBookingSnapshot(store, booking.id, current, {
+      ...current.data, notificationsClaimedAt: new Date().toISOString(),
+    });
+    if (claim.ok) return notifyConfirmedBooking(store, claim.booking, event);
+  } catch (err) {
+    console.warn('[submit-booking] confirmed notification claim failed', err && err.message ? err.message : err);
+  }
+  return booking;
 }
 
 function storedBookingAmount(booking, existing) {
@@ -1202,22 +1231,24 @@ async function respondIfSpanConfirmed(store, booking, event, { idempotent = fals
     const error = ready.ok ? 'occupancy_incomplete' : 'booking_verification_unavailable';
     return json(ready.ok ? 503 : 503, occupancyFailureBody(booking.id, error));
   }
-  let current = booking;
-  if (shouldRepairConfirmedNotifications(current)) {
-    current = await notifyConfirmedBooking(store, current, event);
-  }
+  const current = await repairConfirmedNotifications(store, booking, event);
   return confirmedBookingResponse(current, { idempotent, withDelivery: current });
 }
 
 async function persistNotificationFields(store, bookingId, notified) {
-  const latest = await store.get(bookingId, { type: 'json' }).catch(() => null);
-  const merged = mergeNotificationFields(latest, notified);
-  await store.setJSON(bookingId, merged);
-  try {
-    const { scheduleBookingMirror } = require('../lib/booking-prisma-mirror');
-    scheduleBookingMirror(merged);
-  } catch { /* ignore */ }
-  return merged;
+  const { readJsonStrong } = require('../lib/tech-security');
+  const { writeBookingSnapshot } = require('../lib/booking-repository');
+  const identity = require('../lib/appointment-booking-linkage');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const current = await readJsonStrong(store, bookingId);
+    if (!current.data) throw new Error('notification_booking_unavailable');
+    const merged = mergeNotificationFields(current.data, notified);
+    if (identity.identityLinkEnabled()) merged.customerAccountId = current.data.customerAccountId;
+    const saved = await writeBookingSnapshot(store, bookingId, current, merged);
+    if (saved.ok) return saved.booking;
+    if (saved.error !== 'version_conflict') break;
+  }
+  throw new Error('notification_booking_commit_failed');
 }
 
 /**
@@ -1452,10 +1483,15 @@ exports.handler = async (event) => {
 
     let draftId;
     let existing = null;
+    let observed = null;
     if (rawUpdateId) {
-      existing = await store.get(rawUpdateId, { type: 'json' }).catch(() => null);
+      observed = await readBookingMeta(store, rawUpdateId);
+      existing = observed?.data;
       if (!existing || !existing.isDraft) {
         return json(404, { ok: false, error: 'Draft booking not found' });
+      }
+      if (!observed.etag || existing.occupancyStatus === 'pending') {
+        return json(409, { ok: false, error: 'draft_changed', retryable: true });
       }
       const tokenCheck = verifyDraftSaveToken({
         token: b.draftSaveToken,
@@ -1509,7 +1545,8 @@ exports.handler = async (event) => {
       });
     }
     try {
-      await store.setJSON(draftId, draft);
+      const write = await store.setJSON(draftId, draft, observed ? { onlyIfMatch: observed.etag } : { onlyIfNew: true });
+      if (write?.modified === false) return json(409, { ok: false, error: 'draft_changed', retryable: true });
     } catch (e) {
       const detail = sanitizeBlobError(e);
       console.error('[submit-booking] draft blob persist failed', {
@@ -1536,7 +1573,7 @@ exports.handler = async (event) => {
       // Idempotent finalize: already submitted booking returns same id/version.
       // If the first attempt persisted then died before notify, repair now —
       // still booking-authority (signed draft token), never a portal trigger.
-      if (existing.finalizedAt || existing.bookingVersion >= 1) {
+      if (existing.finalizedAt || (existing.bookingVersion >= 1 && !require('../lib/booking-visibility').isDraftRecord(existing))) {
         const tokenCheck = verifyDraftSaveToken({
           token: b.draftSaveToken,
           bookingId: rawDraftId,
@@ -1567,19 +1604,7 @@ exports.handler = async (event) => {
             ));
           }
         }
-        let booking = existing;
-        if (tokenCheck.ok && shouldRepairConfirmedNotifications(existing)) {
-          const claimed = {
-            ...existing,
-            notificationsClaimedAt: new Date().toISOString(),
-          };
-          try {
-            await store.setJSON(existing.id || rawDraftId, claimed);
-            booking = await notifyConfirmedBooking(store, claimed, event);
-          } catch (err) {
-            console.warn('[submit-booking] confirmed notification claim failed', err && err.message ? err.message : err);
-          }
-        }
+        const booking = tokenCheck.ok ? await repairConfirmedNotifications(store, existing, event) : existing;
         return confirmedBookingResponse(booking, { idempotent: true, withDelivery: booking });
       }
       return json(409, { ok: false, error: 'Booking already finalized' });
@@ -1810,7 +1835,8 @@ exports.handler = async (event) => {
       });
     }
 
-    const pending = pendingOccupancyRecord(existing, b);
+    const { mirrorDigest } = require('../lib/booking-prisma-mirror');
+    let pending;
     try {
       const meta = await readBookingMeta(store, rawDraftId);
       const fresh = meta && meta.data;
@@ -1818,15 +1844,20 @@ exports.handler = async (event) => {
         return respondIfSpanConfirmed(store, fresh, event, { idempotent: true });
       }
       if (meta && meta.etag) {
+        if (mirrorDigest(fresh) !== mirrorDigest(existing)) {
+          return json(503, occupancyFailureBody(rawDraftId, 'occupancy_incomplete'));
+        }
+        pending = pendingOccupancyRecord(fresh, b);
         const writeResult = await store.setJSON(rawDraftId, pending, { onlyIfMatch: meta.etag });
         if (writeResult && writeResult.modified === false) {
           const raced = await store.get(rawDraftId, { type: 'json' }).catch(() => null);
           if (recordIsConfirmed(raced)) {
             return respondIfSpanConfirmed(store, raced, event, { idempotent: true });
           }
+          return json(503, occupancyFailureBody(rawDraftId, 'occupancy_incomplete'));
         }
       } else {
-        await store.setJSON(rawDraftId, pending);
+        return json(503, occupancyFailureBody(rawDraftId, 'booking_verification_unavailable'));
       }
     } catch (e) {
       return json(500, { ok: false, bookingCreated: false, error: 'booking_store_failed' });
@@ -1881,35 +1912,36 @@ exports.handler = async (event) => {
       try {
         Object.assign(b, await require('../lib/request-expiry').stampFields());
       } catch { /* unstamped requests never expire */ }
-      let stored = { saved: false };
+      const { writeBookingSnapshot } = require('../lib/booking-repository');
       try {
         const meta = await readBookingMeta(store, rawDraftId);
-        const fresh = meta && meta.data;
-        if (recordIsConfirmed(fresh)) {
-          return respondIfSpanConfirmed(store, fresh, event, { idempotent: true });
+        const fresh = meta?.data;
+        if (recordIsConfirmed(fresh)) return respondIfSpanConfirmed(store, fresh, event, { idempotent: true });
+        if (!fresh || mirrorDigest(fresh) !== mirrorDigest(pending)) {
+          return json(503, occupancyFailureBody(rawDraftId, 'occupancy_incomplete'));
         }
-        if (meta && meta.etag) {
-          const writeResult = await store.setJSON(rawDraftId, b, { onlyIfMatch: meta.etag });
-          if (writeResult && writeResult.modified === false) {
-            const raced = await store.get(rawDraftId, { type: 'json' }).catch(() => null);
-            if (recordIsConfirmed(raced)) {
-              return respondIfSpanConfirmed(store, raced, event, { idempotent: true });
-            }
-            return json(503, occupancyFailureBody(rawDraftId, 'occupancy_incomplete'));
-          }
-          stored = { saved: true };
+        retainStoredCeramicPayment(b, fresh);
+        const saved = await writeBookingSnapshot(store, rawDraftId, meta, b, { schedule: false });
+        if (!saved.ok) {
+          const raced = await readBookingMeta(store, rawDraftId);
+          if (recordIsConfirmed(raced?.data)) return respondIfSpanConfirmed(store, raced.data, event, { idempotent: true });
+          return json(503, occupancyFailureBody(rawDraftId, 'occupancy_incomplete'));
         }
-        if (!stored.saved) {
-          await store.setJSON(rawDraftId, b);
-          stored = { saved: true };
-        }
-      } catch (e) {
+        b = saved.booking;
+      } catch {
         return json(503, occupancyFailureBody(rawDraftId, 'occupancy_incomplete'));
       }
 
       const ready = await checkoutCapacity.finalReady(b);
       if (!ready.ok || !ready.complete) {
-        try { await store.setJSON(rawDraftId, pending); } catch { /* retry uses occupancyPendingAt when the revert does not land */ }
+        try {
+          const live = await readBookingMeta(store, rawDraftId);
+          if (live?.data && mirrorDigest(live.data) === mirrorDigest(b)) {
+            // A reversal is a new version. Never restore a snapshot over a
+            // webhook, notification or administrative write that already won.
+            await writeBookingSnapshot(store, rawDraftId, live, pending, { schedule: false });
+          }
+        } catch { /* retry uses occupancyPendingAt when the reversal is unresolved */ }
         return json(503, occupancyFailureBody(
           rawDraftId,
           ready.ok ? 'occupancy_incomplete' : 'booking_verification_unavailable'
@@ -1963,7 +1995,7 @@ exports.handler = async (event) => {
         responseCode: 200,
         bookingVersion: b.bookingVersion || 1,
       });
-      return confirmedBookingResponse(withDelivery, { stored, withDelivery });
+      return confirmedBookingResponse(withDelivery, { stored: { saved: true }, withDelivery });
     });
   }
 

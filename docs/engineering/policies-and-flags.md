@@ -34,7 +34,9 @@ States: proposed / approved / implemented / merged / deployed / enabled (see `AG
 | `STRIPE_PRODUCTION_CUSTOMER_PAYMENTS_ENABLED` | absent (off) | — |
 | `TWILIO_OUTBOX_ENABLED`, `TWILIO_ENABLED`, `CUSTOMER_TRANSACTIONAL_SMS_ENABLED`, `TWILIO_PRODUCTION_SENDS_ENABLED` | UNVERIFIED per flag (the outbox worker runs) | `twilio-runtime-policy.js` |
 | `REVIEW_SOLICITATION_*`, `REVIEW_REMINDER_AUTOMATION_ENABLED`, `REVIEW_MANUAL_RESEND_ENABLED` | absent (off) | Review asks |
-| `CD1_CRM_ASSISTED_BOOKING` | **true** in production since 2026-12-10 (deploy `6b1b4189`) | CRM assisted booking (#466) |
+| CD1_CRM_ASSISTED_BOOKING | OFF in production since Dec 13, deploy 6b1ec583 | Reopening requires explicit owner authorization. |
+| CD1_DURABLE_BOOKING_MIRROR | OFF by default | F2 durable markers, scheduled version verification, and complete My Garage source traversal. |
+| CD1_CONFLICT_SAFE_ACCOUNT_LINK | OFF by default | F4 cross-store identity validation, durable intent and fail-closed portal visibility. |
 | `CD1_CRM_PROPOSAL_VALIDITY_HOURS`, `CD1_CRM_PROPOSAL_MIN_LEAD_HOURS` | **4 / 2 set in production 2026-12-10** (owner approved) | runbooks §6.6 |
 | `CD1_CRM_VERBAL_SMS_CONSENT`, `CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED` | absent (off); code not merged | Both are required |
 | `CD1_TEST_ISOLATION`, `CD1_TEST_ALLOW_NETLIFY_SITE`, `CD1_FORCE_LOCAL_STRIPE_GUARD` | tests/local only | Never set in production |

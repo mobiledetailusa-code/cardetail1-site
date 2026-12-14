@@ -3558,11 +3558,15 @@ async function bulkArchiveTests(store, includeAlreadyArchived) {
   let skipped = 0;
   const ids = [];
   for (const blob of blobs) {
-    const booking = await store.get(blob.key, { type: 'json' }).catch(() => null);
+    const snapshot = await require('../lib/tech-security').readJsonStrong(store, blob.key);
+    const booking = snapshot.data;
     if (!booking || booking.isDraft) { skipped++; continue; }
     if (!includeAlreadyArchived && (booking.archived || booking.jobStatus === 'archived_test')) { skipped++; continue; }
     if (!isLikelyTestBooking(booking)) { skipped++; continue; }
-    await store.setJSON(blob.key, archiveBookingRecord(booking, 'bulk_test_cleanup'));
+    const saved = await require('../lib/booking-repository').writeBookingSnapshot(
+      store, blob.key, snapshot, archiveBookingRecord(booking, 'bulk_test_cleanup'),
+    );
+    if (!saved.ok) { skipped++; continue; }
     archived++;
     ids.push(blob.key);
   }

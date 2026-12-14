@@ -543,11 +543,11 @@ test('wiring: submit emits request_received; confirm emits confirmed; no garage 
   // convert a stored booking into a failed submit-booking response.
   const finalizeIdx = submit.indexOf('// ── Draft finalization');
   const finalizeBlock = finalizeIdx >= 0 ? submit.slice(finalizeIdx) : submit;
-  assert.match(finalizeBlock, /await store\.setJSON\(rawDraftId, b\)/);
+  assert.match(finalizeBlock, /await writeBookingSnapshot\(store, rawDraftId, meta, b,/);
   assert.match(submit, /emitRequestReceived/);
   assert.match(finalizeBlock, /deliverBookingCreatedNotifications/);
   assert.match(finalizeBlock, /transactional notify failed/);
-  const persistIdx = finalizeBlock.indexOf('await store.setJSON(rawDraftId, b)');
+  const persistIdx = finalizeBlock.indexOf('await writeBookingSnapshot(store, rawDraftId, meta, b,');
   const notifyIdx = finalizeBlock.indexOf('deliverBookingCreatedNotifications', persistIdx);
   const catchIdx = finalizeBlock.indexOf("transactional notify failed", notifyIdx);
   assert.ok(persistIdx >= 0 && notifyIdx > persistIdx && catchIdx > notifyIdx);

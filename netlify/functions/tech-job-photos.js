@@ -87,8 +87,9 @@ exports.handler = async (event) => {
   }
 
   const bookStore = await blobsStore('cd1-bookings');
-  let booking;
-  try { booking = await readBookingStrong(bookStore, bid); } catch { return unavailable(); }
+  let snapshot;
+  try { snapshot = await readJsonStrong(bookStore, bid); } catch { return unavailable(); }
+  const booking = snapshot.data;
   if (!booking) return jsonCors(404, { ok: false, error: 'booking_not_found' });
   const denied = await photoAccessError(booking, session);
   if (denied) return denied;
@@ -144,7 +145,8 @@ exports.handler = async (event) => {
       photoId: stored.id,
     }),
   };
-  await bookStore.setJSON(bid, patched);
+  const saved = await require('../lib/booking-repository').writeBookingSnapshot(bookStore, bid, snapshot, patched);
+  if (!saved.ok) return jsonCors(saved.statusCode, { ok: false, error: saved.error });
 
   return jsonCors(200, {
     ok: true,

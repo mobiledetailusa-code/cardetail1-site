@@ -251,10 +251,20 @@ function sanitizedTransactionFailure(err) {
  * Conservatively link a booking to an account when customerAccountId is null.
  * Never overwrites a link to another account.
  */
-async function linkBookingToAccount(prisma, {
+async function linkBookingToAccount(prisma, args) {
+  const linkage = require('./appointment-booking-linkage');
+  if (!linkage.identityLinkEnabled()) return writeBookingAccountRow(prisma, args);
+  const result = await linkage.linkBookingToAccountDurably({ ...args, prisma });
+  if (!result.ok) return { ok: false, error: result.result };
+  const linked = result.result === linkage.LINK_RESULT.LINKED;
+  return { ok: true, linked, alreadyLinked: !linked };
+}
+
+async function writeBookingAccountRow(prisma, {
   bookingId,
   customerAccountId,
   actor = 'system:customer-identity',
+  signal,
 }) {
   if (!prisma || !bookingId || !customerAccountId) {
     return { ok: false, error: 'invalid_args' };
@@ -267,6 +277,7 @@ async function linkBookingToAccount(prisma, {
 
   if (!existing) {
     try {
+      signal?.throwIfAborted();
       await prisma.booking.create({
         data: {
           id: String(bookingId),
@@ -275,6 +286,7 @@ async function linkBookingToAccount(prisma, {
           isDraft: false,
         },
       });
+      signal?.throwIfAborted();
       await emitIdentityAudit(prisma, {
         actor,
         action: 'customer_account.booking_linked',
@@ -295,12 +307,14 @@ async function linkBookingToAccount(prisma, {
     return { ok: false, error: 'already_linked_other', existingAccountId: existing.customerAccountId };
   }
 
+  signal?.throwIfAborted();
   const updated = await prisma.booking.updateMany({
     where: { id: String(bookingId), customerAccountId: null },
     data: { customerAccountId: String(customerAccountId) },
   });
 
   if (updated.count === 1) {
+    signal?.throwIfAborted();
     await emitIdentityAudit(prisma, {
       actor,
       action: 'customer_account.booking_linked',
@@ -565,7 +579,8 @@ async function resolveOrCreateCustomerAccount(input = {}, opts = {}) {
   }
 
   // 2. Linked bookings
-  for (const bookingId of bookingIds) {
+  const crossStore = require('./appointment-booking-linkage').identityLinkEnabled();
+  for (const bookingId of crossStore ? [] : bookingIds) {
     const hit = await findAccountByLinkedBooking(prisma, bookingId);
     if (hit) {
       return finish({
@@ -580,7 +595,7 @@ async function resolveOrCreateCustomerAccount(input = {}, opts = {}) {
   }
 
   // 3. Stripe linkage
-  if (stripeCustomerId) {
+  if (stripeCustomerId && !crossStore) {
     const hit = await findAccountByStripe(prisma, stripeCustomerId);
     if (hit) {
       return finish({
@@ -599,7 +614,7 @@ async function resolveOrCreateCustomerAccount(input = {}, opts = {}) {
     normalizedPhone,
     allowPhoneOnly,
     createIfMissing,
-    input: { ...input, stripeCustomerId },
+    input: { ...input, stripeCustomerId: crossStore ? null : stripeCustomerId },
   };
 
   const contactResult = await withIdentityLock(key, async () => {
@@ -642,6 +657,9 @@ async function backfillBookingsOnLogin({
   blobBookings = [],
   prisma: prismaOverride,
 } = {}) {
+  if (require('./appointment-booking-linkage').identityLinkEnabled()) {
+    return { ok: true, linked: [], skipped: [], deferred: true };
+  }
   const prisma = prismaClient(prismaOverride);
   if (!prisma || !customerAccountId) {
     return {
@@ -696,14 +714,18 @@ async function backfillBookingsOnLogin({
 
 async function listBookingIdsForAccount(customerAccountId, opts = {}) {
   const prisma = prismaClient(opts.prisma);
-  if (!prisma || !customerAccountId) return [];
+  if (!prisma || !customerAccountId) {
+    if (opts.strict) throw new Error('booking_identity_unavailable');
+    return [];
+  }
   try {
     const rows = await prisma.booking.findMany({
       where: { customerAccountId: String(customerAccountId) },
       select: { id: true },
     });
     return rows.map((r) => r.id);
-  } catch {
+  } catch (err) {
+    if (opts.strict) throw err;
     return [];
   }
 }
@@ -759,6 +781,7 @@ module.exports = {
   findAccountsByContact,
   resolveOrCreateCustomerAccount,
   linkBookingToAccount,
+  writeBookingAccountRow,
   backfillBookingsOnLogin,
   listBookingIdsForAccount,
   loadCustomerAccountGraph,
