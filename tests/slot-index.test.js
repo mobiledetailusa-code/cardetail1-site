@@ -486,7 +486,7 @@ describe('checkout wiring', () => {
     // syncSlotIndex itself (directly by default, inside the lock when atomic).
     const sync = src.indexOf('await checkoutCapacity.holdDraft(draft,');
     assert.ok(read('netlify/lib/checkout-capacity.js').includes('return SlotIndex.syncSlotIndex(draft, { previous });'));
-    const write = src.indexOf('await store.setJSON(draftId, draft)');
+    const write = src.indexOf('await store.setJSON(draftId, draft,');
     assert.ok(sync > -1 && write > -1);
     assert.ok(sync < write, 'draft holds must be fail-closed: index first, record second');
   });
