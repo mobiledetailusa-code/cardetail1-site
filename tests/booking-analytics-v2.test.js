@@ -22,20 +22,29 @@ function storage() {
   };
 }
 
-function loadBookingHooks() {
+function loadBookingHooks({ analytics = true, gpc = false } = {}) {
+  const consentListeners = [];
   const events = [];
   const window = {
-    document: { readyState: 'complete', addEventListener() {} },
+    document: {
+      readyState: 'complete',
+      addEventListener(name, listener) {
+        if (name === 'cd1:consent-changed') consentListeners.push(listener);
+      },
+    },
+    location: { pathname: '/', hostname: 'example.com' },
+    navigator: { globalPrivacyControl: gpc },
+    Cardetail1Consent: { getConsent: () => ({ analytics, marketing: !gpc }) },
     sessionStorage: storage(),
     ST: { cat: 'cars', vehicles: [] },
     crypto: { randomUUID: () => '11111111-2222-4333-8444-555555555555' },
     Cardetail1Revenue: {
-      track(event, properties) { events.push({ event, properties }); },
+      track(event, properties) { events.push({ event, properties }); return "evt-" + events.length; },
     },
     bkGoTo() {},
     openBooking(category) {
-      this.ST.cat = category;
-      this.bkGoTo(1);
+      window.ST.cat = category;
+      window.bkGoTo(1);
     },
     selectPkg(id) { this.ST.pkgId = id; },
     setTimeout() { return 0; },
@@ -53,7 +62,11 @@ function loadBookingHooks() {
   window.window = window;
   window.globalThis = window;
   vm.runInContext(read('assets/revops-booking-hooks.js'), vm.createContext(window));
-  return { window, events };
+  function updateConsent(value) {
+    analytics = value;
+    consentListeners.forEach((listener) => listener({ detail: window.Cardetail1Consent.getConsent() }));
+  }
+  return { window, events, updateConsent };
 }
 
 test('booking funnel v2 deduplicates stage reach but retains legitimate action retries', () => {
@@ -79,6 +92,59 @@ test('booking funnel v2 deduplicates stage reach but retains legitimate action r
   assert.equal(events.some((event) => [
     'package_view', 'vehicle_added', 'contact_captured', 'payment_step_viewed',
   ].includes(event.event)), false);
+});
+
+test('analytics opt-in gates identifiers and stage reach; withdrawal preserves essential booking events', () => {
+  const { window, events, updateConsent } = loadBookingHooks({ analytics: false, gpc: true });
+  vm.runInContext(read('assets/checkout-analytics.js'), window);
+  const funnelKey = 'cd1_booking_funnel_v2';
+  const analytics = window.CD1BookingAnalyticsV2;
+  window.openBooking('cars');
+  window.bkGoTo(4);
+  window.Cardetail1CheckoutAnalytics.onPaymentInfoSaved();
+  assert.equal(window.sessionStorage.getItem(funnelKey), null);
+  assert.equal(window.sessionStorage.getItem('cd1_chk_session'), null);
+  assert.equal(window.sessionStorage.getItem('cd1_chk_opened'), null);
+  assert.equal(window.ST._bookingAnalyticsSessionId, undefined);
+  assert.equal(analytics.getSessionId(), undefined);
+  assert.deepEqual(events.map(({ event }) => event), ['payment_method_saved']);
+  assert.equal(events[0].properties.booking_session_id, undefined);
+
+  updateConsent(true);
+  window.bkGoTo(4);
+  assert.ok(analytics.getSessionId());
+  assert.deepEqual(JSON.parse(window.sessionStorage.getItem(funnelKey)).seenStages, ['info']);
+  updateConsent(false);
+  assert.equal(window.sessionStorage.getItem(funnelKey), null);
+  assert.equal(window.ST._bookingAnalyticsSessionId, undefined);
+  analytics.completeSession();
+  assert.equal(window.sessionStorage.getItem(funnelKey), null);
+  updateConsent(true);
+  window.bkGoTo(4);
+  assert.equal(events.filter(({ event }) => event === 'booking_stage_viewed').length, 2);
+});
+
+test('vehicle intent reflects a cart selection, excluding navigation and unchanged recommits', () => {
+  const { window, events } = loadBookingHooks();
+  const html = read('index.html');
+  vm.runInContext(html.slice(html.indexOf('function commitCurrentVehicleToCart()'), html.indexOf('function removeVehicleFromCart(')), window);
+  const car = { cat: 'cars', vehicleLabel: '2020 Example Compact', tierKey: 'compact', pkgId: 'full' };
+  window.ST = { cat: 'cars', pkg: {}, vehicles: [car] };
+  window.renderVehicleCart = () => {};
+  let item = null;
+  window.buildCurrentVehicleItem = () => item && { ...item };
+
+  window.addCurrentVehicleAndContinue();
+  item = { ...car, pkgId: 'wash' };
+  window.addCurrentVehicleAndContinue();
+  assert.equal(events.filter(({ event }) => event === 'booking_vehicle_selected').length, 0);
+  assert.equal(computeIntentScore(events), 0);
+
+  item = { ...car, vehicleLabel: '2021 Example Crossover', tierKey: 'crossover' };
+  window.addCurrentVehicleAndContinue();
+  window.addCurrentVehicleAndContinue();
+  assert.equal(events.filter(({ event }) => event === 'booking_vehicle_selected').length, 1);
+  assert.equal(computeIntentScore(events), 10);
 });
 
 test('corrected dashboard counts unique stage reach and keeps retry totals separate', () => {

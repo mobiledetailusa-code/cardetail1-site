@@ -8939,23 +8939,30 @@ function commitCurrentVehicleToCart(){
   const item = buildCurrentVehicleItem();
   if(!item) return null;
   const editIdx = Number.isInteger(ST._editingVehicleIndex) ? ST._editingVehicleIndex : -1;
+  let previous;
   if(editIdx >= 0 && editIdx < ST.vehicles.length){
+    previous = ST.vehicles[editIdx];
     ST.vehicles[editIdx] = item;
   } else if(ST.vehicles.length && !ST._startingAdditionalVehicle){
-    ST.vehicles[ST.vehicles.length - 1] = item;
     ST._editingVehicleIndex = ST.vehicles.length - 1;
+    previous = ST.vehicles[ST._editingVehicleIndex];
+    ST.vehicles[ST._editingVehicleIndex] = item;
   } else {
     ST.vehicles.push(item);
     ST._editingVehicleIndex = ST.vehicles.length - 1;
   }
   ST._startingAdditionalVehicle = false;
+  const identityFields = ['cat', 'vehicleLabel', 'tierKey', 'lengthFt', 'rvType', 'boatType', 'livingQuarters'];
+  if(!ST._restoring && window.CD1BookingAnalyticsV2 &&
+     (!previous || identityFields.some(key => String(previous[key] || '') !== String(item[key] || '')))){
+    CD1BookingAnalyticsV2.trackVehicleSelected();
+  }
   return item;
 }
 
 function addCurrentVehicleToCart(){
   const item = commitCurrentVehicleToCart();
   if(!item){ alert('Please select a package and vehicle first.'); return; }
-  if(window.CD1BookingAnalyticsV2) CD1BookingAnalyticsV2.trackVehicleSelected();
   renderVehicleCart();
   ST._editingVehicleIndex = null;
   ST._startingAdditionalVehicle = true;
@@ -8973,7 +8980,6 @@ function addCurrentVehicleAndContinue(){
     }
     renderPackages('cars');
     syncPackageStepChrome();
-    if(window.CD1BookingAnalyticsV2) CD1BookingAnalyticsV2.trackVehicleSelected();
     if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onStepCompleted(3);
     bkGoTo(2);
     return;
@@ -8981,7 +8987,6 @@ function addCurrentVehicleAndContinue(){
   const item = commitCurrentVehicleToCart();
   if(!item && !ST.vehicles.length){ alert('Please configure at least one vehicle.'); return; }
   renderVehicleCart();
-  if(window.CD1BookingAnalyticsV2) CD1BookingAnalyticsV2.trackVehicleSelected();
   if (window.Cardetail1CheckoutAnalytics) Cardetail1CheckoutAnalytics.onStepCompleted(3);
   bkGoTo(4);
 }

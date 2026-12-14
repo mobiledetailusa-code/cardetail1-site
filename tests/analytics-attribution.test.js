@@ -384,6 +384,7 @@ describe('booking request is not a sale', () => {
     const submitted = eventBodies(h.fetchCalls).filter((body) => body.event === 'booking_submitted');
     assert.equal(submitted.length, 1);
     assert.equal(submitted[0].properties.booking_reference, 'CD1-YES');
+    assert.match(submitted[0].properties.anonymous_session_id, /^sess_/);
     assert.equal(submitted[0].properties.estimated_value, 440);
     assert.equal(submitted[0].properties.email, undefined);
     assert.equal(submitted[0].properties.phone, undefined);
@@ -397,8 +398,8 @@ describe('booking request is not a sale', () => {
     assert.equal(gtagEvents(h.gtagCalls).some((event) => event.name === 'purchase'), false);
   });
 
-  it('records a persisted request without an approved amount and does not send an Ads conversion', () => {
-    const h = loadClient({ hostname: 'cardetail1.com' });
+  it('records a persisted request with essential identity when Analytics is denied', () => {
+    const h = loadClient({ hostname: 'cardetail1.com', analytics: false });
     h.window.Cardetail1CheckoutAnalytics.onBookingSubmitted({
       ok: true,
       bookingCreated: true,
@@ -409,6 +410,9 @@ describe('booking request is not a sale', () => {
     const submitted = eventBodies(h.fetchCalls).filter((body) => body.event === 'booking_submitted');
     assert.equal(submitted.length, 1);
     assert.equal(submitted[0].properties.estimated_value, undefined);
+    assert.match(submitted[0].properties.anonymous_session_id, /^sess_ess_/);
+    assert.equal(submitted[0].properties.booking_session_id, undefined);
+    assert.equal(h.window.sessionStorage.getItem('cd1_chk_session'), null);
     assert.equal(gtagEvents(h.gtagCalls).some((event) => event.name === 'conversion' && event.params.transaction_id === 'CD1-NOAMT'), false);
   });
 });

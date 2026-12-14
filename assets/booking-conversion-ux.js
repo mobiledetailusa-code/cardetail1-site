@@ -102,7 +102,7 @@
     const msgEl = document.getElementById('f-schedule-msg');
     if (!msgEl || !msgEl.parentNode) return;
     let box = document.getElementById('bk-availability-status');
-    if (!availabilityUnavailable()) {
+    if (!availabilityUnavailable() && !selectionFailure) {
       if (box) box.remove();
       return;
     }
@@ -116,7 +116,7 @@
     box.textContent = '';
     const text = document.createElement('p');
     text.style.margin = '0 0 8px';
-    text.textContent = availabilityUnavailableMessage();
+    text.textContent = selectionFailure || availabilityUnavailableMessage();
     const actions = document.createElement('div');
     actions.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap';
     const retry = document.createElement('button');
@@ -127,7 +127,9 @@
     retry.addEventListener('click', async () => {
       retry.disabled = true;
       retry.textContent = 'Checking…';
-      await reloadAvailability();
+      if (availabilityUnavailable()) await reloadAvailability();
+      await reconcileSelection();
+      renderAvailabilityStatus();
     });
     const call = document.createElement('a');
     call.href = 'tel:+15513893986';
@@ -147,10 +149,10 @@
   async function reloadAvailability() {
     if (!window.BkAvailability || typeof window.BkAvailability.load !== 'function') return;
     await window.BkAvailability.load();
-    afterAvailabilityLoad();
+    afterAvailabilityLoad({ verify: false });
   }
 
-  function afterAvailabilityLoad() {
+  function afterAvailabilityLoad({ verify = true } = {}) {
     renderAvailabilityStatus();
     try {
       const dateEl = document.getElementById('f-date');
@@ -168,6 +170,7 @@
       }
     } catch (_) { /* */ }
     refreshArrivalWindowsForDates();
+    if (verify && document.getElementById('f-date')?.value) reconcileSelection();
   }
 
   function eligibleSlotsForWindow(windowVal, allowed) {
@@ -302,7 +305,8 @@
   }
 
   function validateDetailsFields() {
-    const required = ['f-first', 'f-last', 'f-phone', 'f-email', 'f-addr', 'f-date', 'f-arrival-window'];
+    const required = ['f-first', 'f-last', 'f-phone', 'f-email', 'f-addr', 'f-date'];
+    if (primaryArrival?.mode() === 'specific') required.push('f-arrival-window');
     const invalid = [];
     required.forEach((fieldId) => {
       const field = document.getElementById(fieldId);
@@ -415,15 +419,6 @@
     css.textContent = cssText;
   }
 
-  function resolveOperational(iso, windowVal) {
-    const slotsFn = typeof window.bkSlotsFor === 'function' ? window.bkSlotsFor : null;
-    const allowed = slotsFn ? slotsFn(iso) : [];
-    if (!allowed.length) return { ok: false };
-    const eligible = eligibleSlotsForWindow(windowVal, allowed);
-    if (!eligible.length) return { ok: false };
-    return { ok: true, preferredTime: eligible[0], eligible };
-  }
-
   function slotsForIso(iso) {
     const slotsFn = typeof window.bkSlotsFor === 'function' ? window.bkSlotsFor : null;
     return iso && slotsFn ? (slotsFn(iso) || []) : [];
@@ -520,7 +515,7 @@
     if (userMessage) return userMessage;
     if (error === 'availability_unavailable') return availabilityUnavailableMessage();
     if (error === 'booking_verification_unavailable') {
-      return 'We could not check which times are still open right now. Please try again in a minute, or call or text (551) 389-3986 and we will book you directly.';
+      return 'We could not check which times are still open right now. Please try again in a minute, or call or text (551) 389-3986 for help with your request.';
     }
     if (error === 'ceramic_duration_exceeds_day') return DURATION_MSG;
     if (error === 'booking_slot_unavailable') return SLOT_TAKEN_MSG;
@@ -557,6 +552,7 @@
     const closedMsg = document.getElementById(cfg.closedMsgId);
     const errorEl = document.getElementById(cfg.errorId);
     const dateEl = document.getElementById(cfg.dateId);
+    let automaticAnytime = false;
 
     if (!anytimeRadio || !specificRadio || !selectEl || !hiddenEl) return null;
 
@@ -628,8 +624,15 @@
 
       if (closed) {
         const closedMode = mode();
+        if (availabilityUnavailable()) {
+          updateDisclosure();
+          return { closed: true, cleared: false, preserved: true };
+        }
         if (prevSpecific) selectEl.value = '';
-        if (closedMode === 'anytime') anytimeRadio.checked = false;
+        if (closedMode === 'anytime') {
+          anytimeRadio.checked = false;
+          automaticAnytime = false;
+        }
         setMsg(compatMsg, false);
         setMsg(closedMsg, closedMode === 'specific', CLOSED_MSG);
         if (closedMode === 'specific' || closedMode === 'anytime') setHidden('', !!options.emit);
@@ -638,17 +641,6 @@
       }
 
       setMsg(closedMsg, false);
-
-      if (!mode() && cfg.preselectAnytime) {
-        const anytimeOk = fittingSlotsForWindow('anytime', allowed, iso, scheduleDemand()).length > 0;
-        if (anytimeOk) {
-          anytimeRadio.checked = true;
-          specificRadio.checked = false;
-          selectEl.value = '';
-          setHidden('anytime', !!options.emit);
-          clearError();
-        }
-      }
 
       if (mode() === 'specific') {
         if (prevSpecific && !keep) {
@@ -682,6 +674,7 @@
 
     function applyMode(nextMode, opts) {
       const options = opts || {};
+      automaticAnytime = options.automatic === true;
       if (nextMode === 'anytime') {
         anytimeRadio.checked = true;
         specificRadio.checked = false;
@@ -710,7 +703,7 @@
         setMsg(closedMsg, false);
       }
       updateDisclosure();
-      if (typeof cfg.onChange === 'function') cfg.onChange();
+      if (options.verify !== false && typeof cfg.onChange === 'function') cfg.onChange();
     }
 
     function setValue(windowVal, opts) {
@@ -725,6 +718,7 @@
         return;
       }
       if (!isKnownWindow(windowVal) || windowVal === 'anytime') return;
+      automaticAnytime = false;
       anytimeRadio.checked = false;
       specificRadio.checked = true;
       refreshSelectOptions({ emit: false });
@@ -739,11 +733,11 @@
         setMsg(compatMsg, true, COMPAT_MSG);
       }
       updateDisclosure();
-      if (typeof cfg.onChange === 'function') cfg.onChange();
+      if (options.verify !== false && typeof cfg.onChange === 'function') cfg.onChange();
     }
 
     function clear() {
-      applyMode('', { emit: false });
+      applyMode('', { emit: false, verify: false });
       clearError();
       setMsg(compatMsg, false);
       setMsg(closedMsg, false);
@@ -782,12 +776,10 @@
       }
     });
 
-    // Initial: nothing selected
-    anytimeRadio.checked = false;
-    specificRadio.checked = false;
-    selectEl.value = '';
-    hiddenEl.value = '';
-    updateDisclosure();
+    // Restore a saved preference as input only; it carries no verified slot.
+    const saved = hiddenEl.value;
+    if (isKnownWindow(saved)) setValue(saved, { emit: false, verify: false });
+    else applyMode('', { emit: false, verify: false });
 
     return {
       mode,
@@ -796,6 +788,10 @@
       clear,
       showError,
       clearError,
+      selectDefault: () => applyMode('anytime', { automatic: true, verify: false }),
+      clearDefault: () => {
+        if (automaticAnytime) applyMode('', { emit: false, verify: false });
+      },
       getValue: () => hiddenEl.value || '',
       root: rootEl,
     };
@@ -804,114 +800,97 @@
   let primaryArrival = null;
   let altArrival = null;
 
-  function syncOperationalSlot(opts) {
-    const dateEl = document.getElementById('f-date');
-    const timeEl = document.getElementById('f-time');
-    const winEl = document.getElementById('f-arrival-window');
-    if (!dateEl || !timeEl) return;
-    const iso = dateEl.value;
-    const win = winEl?.value || '';
-    if (!iso || !win) {
-      timeEl.value = '';
-      maybeShowLateSlotNotice('', '');
-      return;
-    }
-    const r = resolveOperational(iso, win);
-    if (!r.ok) {
-      timeEl.value = '';
-      maybeShowLateSlotNotice(iso, '');
-      return;
-    }
-    const allowed = slotsForIso(iso);
+  let reconcileToken = 0;
+  let verifiedSelection = null;
+  let selectionFailure = '';
+  const MAX_SELECTION_REQUEST_MS = 15000;
+
+  function selectionContext() {
+    const date = document.getElementById('f-date')?.value || '';
+    const windowVal = primaryArrival?.getValue() || (!primaryArrival?.mode() ? 'anytime' : '');
+    const allowed = slotsForIso(date);
     const demand = scheduleDemand();
-    const fitting = (r.eligible || []).filter((slot) => slotFitsDuration(iso, slot, allowed, demand));
-    const preferred = opts && opts.preferredTime;
-    if (!preferred && lastSelection && lastSelection.available === false && lastSelection.date === iso && lastSelection.window === win) {
-      timeEl.value = '';
-      maybeShowLateSlotNotice(iso, '');
-      return;
-    }
-    const choice = preferred && fitting.includes(preferred) ? preferred : fitting[0];
-    if (!choice) {
-      timeEl.value = '';
-      maybeShowLateSlotNotice(iso, '');
-      return;
-    }
-    if (timeEl.tagName === 'SELECT') {
-      let opt = [...timeEl.options].find((o) => o.value === choice);
-      if (!opt) {
-        opt = document.createElement('option');
-        opt.value = choice;
-        opt.textContent = choice;
-        opt.dataset.slot = '1';
-        timeEl.appendChild(opt);
-      }
-      timeEl.value = choice;
-    } else {
-      timeEl.value = choice;
-    }
-    maybeShowLateSlotNotice(iso, choice);
+    const slots = fittingSlotsForWindow(windowVal, allowed, date, demand);
+    if (!arrivalDateIsUsable(date, allowed) || !slots.length) return null;
+    return { date, windowVal, demand, slots, key: JSON.stringify([date, windowVal, demand]) };
   }
 
-  let reconcileToken = 0;
-  let lastSelection = null;
+  function syncOperationalSlot() {
+    const timeEl = document.getElementById('f-time');
+    if (!timeEl) return;
+    const expected = selectionContext();
+    const choice = expected && verifiedSelection?.key === expected.key &&
+      expected.slots.includes(verifiedSelection.time) ? verifiedSelection.time : '';
+    // Calendar choices and nearby suggestions are never a substitute for live selection.
+    if (choice && timeEl.tagName === 'SELECT' && ![...timeEl.options].some((opt) => opt.value === choice)) {
+      const opt = document.createElement('option');
+      opt.value = choice;
+      opt.textContent = choice;
+      opt.dataset.slot = '1';
+      timeEl.appendChild(opt);
+    }
+    timeEl.value = choice;
+  }
 
   async function reconcileSelection() {
     const token = ++reconcileToken;
-    const dateEl = document.getElementById('f-date');
-    const winEl = document.getElementById('f-arrival-window');
-    const iso = dateEl?.value || '';
-    const win = winEl?.value || '';
-    if (!iso || !win || !window.BkAvailability || typeof window.BkAvailability.selection !== 'function') {
-      lastSelection = null;
-      return { ok: true, skipped: true };
-    }
-    const data = await window.BkAvailability.selection(iso, win, scheduleDemand());
-    if (token !== reconcileToken) return { ok: true, stale: true };
-    if (data && (data.error === 'availability_unavailable' || data.error === 'booking_verification_unavailable')) {
-      // Fail closed: the server could not read the schedule, so the customer
-      // cannot continue on a date nobody confirmed.
-      const message = messageForScheduleError(data.error, data.userMessage);
-      lastSelection = { date: iso, window: win, available: false, message };
-      const timeEl = document.getElementById('f-time');
-      if (timeEl) timeEl.value = '';
-      if (typeof window.bkShowScheduleMsg === 'function') window.bkShowScheduleMsg(message);
+    const expected = selectionContext();
+    verifiedSelection = null;
+    selectionFailure = '';
+    syncOperationalSlot();
+    if (!expected) {
       renderAvailabilityStatus();
-      return { ok: false, message, error: data.error };
+      return { ok: false, message: availabilityUnavailableMessage() };
     }
-    if (!data || data.ok !== true) {
-      lastSelection = null;
-      return { ok: true, skipped: true };
-    }
-    if (data.available && data.preferredTime) {
-      lastSelection = { date: iso, window: win, available: true };
-      syncOperationalSlot({ preferredTime: data.preferredTime });
+
+    const started = performance.now();
+    let data;
+    try {
+      data = await window.BkAvailability?.selection?.(expected.date, expected.windowVal, expected.demand);
+    } catch (_) { /* handle a failed request like an unavailable response */ }
+    if (token !== reconcileToken) return { ok: false, stale: true };
+
+    const current = selectionContext();
+    const currentChoice = current?.key === expected.key;
+    const fresh = performance.now() - started < MAX_SELECTION_REQUEST_MS;
+    const matchingResponse = data?.preferredDate === expected.date && data?.preferredArrivalWindow === expected.windowVal;
+    if (currentChoice && fresh && matchingResponse && data.ok === true &&
+        data.available === true && current.slots.includes(data.preferredTime)) {
+      verifiedSelection = { key: expected.key, time: data.preferredTime };
+      if (!primaryArrival.mode()) primaryArrival.selectDefault();
+      clearFieldError('f-arrival-window');
+      document.getElementById('bk-slot-recovery')?.classList.remove('open');
+      syncOperationalSlot();
       if (typeof window.bkShowScheduleMsg === 'function') window.bkShowScheduleMsg('');
-      return { ok: true, preferredTime: data.preferredTime };
+      maybeShowLateSlotNotice(current.date, data.preferredTime);
+      renderAvailabilityStatus();
+      return { ok: true };
     }
-    const message = messageForScheduleError(data.error, data.userMessage);
-    lastSelection = { date: iso, window: win, available: false, message };
-    const timeEl = document.getElementById('f-time');
-    if (timeEl) timeEl.value = '';
+
+    primaryArrival?.clearDefault();
+    const unavailable = currentChoice && fresh && data?.ok === true && data.available === false &&
+      (!data.preferredDate || data.preferredDate === expected.date) &&
+      (!data.preferredArrivalWindow || data.preferredArrivalWindow === expected.windowVal);
+    const scheduleDown = currentChoice && fresh && data?.error === 'availability_unavailable';
+    const error = unavailable ? (data.error || 'booking_slot_unavailable')
+      : scheduleDown ? 'availability_unavailable' : 'booking_verification_unavailable';
+    const message = messageForScheduleError(error, unavailable || scheduleDown ? data.userMessage : undefined);
     if (typeof window.bkShowScheduleMsg === 'function') window.bkShowScheduleMsg(message);
-    openRecovery(data.error || 'booking_slot_unavailable');
-    return { ok: false, message, error: data.error };
+    if (unavailable) openRecovery(error, { stayOnStep: true });
+    else selectionFailure = message;
+    renderAvailabilityStatus();
+    return { ok: false, message, error };
   }
 
   /**
-   * Manual date changes and suggestion clicks write the same three fields.
-   * The existing draft id is left in place so a later submit moves that hold
-   * instead of creating a second appointment.
+   * Suggestions preserve the existing draft and still need live verification.
    */
-  function applyScheduleSelection(date, windowVal, time) {
+  function applyScheduleSelection(date, windowVal) {
     const dateEl = document.getElementById('f-date');
     if (dateEl && date) dateEl.value = date;
-    if (typeof window.bkRefreshTimeSlots === 'function') window.bkRefreshTimeSlots();
     refreshArrivalWindowsForDates();
-    setPrimaryArrivalWindow(windowVal);
+    primaryArrival?.setValue(windowVal, { verify: false });
     if (dateEl) dateEl.dispatchEvent(new Event('change', { bubbles: true }));
-    syncOperationalSlot({ preferredTime: time });
-    reconcileSelection();
   }
 
   function businessTodayIso() {
@@ -963,7 +942,6 @@
         closedMsgId: 'f-arrival-closed-msg',
         errorId: 'f-arrival-error',
         dateId: 'f-date',
-        preselectAnytime: true,
         onChange: () => {
           if (typeof window.bkShowScheduleMsg === 'function') window.bkShowScheduleMsg('');
           syncOperationalSlot();
@@ -1194,7 +1172,7 @@
         b.addEventListener('click', () => {
           const slot = b.getAttribute('data-time') || '';
           const windowVal = b.getAttribute('data-window') || SLOT_TO_WINDOW[slot] || 'anytime';
-          applyScheduleSelection(b.getAttribute('data-date'), windowVal, slot);
+          applyScheduleSelection(b.getAttribute('data-date'), windowVal);
           panel.classList.remove('open');
           list.hidden = true;
           if (typeof window.bkShowScheduleMsg === 'function') window.bkShowScheduleMsg('');
@@ -1204,7 +1182,7 @@
     return panel;
   }
 
-  function openRecovery(errorCode) {
+  function openRecovery(errorCode, { stayOnStep = false } = {}) {
     track('selected_slot_unavailable', {
       error_code: errorCode || 'booking_slot_unavailable',
       funnel_step: 'recovery',
@@ -1213,7 +1191,7 @@
     const panel = ensureRecoveryPanel();
     if (panel) panel.classList.add('open');
     try {
-      if (typeof window.bkGoTo === 'function') window.bkGoTo(4);
+      if (!stayOnStep && typeof window.bkGoTo === 'function') window.bkGoTo(4);
     } catch (_) { /* */ }
   }
 
@@ -1302,9 +1280,10 @@
     };
 
     if (document.getElementById('f-arrival-window')) {
-      window.bkValidateScheduleSelection = function () {
+      window.bkValidateScheduleSelection = function ({ beforeLive = false } = {}) {
         const iso = document.getElementById('f-date')?.value || '';
-        const win = document.getElementById('f-arrival-window')?.value || '';
+        const mode = primaryArrival?.mode();
+        const win = primaryArrival?.getValue() || (beforeLive && !mode ? 'anytime' : '');
         if (!iso) return { ok: false, field: 'f-date', message: 'Please select a preferred date.' };
         const p = typeof window.bkIsoParts === 'function' ? window.bkIsoParts(iso) : null;
         if (!p) return { ok: false, field: 'f-date', message: 'Please select a valid date.' };
@@ -1319,35 +1298,26 @@
           return { ok: false, field: 'f-date', message: ADVANCE_UNAVAILABLE_MSG };
         }
         if (!slotsForIso(iso).length) return { ok: false, field: 'f-date', message: DATE_UNAVAILABLE_MSG };
-        const mode = primaryArrival ? primaryArrival.mode() : '';
-        if (!mode) {
-          if (primaryArrival) primaryArrival.showError('Please select a preferred arrival window.');
-          return { ok: false, field: 'f-arrival-window', message: 'Please select a preferred arrival window.' };
+        if (!isKnownWindow(win)) {
+          return { ok: false, field: 'f-arrival-window', message: win
+            ? 'Please select a valid arrival window.' : 'Please select an available arrival window.' };
         }
-        if (mode === 'specific' && !win) {
-          if (primaryArrival) primaryArrival.showError('Please select an available arrival window.');
-          return { ok: false, field: 'f-arrival-window', message: 'Please select an available arrival window.' };
-        }
-        if (!win) return { ok: false, field: 'f-arrival-window', message: 'Please select a preferred arrival window.' };
-        if (!isKnownWindow(win)) return { ok: false, field: 'f-arrival-window', message: 'Please select a valid arrival window.' };
-        if (typeof window.bkRefreshTimeSlots === 'function') window.bkRefreshTimeSlots();
+        syncOperationalSlot();
         const time = document.getElementById('f-time')?.value || '';
-        const allowed = typeof window.bkSlotsFor === 'function' ? window.bkSlotsFor(iso) : [];
+        const allowed = slotsForIso(iso);
         const eligible = eligibleSlotsForWindow(win, allowed);
         const demand = scheduleDemand();
         const usable = fittingSlotsForWindow(win, allowed, iso, demand);
-        if (!usable.length || !time || !usable.includes(time)) {
-          const late = demand.durationMinutes > 120 && eligible.length > 0;
+        if (!usable.length || (!beforeLive && !usable.includes(time))) {
+          const late = demand.durationMinutes > 120 && eligible.length > 0 && !usable.length;
           return {
             ok: false,
             field: 'f-arrival-window',
-            message: late ? DURATION_MSG : 'That arrival window is unavailable on the selected date. Please choose another window.',
+            message: late ? DURATION_MSG : usable.length
+              ? messageForScheduleError('booking_verification_unavailable')
+              : 'That arrival window is unavailable on the selected date. Please choose another window.',
           };
         }
-        if (lastSelection && lastSelection.date === iso && lastSelection.window === win && lastSelection.available === false) {
-          return { ok: false, field: 'f-arrival-window', message: lastSelection.message || SLOT_TAKEN_MSG };
-        }
-        if (primaryArrival) primaryArrival.clearError();
         const hasAlt = !!document.getElementById('f-has-alternate')?.checked;
         if (hasAlt) {
           const altDate = document.getElementById('f-alt-date')?.value || '';
@@ -1390,8 +1360,7 @@
             focusInvalidField(details.firstInvalid);
             return;
           }
-          if (typeof window.bkRefreshTimeSlots === 'function') window.bkRefreshTimeSlots();
-          const sched = window.bkValidateScheduleSelection();
+          const sched = window.bkValidateScheduleSelection({ beforeLive: true });
           if (!sched.ok) {
             const fieldId = sched.field || 'f-date';
             setFieldError(fieldId, sched.message);
@@ -1400,14 +1369,23 @@
             focusInvalidField(fieldId);
             return;
           }
+          const infoPanel = document.getElementById('bs4');
+          const wasActive = infoPanel?.classList.contains('on');
           const live = await reconcileSelection();
-          if (live && live.ok === false) {
-            setFieldError('f-arrival-window', live.message || SLOT_TAKEN_MSG);
-            analyticsValidation('f-arrival-window', live.error || 'invalid_schedule');
-            focusInvalidField('f-arrival-window');
+          if (live.stale || (wasActive && !infoPanel.classList.contains('on'))) return;
+          const detailsNow = validateDetailsFields();
+          if (!detailsNow.ok) {
+            focusInvalidField(detailsNow.firstInvalid);
             return;
           }
-          if (typeof window.bkShowScheduleMsg === 'function') window.bkShowScheduleMsg('');
+          const verified = live.ok ? window.bkValidateScheduleSelection() : live;
+          if (!verified.ok) {
+            const fieldId = verified.field || 'f-arrival-window';
+            setFieldError(fieldId, verified.message);
+            analyticsValidation(fieldId, verified.error || 'invalid_schedule');
+            focusInvalidField(fieldId);
+            return;
+          }
           if (window.CD1BookingAnalyticsV2 && typeof window.CD1BookingAnalyticsV2.trackContactSubmitted === 'function') {
             window.CD1BookingAnalyticsV2.trackContactSubmitted();
           }
@@ -1421,6 +1399,7 @@
       if (dateEl && !dateEl.dataset.bkCompactBound) {
         dateEl.dataset.bkCompactBound = '1';
         dateEl.addEventListener('change', () => {
+          primaryArrival?.clearDefault();
           if (typeof window.bkRefreshTimeSlots === 'function') window.bkRefreshTimeSlots();
           refreshArrivalWindowsForDates();
           reconcileSelection();

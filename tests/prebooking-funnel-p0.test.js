@@ -149,6 +149,29 @@ describe('P0-3 resume', () => {
     assert.equal(P.highestSafeStep(empty, 5, false), 1);
   });
 
+  it('resuming a complete booking retains the saved window and requires live verification on Info', () => {
+    const reached = [];
+    const restored = [];
+    const ctx = loadProgress({
+      location: { search: '?resume=1&step=5', pathname: '/' },
+      BkConversion: { setPrimaryArrivalWindow: (value) => restored.push(value) },
+      bkGoTo: (step) => reached.push(step),
+    });
+    const P = ctx.CD1BookingProgress;
+    ctx.localStorage.setItem(P.KEY, JSON.stringify({
+      v: 1, savedAt: Date.now(), step: 5,
+      ST: { cat: 'cars', pkgId: 'full', tierKey: 'compact', vehicleLabel: 'Example Compact' },
+      fields: {
+        'f-first': 'Example', 'f-last': 'Customer', 'f-email': 'booking@example.com',
+        'f-phone': '2015550101', 'f-date': '2026-07-06', 'f-addr': '1 Example Street',
+        'f-arrival-window': '08:00-11:00',
+      },
+    }));
+    assert.equal(P.resumeFromQuery().step, 4);
+    assert.deepEqual(reached, [4]);
+    assert.deepEqual(restored, ['08:00-11:00']);
+  });
+
   it('resumeFromQuery opens booking and does not land on success step 6', () => {
     let opened = null;
     let gone = null;

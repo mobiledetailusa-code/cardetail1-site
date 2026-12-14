@@ -21,6 +21,12 @@
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   }
 
+  function analyticsAllowed() {
+    try {
+      return global.Cardetail1Consent && global.Cardetail1Consent.getConsent().analytics === true;
+    } catch (e) { return false; }
+  }
+
   function readState() {
     try {
       var parsed = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
@@ -36,6 +42,10 @@
 
   var memoryState = null;
   function bookingState() {
+    if (!analyticsAllowed()) {
+      resetSession();
+      return null;
+    }
     var st = global.ST || {};
     if (memoryState && st._bookingAnalyticsSessionId === memoryState.id) return memoryState;
     var saved = readState();
@@ -62,20 +72,19 @@
 
   function completeSession() {
     var state = bookingState();
+    if (!state) return;
     state.completed = true;
     writeState(state);
   }
 
-  function eventProps(props) {
-    var state = bookingState();
-    return Object.assign({
+  function track(event, props, state) {
+    if (!global.Cardetail1Revenue) return;
+    state = state || bookingState();
+    if (!state) return;
+    return global.Cardetail1Revenue.track(event, Object.assign({
       booking_session_id: state.id,
       event_definition_version: EVENT_DEFINITION_VERSION,
-    }, props || {});
-  }
-
-  function track(event, props) {
-    if (global.Cardetail1Revenue) global.Cardetail1Revenue.track(event, eventProps(props));
+    }, props || {}));
   }
 
   function vehicleCountBand() {
@@ -93,14 +102,15 @@
     var stage = STAGE_BY_STEP[Number(step)] || '';
     if (!stage) return;
     var state = bookingState();
-    if (state.seenStages.indexOf(stage) !== -1) return;
-    state.seenStages.push(stage);
-    writeState(state);
-    track('booking_stage_viewed', {
+    if (!state || state.seenStages.indexOf(stage) !== -1) return;
+    if (track('booking_stage_viewed', {
       booking_step: Number(step),
       booking_stage: stage,
       category: global.ST && global.ST.cat,
-    });
+    }, state)) {
+      state.seenStages.push(stage);
+      writeState(state);
+    }
   }
 
   function trackVehicleSelected() {
@@ -138,12 +148,13 @@
     if (typeof global.openBooking !== 'function' || global.openBooking._revopsHooked) return;
     var orig = global.openBooking;
     global.openBooking = function (cat) {
-      var state = bookingState();
       var result = orig.apply(this, arguments);
-      if (cat !== 'fleet' && !state.bookingStarted) {
+      var state = cat !== 'fleet' && bookingState();
+      if (state && !state.bookingStarted && track('booking_started', {
+        category: cat || (global.ST && global.ST.cat) || 'general',
+      }, state)) {
         state.bookingStarted = true;
         writeState(state);
-        track('booking_started', { category: cat || (global.ST && global.ST.cat) || 'general' });
       }
       return result;
     };
@@ -193,12 +204,25 @@
     }
   }
 
+  function clearWithoutConsent() {
+    if (!analyticsAllowed()) resetSession();
+  }
+
+  clearWithoutConsent();
+  document.addEventListener('cd1:consent-changed', clearWithoutConsent);
+  if (typeof global.addEventListener === 'function') {
+    global.addEventListener('storage', clearWithoutConsent);
+    global.addEventListener('pageshow', clearWithoutConsent);
+  }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 
   global.CD1BookingAnalyticsV2 = {
     EVENT_DEFINITION_VERSION: EVENT_DEFINITION_VERSION,
-    getSessionId: function () { return bookingState().id; },
+    getSessionId: function () {
+      var state = bookingState();
+      return state ? state.id : undefined;
+    },
     trackStageViewed: trackStageViewed,
     trackVehicleSelected: trackVehicleSelected,
     trackContactSubmitted: trackContactSubmitted,

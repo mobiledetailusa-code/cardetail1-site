@@ -2,8 +2,6 @@
 (function (global) {
   'use strict';
 
-  var SESSION_KEY = 'cd1_chk_session';
-  var OPENED_KEY = 'cd1_chk_opened';
   var EVENT_DEFINITION_VERSION = 'booking-funnel-v2-2026-12-13';
   var STEP_LABELS = ['Category', 'Package', 'Vehicle', 'Info', 'Review & Submit', 'Request Sent'];
   var VALIDATION_FIELDS = {
@@ -27,17 +25,11 @@
   };
   var SUBMITTED_KEY = 'cd1_chk_submitted_refs';
 
-  function sessionId() {
-    try {
-      var s = sessionStorage.getItem(SESSION_KEY);
-      if (s) return s;
-      s = 'chk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-      sessionStorage.setItem(SESSION_KEY, s);
-      return s;
-    } catch (e) {
-      return 'chk_fallback';
-    }
-  }
+  // The revenue client owns session identity, including essential event delivery.
+  try {
+    sessionStorage.removeItem('cd1_chk_session');
+    sessionStorage.removeItem('cd1_chk_opened');
+  } catch (e) { /* storage may be unavailable */ }
 
   function deviceType() {
     var w = global.innerWidth || 1024;
@@ -49,7 +41,6 @@
   function baseProps(extra) {
     var st = global.ST || {};
     var out = {
-      anonymous_session_id: sessionId(),
       booking_session_id: bookingSessionId(),
       event_definition_version: EVENT_DEFINITION_VERSION,
       device_type: deviceType(),
@@ -69,8 +60,8 @@
       if (global.CD1BookingAnalyticsV2 && typeof global.CD1BookingAnalyticsV2.getSessionId === 'function') {
         return global.CD1BookingAnalyticsV2.getSessionId();
       }
-    } catch (e) { /* fall back to checkout session */ }
-    return sessionId();
+    } catch (e) { /* optional analytics context */ }
+    return undefined;
   }
 
   function vehicleBand() {
@@ -138,18 +129,6 @@
     } catch (e) {
       return null;
     }
-  }
-
-  function onCheckoutOpened(cat) {
-    try {
-      if (sessionStorage.getItem(OPENED_KEY)) return;
-      sessionStorage.setItem(OPENED_KEY, '1');
-    } catch (e) { /* ignore */ }
-    emit('checkout_opened', {
-      category: cat || null,
-      estimated_value: estimatedValue(),
-      currency: 'USD',
-    });
   }
 
   function onStepViewed(step) {
@@ -296,25 +275,13 @@
     global.bkGoTo._chkAnalytics = true;
   }
 
-  function hookOpenBooking() {
-    if (typeof global.openBooking !== 'function' || global.openBooking._chkAnalytics) return;
-    var orig = global.openBooking;
-    global.openBooking = function (cat) {
-      orig(cat);
-      if (cat !== 'fleet') onCheckoutOpened(cat);
-    };
-    global.openBooking._chkAnalytics = true;
-  }
-
   function init() {
     hookBkGoTo();
-    hookOpenBooking();
     if (!global.bkGoTo) setTimeout(init, 400);
   }
 
   global.Cardetail1CheckoutAnalytics = {
     emit: emit,
-    onCheckoutOpened: onCheckoutOpened,
     onStepViewed: onStepViewed,
     onStepCompleted: onStepCompleted,
     onStepBack: onStepBack,

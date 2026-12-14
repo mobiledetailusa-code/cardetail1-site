@@ -388,9 +388,14 @@
 
   function onsitePreferenceOptional(st) {
     var ST = st || getST();
-    var vehicles = Array.isArray(ST.vehicles) ? ST.vehicles : [];
-    var category = String(ST.cat || (vehicles[0] && vehicles[0].cat) || '').trim().toLowerCase();
-    return !customerPaymentsOpen && category === 'cars';
+    var ceramic = root.CD1CeramicBooking;
+    if (customerPaymentsOpen || !ceramic || typeof ceramic.isCeramicPackage !== 'function') return false;
+    var vehicles = Array.isArray(ST.vehicles) && ST.vehicles.length ? ST.vehicles : [ST];
+    return vehicles.every(function (vehicle) {
+      var category = String(vehicle && vehicle.cat || '').trim().toLowerCase();
+      var packageId = String(vehicle && (vehicle.pkgId || vehicle.packageId) || '').trim().toLowerCase();
+      return category === 'cars' && !!packageId && !ceramic.isCeramicPackage(packageId);
+    });
   }
 
   function syncPaymentRequirement() {

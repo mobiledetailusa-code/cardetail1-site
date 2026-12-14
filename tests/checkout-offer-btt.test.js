@@ -204,10 +204,10 @@ describe('checkout analytics', () => {
     assert.doesNotMatch(js, /booking_submitted[\s\S]*purchase/);
   });
 
-  it('uses anonymous_session_id not booking id', () => {
+  it('delegates anonymous identity to the revenue client', () => {
     const js = read('assets/checkout-analytics.js');
-    assert.match(js, /anonymous_session_id/);
-    assert.doesNotMatch(js, /booking_id|bookingId/);
+    assert.match(js, /Cardetail1Revenue\.track\(forward, baseProps/);
+    assert.doesNotMatch(js, /anonymous_session_id|booking_id|bookingId/);
   });
 });
 
