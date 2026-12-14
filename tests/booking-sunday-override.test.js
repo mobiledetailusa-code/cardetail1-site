@@ -152,7 +152,7 @@ test('no booking UI path rejects a date by weekday alone', () => {
   const ux = read('assets/booking-conversion-ux.js');
   assert.doesNotMatch(ux, /p\.day === 0\)/);
   assert.doesNotMatch(ux, /ap\.day === 0\)/);
-  assert.match(ux, /if \(!slotsForIso\(iso\)\.length\) return \{ ok: false, message: DATE_UNAVAILABLE_MSG \}/);
+  assert.match(ux, /if \(!slotsForIso\(iso\)\.length\) return \{ ok: false, field: 'f-date', message: DATE_UNAVAILABLE_MSG \}/);
   for (const page of BOOKING_PAGES) {
     const html = read(page);
     assert.doesNotMatch(html, /if\(p\.day===0\)\{bkShowScheduleMsg/, page);
@@ -370,7 +370,7 @@ if (JSDOM) {
 
   test('stack: weekend matrix under active supervised mode', async () => {
     const s = await mountStack(config());
-    const closed = { ok: false, message: 'Unavailable — please choose another date.' };
+    const closed = { ok: false, field: 'f-date', message: 'Unavailable — please choose another date.' };
     eq(s.choose(D.openSat, 'anytime'), { ok: true });
     eq(s.choose(D.weekday, '14:00-17:00'), { ok: true });
     for (const d of [D.closedSun, D.closedSat, D.plainSun, D.plainSat]) {

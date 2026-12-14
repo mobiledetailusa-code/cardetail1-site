@@ -260,7 +260,8 @@ test('all 13 pages enforce same-day availability UX', () => {
     assert.match(html, /bk-advance-notice/);
     assert.match(html, /Same-day appointments may be available/);
     assert.match(html, /bk-rush-note/);
-    assert.match(html, /Call or Text Us/);
+    assert.match(html, /<a href="tel:\+15513893986">Call us<\/a>/);
+    assert.match(html, /<a href="sms:\+15513893986">Text us<\/a>/);
     assert.match(html, /tel:\+15513893986/);
     assert.match(html, /dateEl\.min=bkEarliestBookable/);
     assert.doesNotMatch(html, /typically 3 days out/);
