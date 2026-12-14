@@ -69,6 +69,7 @@
       'position:fixed', 'inset:0', 'z-index:2000',
       'background:rgba(2,4,10,.72)', 'display:none',
       'align-items:stretch', 'justify-content:stretch',
+      'padding-top:52px', 'box-sizing:border-box',
     ].join(';');
 
     var closeBtn = document.createElement('button');
@@ -76,7 +77,7 @@
     closeBtn.setAttribute('aria-label', 'Close booking');
     closeBtn.textContent = '×';
     closeBtn.style.cssText = [
-      'position:absolute', 'top:10px', 'right:12px', 'z-index:2',
+      'position:absolute', 'top:4px', 'right:8px', 'z-index:2',
       'width:44px', 'height:44px', 'border:0', 'border-radius:999px',
       'background:rgba(18,25,34,.92)', 'color:#ece8e1', 'font:700 22px/1 DM Sans,sans-serif',
       'cursor:pointer',
@@ -86,7 +87,7 @@
     frame = document.createElement('iframe');
     frame.id = 'hub-booking-frame';
     frame.title = 'Cardetail1 booking';
-    frame.style.cssText = 'width:100%;height:100%;border:0;background:#02040a';
+    frame.style.cssText = 'width:100%;height:auto;flex:1 1 auto;min-height:0;border:0;background:#02040a';
     frame.setAttribute('allow', 'payment');
     overlay.appendChild(closeBtn);
     overlay.appendChild(frame);
@@ -260,6 +261,17 @@
     return zip;
   }
 
+  var VALID_CATEGORIES = { cars: 1, trucks: 1, boats: 1, rvs: 1, powersports: 1 };
+  function contextCategory(cat) {
+    var requested = String(cat || '').trim().toLowerCase();
+    if (VALID_CATEGORIES[requested]) return requested;
+    var bodyCategory = String((global.document.body && global.document.body.getAttribute('data-booking-category')) || '').trim().toLowerCase();
+    if (VALID_CATEGORIES[bodyCategory]) return bodyCategory;
+    // Delegated county/state/city hubs are car-detailing surfaces. Specialty
+    // cards pass their category explicitly and therefore win above.
+    return 'cars';
+  }
+
   function buildParams(cat, pkgId) {
     var params = new URLSearchParams();
     params.set('embed', '1');
@@ -292,6 +304,7 @@
       return;
     }
     try {
+      cat = contextCategory(cat);
       var active = document.activeElement;
       if (active && active !== document.body && !(overlay && overlay.contains(active))) opener = active;
       ensureOverlay();
@@ -344,9 +357,14 @@
     el.textContent = BOOKING_FAIL_MSG + ' ';
     var call = document.createElement('a');
     call.href = 'tel:+15513893986';
-    call.textContent = 'Call / Text';
-    call.style.cssText = 'color:#4da3ff;font-weight:600;text-decoration:none';
+    call.textContent = 'Call';
+    call.style.cssText = 'color:#4da3ff;font-weight:600;text-decoration:none;white-space:nowrap';
+    var textLink = document.createElement('a');
+    textLink.href = 'sms:+15513893986';
+    textLink.textContent = 'Text';
+    textLink.style.cssText = 'color:#4da3ff;font-weight:600;text-decoration:none;white-space:nowrap;margin-left:10px';
     el.appendChild(call);
+    el.appendChild(textLink);
     el.hidden = false;
   }
 

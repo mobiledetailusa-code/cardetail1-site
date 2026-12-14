@@ -3,9 +3,10 @@
   'use strict';
 
   var INTENT_POINTS = {
-    service_page_view: 5, package_view: 10, return_visit_7d: 10, zip_check_valid: 15,
-    package_selected: 20, booking_started: 25, contact_captured: 30, vehicle_added: 10,
-    schedule_selected: 20, payment_step_viewed: 35, payment_method_saved: 50, booking_submitted: 100,
+    service_page_view: 5, return_visit_7d: 10, zip_check_valid: 15,
+    package_selected: 20, booking_started: 25, booking_contact_submitted: 30,
+    booking_vehicle_selected: 10, schedule_selected: 20,
+    payment_method_saved: 50, booking_submitted: 100,
   };
 
   function leadTemperature(score) {

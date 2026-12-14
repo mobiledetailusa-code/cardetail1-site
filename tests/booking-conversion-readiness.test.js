@@ -579,7 +579,11 @@ if (JSDOM) {
     assert.equal(doc.getElementById('f-arrival-mode-specific').checked, false);
   });
 
-  async function mountArrivalUx(slotsByDate) {
+  function available(date, windowVal, time) {
+    return { ok: true, available: true, preferredDate: date, preferredArrivalWindow: windowVal, preferredTime: time };
+  }
+
+  async function mountArrivalUx(slotsByDate, selection) {
     const form = extractBs4(read('index.html'));
     const uxSrc = read('assets/booking-conversion-ux.js');
     const dom = new JSDOM(
@@ -604,6 +608,17 @@ if (JSDOM) {
           };
           window.bkHolidays = () => new Set();
           window.bkEarliestBookable = () => '2026-07-04';
+          const slotsForDate = window.bkSlotsFor;
+          window.BkAvailability = {
+            slotsForDate,
+            earliestBookable: window.bkEarliestBookable,
+            load: async () => {},
+            selection: selection || (async (date, windowVal) => {
+              const preferredTime = window.BkConversion.eligibleSlotsForWindow(windowVal, slotsForDate(date))[0];
+              return preferredTime ? available(date, windowVal, preferredTime) : { ok: true, available: false };
+            }),
+          };
+          window.bkContinueFromContact = () => {};
           window.bkShowScheduleMsg = () => {};
           window.alert = () => {};
           window.innerWidth = 1440;
@@ -686,6 +701,160 @@ if (JSDOM) {
     assert.ok(BkConversion.SPECIFIC_WINDOWS.includes('09:00-12:00'));
   });
 
+  test('DOM arrival preference: anytime is preselected only for a valid open date', async () => {
+    const { doc, window } = await mountArrivalUx({
+      '2026-07-06': ['8:00 AM', '10:00 AM'],
+      '2026-07-07': [],
+      '2026-07-03': ['8:00 AM'],
+    });
+    const date = doc.getElementById('f-date');
+    const anytime = doc.getElementById('f-arrival-mode-anytime');
+    const hidden = doc.getElementById('f-arrival-window');
+
+    date.value = '2026-07-06';
+    date.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await settleSelection();
+    assert.equal(anytime.checked, true);
+    assert.equal(hidden.value, 'anytime');
+
+    date.value = '2026-07-07';
+    date.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(anytime.checked, false);
+    assert.equal(hidden.value, '');
+
+    date.value = '2026-07-03';
+    date.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(anytime.checked, false, 'past date must not receive a default');
+    assert.equal(hidden.value, '');
+  });
+
+  function validContact(doc) {
+    const details = {
+      'f-first': 'Example', 'f-last': 'Customer', 'f-phone': '2015550101',
+      'f-email': 'booking@example.com', 'f-addr': '1 Example Street',
+    };
+    Object.entries(details).forEach(([id, value]) => { doc.getElementById(id).value = value; });
+  }
+
+  const settleSelection = () => new Promise((resolve) => setImmediate(resolve));
+
+  test('DOM live availability is required for default and review; retry preserves contact and draft', async () => {
+    const date = '2026-07-06';
+    let response = () => undefined;
+    const { doc, window } = await mountArrivalUx({ [date]: ['8:00 AM', '10:00 AM'] }, () => response());
+    window.ST = { draftRegistered: true, bookingId: 'CD1-KEEP' };
+    window.bkValidateContactPhone = () => ({ ok: true });
+    const steps = [];
+    window.bkGoTo = (step) => steps.push(step);
+    validContact(doc);
+    const preferredDate = doc.getElementById('f-date');
+    preferredDate.value = date;
+    const anytime = doc.getElementById('f-arrival-mode-anytime');
+    const time = doc.getElementById('f-time');
+    const changeDate = () => preferredDate.dispatchEvent(new window.Event('change', { bubbles: true }));
+
+    for (const bad of [
+      () => undefined,
+      () => ({ ok: false }),
+      () => Promise.reject(new Error('network unavailable')),
+      () => ({ ok: true, available: false, error: 'booking_slot_unavailable' }),
+      () => ({ ...available(date, 'anytime', '10:00 AM'), available: 'true' }),
+      () => available('2026-07-08', 'anytime', '10:00 AM'),
+      () => available(date, '08:00-11:00', '10:00 AM'),
+      () => available(date, 'anytime', '3:33 AM'),
+    ]) {
+      response = bad;
+      changeDate();
+      await settleSelection();
+      assert.equal(anytime.checked, false);
+      assert.equal(time.value, '');
+      await window.bkContinueFromContact();
+      assert.equal(time.value, '');
+      assert.deepEqual(steps, []);
+    }
+
+    response = () => available(date, 'anytime', '10:00 AM');
+    doc.getElementById('bk-availability-retry').click();
+    await settleSelection();
+    assert.equal(anytime.checked, true);
+    assert.equal(time.value, '10:00 AM', 'never substitute the first static slot');
+    assert.equal(doc.getElementById('f-email').value, 'booking@example.com');
+    assert.equal(window.ST.bookingId, 'CD1-KEEP');
+    response = () => ({ ok: false });
+    await window.bkContinueFromContact();
+    assert.deepEqual(steps, [], 'review needs a fresh check even after automatic selection');
+    assert.equal(time.value, '');
+    response = () => available(date, 'anytime', '10:00 AM');
+    await window.bkContinueFromContact();
+    assert.deepEqual(steps, [5]);
+    window.close();
+  });
+
+  test('DOM stale live responses cannot replace the current date, cart demand, or advance to review', async () => {
+    const requests = [];
+    const { doc, window } = await mountArrivalUx({}, (date, arrival, demand) => new Promise((resolve) => {
+      requests.push({ date, arrival, demand, reply: () => resolve(available(date, arrival, '10:00 AM')) });
+    }));
+    window.bkValidateContactPhone = () => ({ ok: true });
+    window.ST = { vehicles: [{ cat: 'cars', pkgId: 'full' }] };
+    const steps = [];
+    window.bkGoTo = (step) => steps.push(step);
+    validContact(doc);
+    const date = doc.getElementById('f-date');
+    const changeDate = (value) => {
+      date.value = value;
+      date.dispatchEvent(new window.Event('change', { bubbles: true }));
+    };
+    changeDate('2026-07-06');
+    const first = requests.at(-1);
+    assert.equal(doc.getElementById('f-arrival-mode-anytime').checked, false);
+    changeDate('2026-07-08');
+    requests.at(-1).reply();
+    await settleSelection();
+    first.reply();
+    await settleSelection();
+    assert.equal(doc.getElementById('f-time').value, '10:00 AM');
+    const pending = window.bkContinueFromContact();
+    assert.equal(requests.at(-1).demand.services[0].pkgId, 'full');
+    window.ST.vehicles[0].pkgId = 'premium';
+    requests.at(-1).reply();
+    await pending;
+    assert.deepEqual(steps, []);
+    assert.equal(doc.getElementById('f-time').value, '');
+
+    let now = 0;
+    Object.defineProperty(window.performance, 'now', { value: () => now });
+    const tooLate = window.bkContinueFromContact();
+    now = 15001;
+    requests.at(-1).reply();
+    await tooLate;
+    assert.deepEqual(steps, [], 'an expired response must not authorize review');
+    assert.equal(doc.getElementById('f-time').value, '');
+    window.close();
+  });
+
+  test('DOM details validation renders inline errors and focuses the first invalid field', async () => {
+    const { doc, window, BkConversion } = await mountArrivalUx({});
+    const events = [];
+    window.Cardetail1CheckoutAnalytics = {
+      onValidationError(step, code, field) { events.push({ step, code, field }); },
+    };
+    const result = BkConversion.validateDetailsFields();
+    assert.equal(result.ok, false);
+    assert.equal(result.firstInvalid, 'f-first');
+    BkConversion.focusInvalidField(result.firstInvalid);
+    assert.equal(doc.activeElement, doc.getElementById('f-first'));
+    assert.equal(doc.getElementById('f-first').getAttribute('aria-invalid'), 'true');
+    assert.match(doc.getElementById('f-first-error').textContent, /first name/i);
+    assert.equal(doc.getElementById('f-first-error').hidden, false);
+    assert.ok(events.some((event) => event.field === 'first_name' && event.code === 'required'));
+
+    doc.getElementById('f-first').value = 'Taylor';
+    doc.getElementById('f-first').dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.equal(doc.getElementById('f-first-error').hidden, true);
+    assert.equal(doc.getElementById('f-first').getAttribute('aria-invalid'), 'false');
+  });
+
   test('DOM arrival preference: date change preserves compatible window and clears incompatible', async () => {
     const { doc, window } = await mountArrivalUx({
       '2026-07-06': ['8:00 AM', '10:00 AM', '12:00 PM', '2:00 PM'],
@@ -760,6 +929,7 @@ if (JSDOM) {
     doc.getElementById('f-date').value = '2026-07-06';
     doc.getElementById('f-arrival-mode-anytime').checked = true;
     doc.getElementById('f-arrival-mode-anytime').dispatchEvent(new window.Event('change', { bubbles: true }));
+    await settleSelection();
     window.BkConversion.syncOperationalSlot();
     const primaryTime = doc.getElementById('f-time').value;
     assert.ok(primaryTime);
@@ -780,6 +950,7 @@ if (JSDOM) {
     doc.getElementById('f-date').value = '2026-07-06';
     doc.getElementById('f-arrival-mode-anytime').checked = true;
     doc.getElementById('f-arrival-mode-anytime').dispatchEvent(new window.Event('change', { bubbles: true }));
+    await settleSelection();
     window.BkConversion.syncOperationalSlot();
     const internalTime = doc.getElementById('f-time').value;
     assert.ok(internalTime);
@@ -810,6 +981,7 @@ if (JSDOM) {
 
     doc.getElementById('f-arrival-mode-anytime').checked = true;
     doc.getElementById('f-arrival-mode-anytime').dispatchEvent(new window.Event('change', { bubbles: true }));
+    await settleSelection();
     window.BkConversion.syncOperationalSlot();
     assert.equal(doc.getElementById('f-time').value, '8:00 AM');
 
@@ -820,6 +992,7 @@ if (JSDOM) {
     window.BkConversion.refreshArrivalWindowsForDates();
     select.value = '15:00-18:00';
     select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await settleSelection();
     window.BkConversion.syncOperationalSlot();
     assert.equal(doc.getElementById('f-time').value, '4:00 PM');
 
@@ -869,6 +1042,7 @@ if (JSDOM) {
     assert.ok(!visible.includes('14:00-17:00'));
     select.value = '08:00-11:00';
     select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await settleSelection();
     window.BkConversion.syncOperationalSlot();
     assert.equal(doc.getElementById('f-time').value, '8:00 AM');
     assert.equal(doc.getElementById('f-arrival-window').value, '08:00-11:00');
@@ -905,6 +1079,7 @@ if (JSDOM) {
     assert.equal(buttons[0].getAttribute('data-time'), '8:00 AM');
     assert.equal(buttons[0].getAttribute('data-window'), '08:00-11:00');
     buttons[0].dispatchEvent(new window.Event('click', { bubbles: true }));
+    await settleSelection();
     assert.equal(dateEl.value, '2026-10-01');
     assert.equal(doc.getElementById('f-arrival-window').value, '08:00-11:00');
     assert.equal(doc.getElementById('f-time').value, '8:00 AM');
@@ -923,10 +1098,15 @@ test('conversion funnel events are allowlisted without PII properties', () => {
     'booking_review_reached', 'setup_intent_started',
     'booking_submit_attempted', 'booking_submit_succeeded', 'booking_submit_failed',
     'arrival_window_selected',
+    'booking_stage_viewed', 'booking_vehicle_selected',
+    'booking_contact_submitted', 'booking_validation_failed',
   ]) {
     assert.ok(APPROVED_EVENTS.includes(ev), ev);
   }
-  for (const prop of ['flexibility_mode', 'weekend_selected', 'funnel_step', 'device_type', 'error_code']) {
+  for (const prop of [
+    'flexibility_mode', 'weekend_selected', 'funnel_step', 'device_type', 'error_code',
+    'booking_session_id', 'booking_stage', 'event_definition_version', 'field_name',
+  ]) {
     assert.ok(APPROVED_PROPERTIES.includes(prop), prop);
   }
   assert.ok(!APPROVED_PROPERTIES.includes('email'));

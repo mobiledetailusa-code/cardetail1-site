@@ -2,9 +2,13 @@
 (function (global) {
   'use strict';
 
-  var SESSION_KEY = 'cd1_chk_session';
-  var OPENED_KEY = 'cd1_chk_opened';
-  var STEP_LABELS = ['Service', 'Vehicle & Add-ons', 'Contact & Schedule', 'Secure & Submit'];
+  var EVENT_DEFINITION_VERSION = 'booking-funnel-v2-2026-12-13';
+  var STEP_LABELS = ['Category', 'Package', 'Vehicle', 'Info', 'Review & Submit', 'Request Sent'];
+  var VALIDATION_FIELDS = {
+    first_name: 1, last_name: 1, phone: 1, email: 1, service_address: 1,
+    preferred_date: 1, arrival_window: 1, alternate_date: 1,
+    alternate_arrival_window: 1, package: 1, vehicle: 1,
+  };
 
   var GA4_MAP = {
     checkout_opened: 'begin_checkout',
@@ -16,21 +20,16 @@
   // booking_started from revops-booking-hooks, so it is not sent again.
   var APPROVED_FORWARD = {
     booking_submitted: 'booking_submitted',
+    booking_validation_failed: 'booking_validation_failed',
     payment_info_saved: 'payment_method_saved',
   };
   var SUBMITTED_KEY = 'cd1_chk_submitted_refs';
 
-  function sessionId() {
-    try {
-      var s = sessionStorage.getItem(SESSION_KEY);
-      if (s) return s;
-      s = 'chk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-      sessionStorage.setItem(SESSION_KEY, s);
-      return s;
-    } catch (e) {
-      return 'chk_fallback';
-    }
-  }
+  // The revenue client owns session identity, including essential event delivery.
+  try {
+    sessionStorage.removeItem('cd1_chk_session');
+    sessionStorage.removeItem('cd1_chk_opened');
+  } catch (e) { /* storage may be unavailable */ }
 
   function deviceType() {
     var w = global.innerWidth || 1024;
@@ -42,7 +41,8 @@
   function baseProps(extra) {
     var st = global.ST || {};
     var out = {
-      anonymous_session_id: sessionId(),
+      booking_session_id: bookingSessionId(),
+      event_definition_version: EVENT_DEFINITION_VERSION,
       device_type: deviceType(),
       source_page: global.location.pathname,
       category: st.cat || null,
@@ -53,6 +53,15 @@
       Object.keys(extra).forEach(function (k) { out[k] = extra[k]; });
     }
     return out;
+  }
+
+  function bookingSessionId() {
+    try {
+      if (global.CD1BookingAnalyticsV2 && typeof global.CD1BookingAnalyticsV2.getSessionId === 'function') {
+        return global.CD1BookingAnalyticsV2.getSessionId();
+      }
+    } catch (e) { /* optional analytics context */ }
+    return undefined;
   }
 
   function vehicleBand() {
@@ -122,18 +131,6 @@
     }
   }
 
-  function onCheckoutOpened(cat) {
-    try {
-      if (sessionStorage.getItem(OPENED_KEY)) return;
-      sessionStorage.setItem(OPENED_KEY, '1');
-    } catch (e) { /* ignore */ }
-    emit('checkout_opened', {
-      category: cat || null,
-      estimated_value: estimatedValue(),
-      currency: 'USD',
-    });
-  }
-
   function onStepViewed(step) {
     emit('checkout_step_viewed', {
       checkout_step: step,
@@ -150,8 +147,14 @@
     emit('checkout_step_back', { checkout_step: fromStep, checkout_step_to: toStep });
   }
 
-  function onValidationError(step, code) {
-    emit('checkout_validation_error', { checkout_step: step, error_code: code || 'validation_failed' });
+  function onValidationError(step, code, fieldName) {
+    var safeField = VALIDATION_FIELDS[String(fieldName || '')] ? String(fieldName) : undefined;
+    emit('booking_validation_failed', {
+      booking_step: step,
+      booking_stage: STEP_LABELS[step - 1] ? STEP_LABELS[step - 1].toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, '') : '',
+      error_code: code || 'validation_failed',
+      field_name: safeField,
+    });
   }
 
   function onIdleTrigger(type) {
@@ -228,6 +231,9 @@
       if (approved != null) extra.estimated_value = approved;
       emit('booking_submitted', extra);
       if (global.Cardetail1Revenue) rememberBooking(txId);
+      if (global.CD1BookingAnalyticsV2 && typeof global.CD1BookingAnalyticsV2.completeSession === 'function') {
+        global.CD1BookingAnalyticsV2.completeSession();
+      }
     }
     // Google Ads AW-…/yrOD… — only after finalize persist evidence (not Page view).
     try {
@@ -269,25 +275,13 @@
     global.bkGoTo._chkAnalytics = true;
   }
 
-  function hookOpenBooking() {
-    if (typeof global.openBooking !== 'function' || global.openBooking._chkAnalytics) return;
-    var orig = global.openBooking;
-    global.openBooking = function (cat) {
-      orig(cat);
-      if (cat !== 'fleet') onCheckoutOpened(cat);
-    };
-    global.openBooking._chkAnalytics = true;
-  }
-
   function init() {
     hookBkGoTo();
-    hookOpenBooking();
     if (!global.bkGoTo) setTimeout(init, 400);
   }
 
   global.Cardetail1CheckoutAnalytics = {
     emit: emit,
-    onCheckoutOpened: onCheckoutOpened,
     onStepViewed: onStepViewed,
     onStepCompleted: onStepCompleted,
     onStepBack: onStepBack,

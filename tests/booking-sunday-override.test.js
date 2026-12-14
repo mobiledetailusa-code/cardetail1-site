@@ -18,6 +18,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const availability = require('../netlify/lib/operational-availability');
+const { resolveOperationalSlot } = require('../netlify/lib/arrival-windows');
 
 // jsdom objects come from another realm; compare their JSON shape.
 const eq = (actual, expected, msg) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, msg);
@@ -152,7 +153,7 @@ test('no booking UI path rejects a date by weekday alone', () => {
   const ux = read('assets/booking-conversion-ux.js');
   assert.doesNotMatch(ux, /p\.day === 0\)/);
   assert.doesNotMatch(ux, /ap\.day === 0\)/);
-  assert.match(ux, /if \(!slotsForIso\(iso\)\.length\) return \{ ok: false, message: DATE_UNAVAILABLE_MSG \}/);
+  assert.match(ux, /if \(!slotsForIso\(iso\)\.length\) return \{ ok: false, field: 'f-date', message: DATE_UNAVAILABLE_MSG \}/);
   for (const page of BOOKING_PAGES) {
     const html = read(page);
     assert.doesNotMatch(html, /if\(p\.day===0\)\{bkShowScheduleMsg/, page);
@@ -298,7 +299,16 @@ async function mountStack(cfg, opts = {}) {
               userMessage: 'We could not check which times are still open right now, so no time was suggested. Please try again in a minute, or call or text (551) 389-3986 and we will book you directly.',
             }, 503);
           }
-          if (action === 'selection') return json(opts.selection ? opts.selection(u.searchParams) : { ok: false });
+          if (action === 'selection') {
+            if (opts.selection) return json(opts.selection(u.searchParams));
+            const date = u.searchParams.get('preferredDate');
+            const arrival = u.searchParams.get('preferredArrivalWindow');
+            const slot = resolveOperationalSlot(date, arrival, slotsForDate(date, cfg, NOW));
+            return json({
+              ok: true, available: slot.ok, error: slot.error,
+              preferredDate: date, preferredArrivalWindow: arrival, preferredTime: slot.preferredTime,
+            });
+          }
           if (action === 'nearby') {
             const openings = findNearbyOpenings(u.searchParams.get('fromDate'), cfg, {
               now: NOW, limit: Number(u.searchParams.get('limit')) || 6, occupancy: opts.occupancy || {},
@@ -317,7 +327,7 @@ async function mountStack(cfg, opts = {}) {
     window.CD1CeramicBooking = { appointmentMinutes: () => opts.ceramicMinutes };
   }
   const change = (el) => el.dispatchEvent(new window.Event('change', { bubbles: true }));
-  function choose(date, win) {
+  async function choose(date, win) {
     const dateEl = doc.getElementById('f-date');
     dateEl.value = date;
     change(dateEl);
@@ -335,6 +345,7 @@ async function mountStack(cfg, opts = {}) {
       change(sel);
       if (sel.value !== win) doc.getElementById('f-arrival-window').value = win;
     }
+    await new Promise((resolve) => setImmediate(resolve));
     return window.bkValidateScheduleSelection();
   }
   function setAlternate(date, win) {
@@ -357,38 +368,38 @@ if (JSDOM) {
     const s = await mountStack(config());
     assert.equal(s.window.BkAvailability.loaded, true);
     eq(s.window.bkSlotsFor(D.openSun), WEEKEND);
-    eq(s.choose(D.openSun, 'anytime'), { ok: true });
+    eq(await s.choose(D.openSun, 'anytime'), { ok: true });
     assert.equal(s.doc.getElementById('f-time').value, '8:00 AM');
-    eq(s.choose(D.openSun, '08:00-11:00'), { ok: true });
-    eq(s.choose(D.openSun, '09:00-12:00'), { ok: true });
+    eq(await s.choose(D.openSun, '08:00-11:00'), { ok: true });
+    eq(await s.choose(D.openSun, '09:00-12:00'), { ok: true });
     assert.equal(s.doc.getElementById('f-time').value, '10:00 AM');
-    eq(s.choose(D.openSun, '10:00-13:00'), { ok: true });
-    const late = s.choose(D.openSun, '12:00-15:00');
+    eq(await s.choose(D.openSun, '10:00-13:00'), { ok: true });
+    const late = await s.choose(D.openSun, '12:00-15:00');
     assert.equal(late.ok, false);
     assert.doesNotMatch(late.message, /choose another date/, 'window miss is not a closed date');
   });
 
   test('stack: weekend matrix under active supervised mode', async () => {
     const s = await mountStack(config());
-    const closed = { ok: false, message: 'Unavailable — please choose another date.' };
-    eq(s.choose(D.openSat, 'anytime'), { ok: true });
-    eq(s.choose(D.weekday, '14:00-17:00'), { ok: true });
+    const closed = { ok: false, field: 'f-date', message: 'Unavailable — please choose another date.' };
+    eq(await s.choose(D.openSat, 'anytime'), { ok: true });
+    eq(await s.choose(D.weekday, '14:00-17:00'), { ok: true });
     for (const d of [D.closedSun, D.closedSat, D.plainSun, D.plainSat]) {
-      eq(s.choose(d, 'anytime'), closed, d);
+      eq(await s.choose(d, 'anytime'), closed, d);
       assert.equal(s.doc.getElementById('f-time').value, '', d);
     }
     s.window.bkRefreshTimeSlots();
     assert.equal(s.scheduleMsg(), 'Unavailable — please choose another date.');
-    assert.match(s.choose(D.holiday, 'anytime').message, /Closed for the holiday/);
-    assert.match(s.choose(D.past, 'anytime').message, /today or a later open day/);
+    assert.match((await s.choose(D.holiday, 'anytime')).message, /Closed for the holiday/);
+    assert.match((await s.choose(D.past, 'anytime')).message, /today or a later open day/);
   });
 
   test('stack: legacy mode keeps plain Saturdays open and plain Sundays closed', async () => {
     const s = await mountStack(legacyConfig());
     assert.equal(s.window.BkAvailability.mode(), 'legacy');
-    eq(s.choose(D.openSun, 'anytime'), { ok: true });
-    eq(s.choose(D.plainSat, '08:00-11:00'), { ok: true });
-    assert.equal(s.choose(D.plainSun, 'anytime').ok, false);
+    eq(await s.choose(D.openSun, 'anytime'), { ok: true });
+    eq(await s.choose(D.plainSat, '08:00-11:00'), { ok: true });
+    assert.equal((await s.choose(D.plainSun, 'anytime')).ok, false);
     // Disabled overrides are not published in the public snapshot, so the
     // browser cannot pre-reject a closed Saturday in legacy mode; the server
     // (selection/validate/submit) is the authority that refuses it.
@@ -400,7 +411,7 @@ if (JSDOM) {
 
   test('stack: alternate date follows operational availability', async () => {
     const s = await mountStack(config());
-    s.choose(D.weekday, 'anytime');
+    await s.choose(D.weekday, 'anytime');
     s.setAlternate(D.openSun, 'anytime');
     eq(s.window.bkValidateScheduleSelection(), { ok: true });
     s.setAlternate(D.plainSun, 'anytime');
@@ -408,22 +419,22 @@ if (JSDOM) {
     s.setAlternate(D.closedSat, 'anytime');
     assert.equal(s.window.bkValidateScheduleSelection().message, 'Alternate date is unavailable. Please choose another day.');
     // Opened Sunday as primary with a weekday alternate.
-    s.choose(D.openSun, 'anytime');
+    await s.choose(D.openSun, 'anytime');
     s.setAlternate(D.weekday, 'anytime');
     eq(s.window.bkValidateScheduleSelection(), { ok: true });
   });
 
   test('stack: invalid arrival window is rejected on an opened Sunday', async () => {
     const s = await mountStack(config());
-    s.choose(D.openSun, '08:00-11:00');
+    await s.choose(D.openSun, '08:00-11:00');
     s.doc.getElementById('f-arrival-window').value = '07:00-10:00';
     assert.equal(s.window.bkValidateScheduleSelection().message, 'Please select a valid arrival window.');
   });
 
   test('stack: ceramic coating duration still gates late weekend windows', async () => {
     const s = await mountStack(config(), { ceramicMinutes: 720 });
-    eq(s.choose(D.openSun, '08:00-11:00'), { ok: true });
-    const late = s.choose(D.openSun, '10:00-13:00');
+    eq(await s.choose(D.openSun, '08:00-11:00'), { ok: true });
+    const late = await s.choose(D.openSun, '10:00-13:00');
     assert.equal(late.ok, false);
     assert.match(late.message, /too late for this Ceramic Coating appointment/);
   });
@@ -432,7 +443,7 @@ if (JSDOM) {
     const s = await mountStack(config(), {
       selection: () => ({ ok: true, available: false, error: 'booking_slot_unavailable' }),
     });
-    s.choose(D.openSun, '08:00-11:00');
+    await s.choose(D.openSun, '08:00-11:00');
     await new Promise((r) => setTimeout(r, 20));
     const r = s.window.bkValidateScheduleSelection();
     assert.equal(r.ok, false);
@@ -441,7 +452,7 @@ if (JSDOM) {
 
   test('stack: nearby recovery can land on an opened Sunday and continue', async () => {
     const s = await mountStack(config(), { occupancy: { [`${D.openSat}|8:00 AM`]: 1, [`${D.openSat}|10:00 AM`]: 1 } });
-    s.choose(D.openSat, 'anytime');
+    await s.choose(D.openSat, 'anytime');
     s.doc.getElementById('bk-slot-recovery').classList.add('open');
     s.doc.querySelector('#bk-slot-recovery button[data-act="nearby"]').dispatchEvent(new s.window.Event('click', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 40));
@@ -449,6 +460,7 @@ if (JSDOM) {
     assert.ok(first, 'nearby opening rendered');
     assert.equal(first.getAttribute('data-date'), D.openSun);
     first.dispatchEvent(new s.window.Event('click', { bubbles: true }));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(s.doc.getElementById('f-date').value, D.openSun);
     eq(s.window.bkValidateScheduleSelection(), { ok: true });
   });
@@ -460,7 +472,7 @@ if (JSDOM) {
     assert.equal(s.window.BkAvailability.loaded, false);
     assert.equal(s.window.BkAvailability.status, 'unavailable');
     for (const d of [D.openSun, D.plainSat, D.weekday]) {
-      const r = s.choose(d, 'anytime');
+      const r = await s.choose(d, 'anytime');
       assert.equal(r.ok, false, d);
       assert.match(r.message, /Live scheduling is temporarily unavailable/);
     }
@@ -488,17 +500,17 @@ if (JSDOM) {
       assert.equal(s.window.BkAvailability.status, 'available');
       // Explicit closure: rejected by the browser before any server round-trip.
       eq(s.window.bkSlotsFor(D.closedSat), []);
-      assert.equal(s.choose(D.closedSat, 'anytime').ok, false);
+      assert.equal((await s.choose(D.closedSat, 'anytime')).ok, false);
       // Plain Saturday in legacy mode stays open.
-      eq(s.choose(D.plainSat, 'anytime'), { ok: true });
+      eq(await s.choose(D.plainSat, 'anytime'), { ok: true });
       // Authorized holiday opening beats the page's static holiday list.
       eq(s.window.bkSlotsFor('2026-12-24'), ['8:00 AM', '10:00 AM']);
-      eq(s.choose('2026-12-24', 'anytime'), { ok: true });
+      eq(await s.choose('2026-12-24', 'anytime'), { ok: true });
       // A plain override on Christmas does not open it.
-      const xmas = s.choose(D.holiday, 'anytime');
+      const xmas = await s.choose(D.holiday, 'anytime');
       assert.equal(xmas.ok, false);
       // Alternate date follows the same rules.
-      s.choose(D.weekday, 'anytime');
+      await s.choose(D.weekday, 'anytime');
       s.setAlternate(D.closedSat, 'anytime');
       assert.equal(s.window.bkValidateScheduleSelection().ok, false);
       s.setAlternate('2026-12-24', 'anytime');
@@ -510,7 +522,7 @@ if (JSDOM) {
     const outage = { on: true };
     const s = await mountStack(v2Config(), { outage });
     assert.equal(s.window.BkAvailability.status, 'unavailable');
-    const blocked = s.choose(D.weekday, 'anytime');
+    const blocked = await s.choose(D.weekday, 'anytime');
     assert.equal(blocked.ok, false);
     assert.match(blocked.message, /Live scheduling is temporarily unavailable/);
     const panel = s.doc.getElementById('bk-availability-status');
@@ -523,15 +535,16 @@ if (JSDOM) {
       await new Promise((r) => setTimeout(r, 10));
     }
     assert.equal(s.window.BkAvailability.status, 'available');
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(s.doc.getElementById('bk-availability-status'), null, 'panel removed after recovery');
-    eq(s.choose(D.weekday, 'anytime'), { ok: true });
+    eq(await s.choose(D.weekday, 'anytime'), { ok: true });
   });
 
   test('v2 stack: a server selection reporting unavailable schedule blocks progression', async () => {
     const s = await mountStack(v2Config(), {
       selection: () => ({ ok: false, error: 'availability_unavailable', userMessage: 'Live scheduling is temporarily unavailable.' }),
     });
-    s.choose(D.weekday, 'anytime');
+    await s.choose(D.weekday, 'anytime');
     await new Promise((r) => setTimeout(r, 20));
     assert.match(s.scheduleMsg(), /Live scheduling is temporarily unavailable/);
   });
@@ -546,7 +559,7 @@ if (JSDOM) {
       // The operational calendar itself is still known: the date is offered.
       eq(s.window.bkSlotsFor(D.openSun), WEEKEND);
       // Primary date: the server could not verify the window → blocked.
-      s.choose(D.openSun, '08:00-11:00');
+      await s.choose(D.openSun, '08:00-11:00');
       await new Promise((r) => setTimeout(r, 30));
       assert.match(s.scheduleMsg(), /could not check which times are still open/);
       // Recovery "nearby": message, no suggestion buttons, no "nothing open" claim.
@@ -560,7 +573,7 @@ if (JSDOM) {
       assert.match(list.textContent, /could not check which times are still open/);
       assert.doesNotMatch(list.textContent, /No nearby openings found/);
       // Alternate date keeps calendar validation (structural, no hold).
-      s.choose(D.weekday, 'anytime');
+      await s.choose(D.weekday, 'anytime');
       s.setAlternate(D.closedSun, 'anytime');
       assert.equal(s.window.bkValidateScheduleSelection().ok, false);
     });

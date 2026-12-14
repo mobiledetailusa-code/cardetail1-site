@@ -1,8 +1,8 @@
 'use strict';
 /**
  * Review & Submit outcome copy: the success screen states the persisted
- * outcome the server returned (auto-confirmed vs under review), the review
- * step explains both outcomes before submit, and the commercial promises
+ * outcome the server returned (confirmed vs under review), the review
+ * step accurately explains manual confirmation before submit, and the commercial promises
  * ($0 today, pay after service, approval before extra charges, explicit
  * Terms acceptance) stay on every booking surface.
  *
@@ -123,13 +123,10 @@ describe('success screen states the persisted outcome', () => {
 
 describe('review step copy on every booking surface', () => {
   for (const page of BOOKING_PAGES) {
-    it(`${page} explains both outcomes, $0 today and approval before extra charges`, () => {
+    it(`${page} explains review-first confirmation, $0 today and approval before extra charges`, () => {
       const s5 = step5(read(page));
-      assert.match(s5, /some car requests that fit our schedule can be confirmed right away, and the next screen will say so\./);
-      assert.match(s5, /Others, including ceramic coatings and specialty vehicles, stay under review/);
-      // Smart Auto-Confirmation never confirms ceramic, RV, commercial or non-car
-      // categories, so the review copy must not promise instant confirmation broadly.
-      assert.doesNotMatch(s5, /if your date and arrival window fit our schedule, your appointment can be confirmed/);
+      assert.match(s5, /What happens next: we'll review your request, including location, vehicle, access, schedule, and weather, then contact you to confirm\./);
+      assert.doesNotMatch(s5, /confirm(?:ed)? right away|instant confirmation/i);
       assert.match(s5, /A request is not an appointment until it is confirmed\./);
       assert.doesNotMatch(s5, /This request does not confirm an appointment/);
       assert.match(s5, /<span class="bk-charged-amt">\$0\.00<\/span>/);
@@ -139,15 +136,17 @@ describe('review step copy on every booking surface', () => {
       assert.doesNotMatch(s5, /Submit Booking Request/);
       // Explicit Terms acceptance stays: unchecked by default, enforced on submit.
       assert.match(s5, /<input type="checkbox" id="terms-ok">/);
-      // The payment choice is still required (Ceramic finalize requires it server-side).
-      assert.match(s5, /Preferred payment method <span class="bk-req-mark">\(choose one\)<\/span>/);
+      // Runtime marks this optional only for eligible car requests while customer
+      // payments are closed; other categories still require a real preference.
+      assert.match(s5, /id="bk-pay-pref-title">Preferred payment method<\/div>/);
       assert.match(read(page), /id="ok-status"/);
       assert.match(read(page), /id="ok-badge"/);
     });
   }
 
-  it('submit still enforces Terms and a payment preference before any request', () => {
+  it('submit still enforces Terms and a payment preference when the request is not eligible for omission', () => {
     assert.match(runtimeSrc, /if \(termsOk && !termsOk\.checked\) \{/);
+    assert.match(runtimeSrc, /if \(!isKnownPreference\(ST\.payMethod\) && !onsitePreferenceOptional\(ST\)\) \{/);
     assert.match(runtimeSrc, /code: 'payment_preference_required'/);
   });
 });
