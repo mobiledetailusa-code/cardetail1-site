@@ -1228,6 +1228,11 @@
     }
   }
 
+  function isDelegatedBookingFrame() {
+    return !!global.parent && global.parent !== global
+      && new URLSearchParams(global.location.search).get('embed') === '1';
+  }
+
   function initTagAdapters(consent) {
     var gtmId = global.CD1_GTM_CONTAINER_ID || '';
     var gaId = global.CD1_GA4_MEASUREMENT_ID || '';
@@ -1248,7 +1253,7 @@
         global.gtag('js', new Date());
         global.__cd1GtagBootstrapped = true;
       }
-      global.gtag('config', gaId, { anonymize_ip: true, send_page_view: true });
+      global.gtag('config', gaId, { anonymize_ip: true, send_page_view: !isDelegatedBookingFrame() });
       global.__cd1Ga4Configured = true;
     }
 
@@ -1398,6 +1403,8 @@
 
   function initPageView(pageType) {
     captureAttribution();
+    // The hub already counted the visit. The iframe still emits booking actions.
+    if (isDelegatedBookingFrame()) return;
     var ev = 'page_view';
     if (pageType === 'service') ev = 'service_page_view';
     else if (pageType === 'city') ev = 'city_page_view';
