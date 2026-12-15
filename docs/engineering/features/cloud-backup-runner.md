@@ -109,7 +109,7 @@ Measured inputs (owner PC, 12-11..12-14): Blob ≈ 5.4 MB, PG ≈ 2.7 MB per day
 Controls:
 - The task timeout of **2 h** caps the pathological case below $5.
 - Cloud Run max retries is 0: retries happen inside the run.
-- Budget $5 with alerts at 50/90/100% (A1).
+- Budgets (A1, configured): an alerts-only $5 budget on all services ($1/$3/$5), plus a Cloud Run spend cap of $4.50/month. Spend caps cover only a few services (Cloud Run among them), so Scheduler, Secret Manager, Logging and Artifact Registry are covered by alerts only.
 - Each Scheduler job can be paused at any time.
 
 ## 4. Restore procedures (timed; record each drill in the private recovery report)
@@ -139,6 +139,15 @@ Rules for every step:
 - Owner actions are marked 👤.
 - The agent may only prepare commands. It never sees secret values.
 - The Windows backup keeps running throughout.
+
+**Status (2026-12-14):**
+- **A1–A4 approved and done**, at $0 spend. Resource ids are in the owner-private recovery report only.
+- **A2 deviations:**
+  - The separate private audits drive is still optional and was not created.
+  - The OU overrides go further than planned: no anyone-with-link, no visitors, no manager override, no non-member file access, and content managers cannot share folders. The root OU is unchanged.
+- **A3:** the lifecycle also expires `control/state/` after 35 d. No API token was created yet; it moves to A5/A6.
+- **A4:** both checks are idle ("new") until their first ping, and the e-mail test notification was delivered.
+- **A5–A8 await owner approval.**
 
 | Step | Owner actions | Billing | Permissions granted | Credential dependencies | Rollback |
 |---|---|---|---|---|---|
