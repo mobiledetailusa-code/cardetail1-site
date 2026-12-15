@@ -126,7 +126,7 @@ Remove-Item Env:NETLIFY_AUTH_TOKEN, Env:CD1_BACKUP_PASSPHRASE
 
 ### 6.1a Recurring backup policy (proposed; no new spend)
 
-Off-host successor (prepared, not provisioned): [features/cloud-backup-runner.md](features/cloud-backup-runner.md). The Windows runner below stays operational in parallel.
+Off-host successor (live 2026-12-15; daily 05:30 ET, verify Sunday 08:00 ET): [features/cloud-backup-runner.md](features/cloud-backup-runner.md). The Windows runner below stays operational in parallel.
 | Target | Proposal | How |
 |---|---|---|
 | RPO (Blobs) | 24 h | Daily 03:00 ET run of `scripts/blob-backup-daily.ps1` via Windows Task Scheduler on the owner's PC (setup below). Extra run before every release and rotation window |
