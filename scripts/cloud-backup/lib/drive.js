@@ -3,8 +3,11 @@
 /**
  * Google Drive destination for encrypted backups (owner-accessible recovery copy).
  *
- * Auth: OAuth 2.0 user refresh token for the owner's dedicated Cardetail1 Google account (Google One or
- * Workspace), scope `https://www.googleapis.com/auth/drive.file` ONLY: the runner sees and manages only
+ * Auth, Workspace (selected 2026-12-14): the Cloud Run service account is a member (Content manager) of ONE
+ * Shared Drive (`sharedDriveId`); its access token comes from the metadata server with scope drive.file.
+ * No user token, no key file. Content managers can trash but not permanently delete; Shared Drive trash
+ * keeps items 30 days.
+ * Fallback (Google One accounts only): OAuth 2.0 user refresh token, scope `https://www.googleapis.com/auth/drive.file` ONLY: the runner sees and manages only
  * files it created itself, never the rest of the Drive. On a Workspace account a Shared Drive + service
  * account is possible instead (see docs); a Google One account has no Shared Drives and service accounts
  * have no storage quota, so the user token is the only unattended option there.
@@ -18,7 +21,8 @@
  * downloads and re-hashes every upload. Retention trashes (not hard-deletes) the runner's own files.
  */
 
-const { withHttpRetry, HttpError } = require('./storage');
+const { withHttpRetry, HttpError, metadataToken } = require('./storage');
+const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -46,9 +50,13 @@ function oauthToken({ clientId, clientSecret, refreshToken }, fetchImpl) {
   };
 }
 
-function driveClient({ oauth, folderName = 'Cardetail1 Backups (encrypted)', fetchImpl = fetch, token }) {
-  if (!token && !(oauth && oauth.clientId && oauth.clientSecret && oauth.refreshToken)) throw new Error('Drive OAuth configuration incomplete');
-  const getToken = token || oauthToken(oauth, fetchImpl);
+function driveClient({ oauth, sharedDriveId = null, folderName = 'Cardetail1 Backups (encrypted)', fetchImpl = fetch, token }) {
+  if (sharedDriveId != null && !/^[A-Za-z0-9_-]{10,}$/.test(sharedDriveId)) throw new Error('Shared Drive id invalid');
+  if (!token && !sharedDriveId && !(oauth && oauth.clientId && oauth.clientSecret && oauth.refreshToken)) throw new Error('Drive configuration incomplete (Shared Drive id or OAuth)');
+  const getToken = token || (sharedDriveId ? metadataToken(fetchImpl, SCOPE) : oauthToken(oauth, fetchImpl));
+  // Shared Drive requests must opt in explicitly; listing is restricted to that one drive.
+  const all = sharedDriveId ? '&supportsAllDrives=true' : '';
+  const corpus = sharedDriveId ? `&corpora=drive&driveId=${sharedDriveId}&includeItemsFromAllDrives=true&supportsAllDrives=true` : '&spaces=drive';
   let folderId = null;
 
   async function req(op, url, init = {}) {
@@ -71,7 +79,7 @@ function driveClient({ oauth, folderName = 'Cardetail1 Backups (encrypted)', fet
     const out = [];
     let page = '';
     do {
-      const url = `${API}/files?spaces=drive&pageSize=1000&fields=nextPageToken,files(id,name,appProperties,sha256Checksum,size,createdTime)&q=${encodeURIComponent(query)}${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`;
+      const url = `${API}/files?pageSize=1000${corpus}&fields=nextPageToken,files(id,name,appProperties,sha256Checksum,size,createdTime)&q=${encodeURIComponent(query)}${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`;
       const j = await (await req('drive.list', url)).json();
       out.push(...(j.files || []));
       page = j.nextPageToken || '';
@@ -83,7 +91,7 @@ function driveClient({ oauth, folderName = 'Cardetail1 Backups (encrypted)', fet
     if (folderId) return folderId;
     const found = await files(`mimeType='${FOLDER_MIME}' and name='${q(folderName)}' and trashed=false`);
     if (found.length) { folderId = found.sort((a, b) => a.createdTime.localeCompare(b.createdTime))[0].id; return folderId; }
-    const res = await req('drive.mkdir', `${API}/files?fields=id`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: folderName, mimeType: FOLDER_MIME }) });
+    const res = await req('drive.mkdir', `${API}/files?fields=id${all}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: folderName, mimeType: FOLDER_MIME, ...(sharedDriveId ? { parents: [sharedDriveId] } : {}) }) });
     folderId = (await res.json()).id;
     return folderId;
   }
@@ -104,7 +112,7 @@ function driveClient({ oauth, folderName = 'Cardetail1 Backups (encrypted)', fet
         Buffer.from(`--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\ncontent-type: application/octet-stream\r\n\r\n`),
         buf, Buffer.from(`\r\n--${boundary}--`),
       ]);
-      const res = await req('drive.put', `${UPLOAD}?uploadType=multipart&fields=id,sha256Checksum,size`, { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${boundary}` }, body });
+      const res = await req('drive.put', `${UPLOAD}?uploadType=multipart&fields=id,sha256Checksum,size${all}`, { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${boundary}` }, body });
       const j = await res.json();
       if (sha256 && j.sha256Checksum && j.sha256Checksum !== sha256) throw new Error(`drive server checksum mismatch for ${key}`);
       return { key, bytes: buf.length, generation: j.id };
@@ -112,7 +120,7 @@ function driveClient({ oauth, folderName = 'Cardetail1 Backups (encrypted)', fet
     async get(key) {
       const f = await find(key);
       if (!f) return null;
-      const res = await req('drive.get', `${API}/files/${f.id}?alt=media`);
+      const res = await req('drive.get', `${API}/files/${f.id}?alt=media${all}`);
       return res ? Buffer.from(await res.arrayBuffer()) : null;
     },
     async list(prefix) {
@@ -124,7 +132,7 @@ function driveClient({ oauth, folderName = 'Cardetail1 Backups (encrypted)', fet
       const parent = await folder();
       const cutoff = new Date(now.getTime() - days * 86400000).toISOString();
       const old = await files(`'${parent}' in parents and trashed=false and createdTime < '${cutoff}'`);
-      for (const f of old) await req('drive.trash', `${API}/files/${f.id}?fields=id`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
+      for (const f of old) await req('drive.trash', `${API}/files/${f.id}?fields=id${all}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
       return old.length;
     },
   };

@@ -97,14 +97,14 @@ function config(env) {
   if (!env.CD1_BACKUP_PASSPHRASE) missing.push('CD1_BACKUP_PASSPHRASE');
   if (dests.some((x) => !['drive', 'r2', 'gcs'].includes(x)) || dests.length < 2) missing.push('CD1_BACKUP_DESTINATIONS (two or more of drive,r2,gcs)');
   if ((dests.includes('r2') || control === 'r2') && !env.CD1_R2_CREDENTIALS) missing.push('CD1_R2_CREDENTIALS');
-  if (dests.includes('drive') && !env.CD1_DRIVE_OAUTH) missing.push('CD1_DRIVE_OAUTH');
+  if (dests.includes('drive') && !env.CD1_DRIVE_SHARED_ID && !env.CD1_DRIVE_OAUTH) missing.push('CD1_DRIVE_SHARED_ID (Workspace) or CD1_DRIVE_OAUTH (Google One)');
   if ((dests.includes('gcs') || control === 'gcs') && !env.CD1_GCS_BUCKET) missing.push('CD1_GCS_BUCKET');
   return { missing, dests, control, r2: json('CD1_R2_CREDENTIALS'), drive: json('CD1_DRIVE_OAUTH') };
 }
 
 function defaultDeps(env) {
   const c = config(env);
-  const make = { r2: () => Storage.r2Client(c.r2), drive: () => driveClient({ oauth: c.drive, folderName: env.CD1_DRIVE_FOLDER || undefined }), gcs: () => Storage.gcsClient({ bucket: env.CD1_GCS_BUCKET }) };
+  const make = { r2: () => Storage.r2Client(c.r2), drive: () => driveClient({ oauth: c.drive, sharedDriveId: env.CD1_DRIVE_SHARED_ID || null, folderName: env.CD1_DRIVE_FOLDER || undefined }), gcs: () => Storage.gcsClient({ bucket: env.CD1_GCS_BUCKET }) };
   const built = {};
   const get = (n) => (built[n] = built[n] || make[n]());
   return {

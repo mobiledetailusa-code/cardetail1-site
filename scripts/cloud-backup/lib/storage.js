@@ -140,11 +140,12 @@ function r2Client({ endpoint, bucket, accessKeyId, secretAccessKey, fetchImpl = 
 
 // ---------------------------------------------------------------- GCS (JSON API)
 
-function metadataToken(fetchImpl = fetch) {
+/** Cloud Run service-account access token from the metadata server; `scopes` requests non-default scopes (e.g. Drive). */
+function metadataToken(fetchImpl = fetch, scopes = null) {
   let cached = null;
   return async () => {
     if (cached && cached.exp > Date.now() + 60000) return cached.token;
-    const res = await fetchImpl('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token', { headers: { 'Metadata-Flavor': 'Google' } });
+    const res = await fetchImpl(`http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token${scopes ? `?scopes=${encodeURIComponent(scopes)}` : ''}`, { headers: { 'Metadata-Flavor': 'Google' } });
     if (!res.ok) throw new HttpError('gcs.token', res.status);
     const j = await res.json();
     cached = { token: j.access_token, exp: Date.now() + (j.expires_in || 300) * 1000 };
@@ -202,4 +203,4 @@ function gcsClient({ bucket, fetchImpl = fetch, token = metadataToken(fetchImpl)
   };
 }
 
-module.exports = { sigv4, r2Client, gcsClient, withHttpRetry, HttpError, sha256 };
+module.exports = { metadataToken, sigv4, r2Client, gcsClient, withHttpRetry, HttpError, sha256 };

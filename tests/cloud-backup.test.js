@@ -279,3 +279,17 @@ test('R2 compare-and-swap: If-Match on takeover; a bucket-locked object reports 
 test('configuration: Drive + R2 by default; a single destination is refused', async () => {
   assert.equal(await Runner.main(['backup'], { PATH: process.env.PATH, CD1_BACKUP_PASSPHRASE: 'x'.repeat(24), CD1_BACKUP_DESTINATIONS: 'drive' }), 2);
 });
+
+test('Drive (Workspace): Shared Drive mode uses the Cloud Run identity with drive.file, scopes listing to that drive, opts in on every call', async () => {
+  const calls = [];
+  const replies = [res(200, { access_token: 'sa', expires_in: 3600 }), res(200, { files: [] }), res(200, { id: 'F' }), res(200, { files: [] }), res(200, { id: 'X' })];
+  const drive = driveClient({ sharedDriveId: '0ABCdefGHIjklMNOpq', fetchImpl: async (url, init) => { calls.push({ url, init }); return replies.shift(); } });
+  await drive.put('blob/2026/12/blobs-20261215T050000Z.cd1bak', Buffer.from('x'));
+  assert.match(calls[0].url, /service-accounts\/default\/token\?scopes=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file$/);
+  assert.equal(calls[0].init.headers['Metadata-Flavor'], 'Google');
+  assert.match(calls[1].url, /corpora=drive&driveId=0ABCdefGHIjklMNOpq&includeItemsFromAllDrives=true&supportsAllDrives=true/);
+  assert.equal(JSON.parse(calls[2].init.body).parents[0], '0ABCdefGHIjklMNOpq');
+  for (const c of calls.slice(1)) assert.match(c.url, /supportsAllDrives=true/);
+  assert.equal(calls[4].init.headers.authorization, 'Bearer sa');
+  assert.throws(() => driveClient({ sharedDriveId: 'bad id!' }), /Shared Drive id invalid/);
+});
