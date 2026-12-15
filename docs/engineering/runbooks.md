@@ -125,6 +125,8 @@ Remove-Item Env:NETLIFY_AUTH_TOKEN, Env:CD1_BACKUP_PASSPHRASE
 - Record date, file sha256 and per-store key counts (no data) in `state.md`. Never send the file or passphrase to an agent.
 
 ### 6.1a Recurring backup policy (proposed; no new spend)
+
+Off-host successor (prepared, not provisioned): [features/cloud-backup-runner.md](features/cloud-backup-runner.md). The Windows runner below stays operational in parallel.
 | Target | Proposal | How |
 |---|---|---|
 | RPO (Blobs) | 24 h | Daily 03:00 ET run of `scripts/blob-backup-daily.ps1` via Windows Task Scheduler on the owner's PC (setup below). Extra run before every release and rotation window |

@@ -42,8 +42,8 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | F6 | P1 | Historical ledger lineage | Open | Read-only lineage audit and immutable production vs synthetic classification |
 | F7 | P1 | Credential exposure | Contained, not remediated | Coordinated rotation in an owner window (plan in owner-private storage) |
 | F8 | P2 | Admin session hardening | Open | Detail in owner-private storage |
-| F9 | P1 | Backup independence | Partial | Off-host scheduled execution, external heartbeat, 7 consecutive complete days (streak restarted 2026-12-14) + timed restore |
-| F10 | P2 | Job supervision | Open | Durable heartbeat per job, external alerts, 90-day log retention |
+| F9 | P1 | Backup independence | Partial; cloud runner prepared (not provisioned) | Owner checklist in [features/cloud-backup-runner.md](features/cloud-backup-runner.md) §5, then 7 consecutive complete cloud days + timed restore (§6) |
+| F10 | P2 | Job supervision | Open; backup heartbeat prepared | External heartbeat for backup jobs (cloud runner); Netlify scheduled functions next; 90-day log retention |
 | F11 | P2 | Documentation consistency | Corrected 2026-12-14 (had regressed after #476/#477) | Automated contradiction check in CI (optional) |
 | F12 | P3 | Dependency triage | Open | Lockfile update under freeze with test/bundle rerun |
 
@@ -52,7 +52,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 Mandatory, in order:
 1. Done 2026-12-14: live switch verified paused; #478 released.
 2. Keep the switch paused; Google Ads/MRI evaluation starts only after ≥ 14 days of v2 events.
-3. F9: off-host backup execution with an external heartbeat; complete the 7-day streak and a timed restore.
+3. F9: off-host backup execution with an external heartbeat ([cloud runner](features/cloud-backup-runner.md): Cloud Run Jobs → Google Drive + R2, healthchecks.io; owner authorization pending); complete the 7-day streak and a timed restore.
 4. F7: coordinated rotation.
 5. F2, then F4: dry-runs, activation, authorized backfill.
 6. F5 minimum and F10 before reopening automatic confirmation or CRM writes.

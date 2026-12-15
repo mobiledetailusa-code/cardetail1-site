@@ -84,7 +84,7 @@ function deriveKey(passphrase, salt, kdf = KDF) {
   return crypto.scryptSync(passphrase, salt, 32, { N: kdf.N, r: kdf.r, p: kdf.p, maxmem: 128 * kdf.N * kdf.r * 2 });
 }
 
-const TRANSIENT = /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR|socket hang up|network|timeout|\b(429|5\d\d)\b/i;
+const TRANSIENT = /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR|socket hang up|network|timeout|internal error \(403|\b(429|5\d\d)\b/i;
 function isTransient(err) { return TRANSIENT.test(`${err && err.code || ''} ${err && err.message || err}`) || TRANSIENT.test(String(err && err.cause && (err.cause.code || err.cause.message) || '')); }
 
 /** Bounded retry for transient network failures (4 attempts, 1s/4s/16s backoff). Other errors throw at once. */
