@@ -184,6 +184,14 @@ Rules for every step:
 | **A7b** Optional Drive retention | 👤 Decide on automatic retention. Default: **none**; the owner trashes old files by hand (about 3 GB/year). If yes: `drive-retention` as Content manager, impersonable only by `job-retention`; job `drive-retention` with `CD1_DRIVE_RETENTION_DAYS ≥ 35`, monthly | $0 (third Scheduler job is free) | Content manager on the backup drive only | — | Pause the job; remove `drive-retention` from the drive. Trashed files restore for 30 d |
 | **A8** First run + validation | Run `backup` manually. Confirm: (1) the impersonated `drive.file` token can create, list and download; if not, set `CD1_DRIVE_SCOPE=drive` and re-run; (2) the metadata `?scopes=` path, recorded as works or does not; (3) `drive-writer` trashing a file is **refused**; (4) an R2 delete of a locked object is **refused** (409); (5) identity pin OK; (6) counts match the same day's Windows backup; (7) `verify-remote` OK; (8) heartbeat alert fires when a check is paused; (9) timed restore drill (§4). Record in the private recovery report | $0 | — | All of the above | Pause the schedules; the Windows runner remains the backup |
 
+
+**Status (2026-12-15, after merge):**
+- #480 squash-merged with head-SHA protection: master `7bd7a22b`, tree identical to the tested head, CI 6/6.
+- Netlify builds remain stopped, so no site deploy happened.
+- Image rebuilt from master by the dedicated build identity and pinned by digest on both jobs. Only the image field changed.
+- The previous image (built from the PR head) is kept in the registry for rollback: `gcloud run jobs update <job> --image=<previous digest>`.
+- Supervised run on the master image: `backup --force` COMPLETE in about 45 min; `verify-remote` OK, with both destinations identical.
+- Schedules are enabled: daily 05:30 ET, verify Sunday 08:00 ET.
 ## 6. Migration and exit criteria
 1. Run in parallel: Windows (03:00) and cloud (05:30) both run daily.
 2. F9 is closed when there are 7 consecutive cloud `SUMMARY COMPLETE` days with both destinations verified, one weekly `verify-remote` OK, one timed restore within RTO, and the heartbeat alert proven by pausing a check once.
