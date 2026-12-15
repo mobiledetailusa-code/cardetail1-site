@@ -21,23 +21,46 @@ healthchecks.io: alerts by e-mail when a ping is missing (grace 2 h) or a fail p
 
 | Decision | Choice | Why |
 |---|---|---|
-| Executor | Cloud Run Jobs + Cloud Scheduler | Independent of the owner PC; job timeout covers the ~51 min Blob export; no server to patch |
+| Executor | Cloud Run Jobs + Cloud Scheduler | Independent of the owner PC; 2 h timeout covers the ~51 min Blob export plus retries; no server to patch |
 | Owner-accessible destination | **Existing Cardetail1 Google Workspace Drive (2 TB), dedicated Shared Drive** | Already paid for; the owner can download a backup without any cloud console; no user token to expire |
 | Independent destination | Cloudflare R2 | Different provider and credentials; free tier covers the volume; prefix-scoped bucket lock blocks deletion |
 | Google Cloud Storage | **Not required** | Its two roles move elsewhere: the lease and daily checkpoint use R2 atomic conditional writes (`If-None-Match: *`, `If-Match`); the backups go to Drive. The GCS adapter stays in code (`CD1_BACKUP_DESTINATIONS=…,gcs`, `CD1_CONTROL=gcs`) as a fallback only |
 | Heartbeat | healthchecks.io Hobbyist (free, 20 checks) | External to both clouds: also alerts when the scheduler or the whole project stops |
 
-### Drive authentication: Google Workspace (owner confirmed 2026-12-14)
-- **Access.** A dedicated Shared Drive (for example "Cardetail1 Backups") with the Cloud Run runner service account as its only non-human member, role **Content manager**.
-- **Token.** The runner gets its token from the Cloud Run metadata server with scope `drive.file`. There is no user refresh token, no key file and no domain-wide delegation.
-- **Least privilege.**
-  - The account sees only the one Shared Drive it belongs to, and `drive.file` limits it further to files it created.
-  - Content managers can move items to trash but cannot permanently delete them. Shared Drive trash keeps items for 30 days.
-  - Shared Drive manager rights stay with the owner.
-- **External member setting.** The service account address is outside the Workspace domain, so this one Shared Drive must allow members from outside the organization. The admin setting has to permit that for shared drives; nothing else in the organization changes.
-- **Storage.** Files count against the Workspace pooled storage (the existing 2 TB). No new purchase.
-- **Fallback.** `CD1_DRIVE_OAUTH` together with `scripts/cloud-backup/drive-consent.js` stays only for a Google One account. It is not used here.
-- **UNVERIFIED until A8.** That the metadata server honours the `scopes` parameter for the Drive scope on Cloud Run Jobs. If it does not, the documented alternative is `iam.serviceAccounts.getAccessToken` on itself, which also needs no key file.
+### Drive access: Google Workspace (architecture approved in principle 2026-12-14)
+
+**Roles (verified against Google Workspace help, 2026-12-14).**
+- Contributor can add, edit, list and download files.
+- Contributor **cannot move files to trash or delete them**.
+- Content manager can move files to trash and delete them. This applies to **every** file in the shared drive, not only files that identity created; the `drive.file` scope narrows the token, but membership is the real boundary.
+- Only a Manager can permanently delete items from trash.
+- Backup creation, listing, download and checksum verification need only Contributor.
+
+**Identities.** All are keyless: no JSON keys, no domain-wide delegation.
+
+| Identity | Holds | Cannot |
+|---|---|---|
+| `job` (Cloud Run job identity) | Per-secret `secretAccessor`; `serviceAccountTokenCreator` on `drive-writer` only | Any Drive access of its own |
+| `drive-writer` | **Contributor** on the backup Shared Drive only | Trash, delete, change membership |
+| `drive-retention` (optional, §5 A7b) | Content manager on the backup Shared Drive; impersonable only by the separate `drive-retention` job's identity | Permanent delete (Manager only) |
+| Owner | Manager of the Shared Drive | — |
+
+**How the runner gets a Drive token.**
+- **Primary path:** the documented IAM Credentials `generateAccessToken`. The job identity impersonates `drive-writer` with scope `drive.file`. Set `CD1_DRIVE_WRITER`.
+- The metadata-server `?scopes=` parameter is documented for Compute Engine but **not for Cloud Run**. It is kept only as a secondary path when `CD1_DRIVE_WRITER` is unset, and A8 tests both.
+- **Scope:** `drive.file` by default. If A8 shows that `drive.file` cannot list or read the writer's own files on a Shared Drive, set `CD1_DRIVE_SCOPE=…/auth/drive`. The Contributor role on one dedicated drive stays the boundary either way.
+
+**Isolation.**
+- Use a dedicated Shared Drive, "Cardetail1 Backups", that holds only encrypted backups and manifests.
+- Private audits, recovery reports, financial and business documents go in other drives. Those drives have no external members and stay in the default OU.
+
+**External membership: no global policy change.**
+- Create an empty organizational unit, for example `cd1-backup-external`, and move only the backup Shared Drive into it.
+- Allow members from outside the organization for that OU only.
+- Where the edition supports trust rules, add a rule that allows only the `drive-writer` (and optionally `drive-retention`) service account address.
+- The root OU setting stays as it is.
+
+**Storage.** Backups use the pooled Workspace storage (2 TB). Growth is about 3 GB/year if retention is never run.
 
 ## 2. Backup reliability
 
@@ -56,7 +79,7 @@ healthchecks.io: alerts by e-mail when a ping is missing (grace 2 h) or a fail p
 
 | Destination | Retention | Protection |
 |---|---|---|
-| Drive (Shared Drive) | Runner moves its own files older than 35 days to trash (Shared Drive trash keeps them 30 days) | Runner cannot permanently delete (Content manager); owner is Manager with 2-step verification (§5 A1) |
+| Drive (Shared Drive) | None by the writer (Contributor cannot trash). Optional separate `drive-retention` job (A7b), ≥ 35 d, to trash (kept 30 d) | Writer cannot delete; only the owner (Manager) can purge trash |
 | R2 | Lifecycle deletes after 35 days | Bucket lock on `blob/`, `pg/` and `manifest/` for 30 days: no credential can delete or overwrite a recovery point younger than 30 days. Not on `control/` |
 | Windows PC | 30 days (unchanged) | Local, BitLocker folder |
 
@@ -64,29 +87,30 @@ healthchecks.io: alerts by e-mail when a ping is missing (grace 2 h) or a fail p
 - **RTO target:** 4 h (runbooks §6).
 - `verify-remote` fails when the newest copy is older than 26 h.
 
-## 3. Cost projection (pricing checked 2026-12-14; recheck before §5 A1)
+## 3. Cost projection (re-verified 2026-12-14; recheck at A1)
 
-| Item | Expected use | Free allowance | Monthly cost |
-|---|---|---|---|
-| Cloud Run Job, 1 vCPU / 1 GiB | ~55 min/day ≈ 102k vCPU-s, 102k GiB-s | Free tier applies per billing account; whether Jobs draw from it is **UNVERIFIED** | $0 (with free tier); **$2.05** at list price ($0.000018/vCPU-s, $0.000002/GiB-s) |
-| Cloud Scheduler | 2 jobs | 3 jobs per billing account | $0 |
-| Secret Manager | 6 active versions (no Drive token in Workspace mode), ~220 accesses | 6 versions, 10k accesses | $0 (destroy superseded versions after each rotation) |
-| Artifact Registry | 1 image ≈ 0.25 GB | 0.5 GB | $0 |
-| Google Drive | ≈ 0.3 GB (35 d × 8.1 MB) | Existing 2 TB plan | $0 (no new purchase) |
-| Cloudflare R2 Standard | ≈ 0.3 GB; < 1k writes, < 5k reads | 10 GB, 1M Class A, 10M Class B, free egress | $0 |
-| Internet egress from Cloud Run | ≈ 0.5 GB (R2 upload + verify download) | — | ≤ $0.06 |
-| healthchecks.io Hobbyist | 2 checks | 20 checks | $0 |
-| GCS | not provisioned | — | $0 |
-| **Total** | | | **expected $0–$2.15; worst case ≈ $2.35** |
+Measured inputs (owner PC, 12-11..12-14): Blob ≈ 5.4 MB, PG ≈ 2.7 MB per day; Blob export ≈ 51 min.
 
-- A $5 budget with alerts at 50/90/100% is part of §5 A1.
-- Daily volume measured on the owner PC: Blob ≈ 5.4 MB, PG ≈ 2.7 MB.
+| Item | Normal month | Pathological month (every day 3 attempts, hits the 2 h timeout) | Allowance (verified source) | Cost |
+|---|---|---|---|---|
+| Cloud Run job 1 vCPU / 1 GiB | 31 × 55 min ≈ 102k vCPU-s, 102k GiB-s | 31 × 2 h = 223k vCPU-s, 223k GiB-s | Free tier applies to **jobs**: 240k vCPU-s + 450k GiB-s per billing account (Cloud Run pricing, Jobs section). List price Tier 1: $0.000018/vCPU-s, $0.000002/GiB-s | **$0** both; if the billing account's free tier is used elsewhere: $2.04 normal / $4.46 pathological |
+| verify-remote weekly | ~2 min × 4 | same | in the same free tier | $0 |
+| Cloud Scheduler | 2 jobs (3 with retention) | same | 3 jobs per billing account | $0 |
+| Secret Manager | 6 versions, ~220 accesses | ~250 accesses | 6 versions, 10k accesses | $0. A rotation briefly creates a 7th version ($0.06 prorated); destroy the superseded one |
+| Cloud Logging | < 5 MB | < 20 MB | 50 GiB per project | $0 |
+| Outbound transfer | Drive + R2 uploads ≈ 16 MB/day ≈ 0.5 GiB; read-back is inbound (free) | failed attempts upload nothing; ≈ same | 1 GiB/month free in North America (Cloud Run pricing) | $0 |
+| Artifact Registry | 1 image ≈ 0.25 GB (keep the last 2) | same | 0.5 GB | $0 |
+| Image build | local `docker build` and push, or Cloud Build | — | Cloud Build free minutes **UNVERIFIED**: build locally if not confirmed at A1 | $0 |
+| Google Drive (Workspace) | ≈ 0.25 GB/month added | same | existing 2 TB pool | $0 |
+| Cloudflare R2 | ≈ 0.3 GB stored; ≈ 300 Class A, ≈ 500 Class B | ≈ same | 10 GB, 1M A, 10M B, free egress | $0 |
+| healthchecks.io | 2–3 checks | same | Hobbyist: 20 checks (third-party listings; confirm on sign-up) | $0 |
+| **Total** | | | | **expected $0; at most $2.10 normal or $4.46 pathological if no free tier remains** |
 
-Quotas that matter:
-- Cloud Run task timeout: set to 3 h, which covers the 51 min export plus retries.
-- Drive API: uploads are a handful per day, far below per-user limits.
-- R2 bucket lock: up to 1,000 rules.
-- Secret Manager free tier: 6 versions, so destroy superseded versions after every rotation.
+Controls:
+- The task timeout of **2 h** caps the pathological case below $5.
+- Cloud Run max retries is 0: retries happen inside the run.
+- Budget $5 with alerts at 50/90/100% (A1).
+- Each Scheduler job can be paused at any time.
 
 ## 4. Restore procedures (timed; record each drill in the private recovery report)
 
@@ -108,42 +132,25 @@ Then verify it:
 1. Record the minutes from the start of the download to verified restore counts.
 2. Pass mark: the full PG restore-test plus the Blob drill dry run, in under 4 h.
 
-## 5. Owner authorization checklist (nothing done yet; each line is a separate approval)
+## 5. Owner authorization checklist A1–A8
 
-- **A1 Accounts and billing.**
-  - Create a Google Cloud project for ops.
-  - Link a billing account. This is the billing activation.
-  - Set a $5 budget with e-mail alerts.
-  - Turn on 2-step verification on the Cardetail1 Google account, enforced for the Workspace admin.
-- **A2 Drive account type: Workspace (confirmed 2026-12-14).** In Workspace:
-  - Create the Shared Drive.
-  - Allow external members for that drive only.
-  - After A7, add the runner service account as Content manager.
-  - Enable the Drive API in the ops project.
-- **A3 Cloudflare R2.**
-  - Activate R2. A payment method on file may be required even within the free tier.
-  - Create the bucket with a lifecycle rule (35 d) and a bucket lock (30 d on `blob/`, `pg/`, `manifest/`).
-  - Create an API token with Object Read & Write on that bucket only.
-- **A4 healthchecks.io.**
-  - Create a free account.
-  - Create two checks: `backup` (period 1 d, grace 2 h) and `verify` (period 7 d, grace 6 h), with e-mail alerts.
-- **A5 Dedicated credentials.** Coordinated with the F7 plan, which is private.
-  - A Postgres connection string for the cloud backup. This needs a free slot; the owner picks which slot, and nothing is revoked blindly.
-  - A Netlify PAT for backup only.
-  - The backup passphrase stays the same so there is one restore secret.
-- **A6 Secrets.** The owner enters every value into Secret Manager: the passphrase, the Netlify token, the PG URL, R2 credentials, and two heartbeat URLs. The agent never sees them. The Shared Drive id is a plain job variable (`CD1_DRIVE_SHARED_ID`), not a secret, and it is kept out of this repository.
-- **A7 Deploy.**
-  - Build and push the image from a reviewed master SHA.
-  - Create service accounts:
-    - runner: `secretmanager.secretAccessor` on its 6 secrets only, plus Content manager on the one Shared Drive (A2), and no key files;
-    - scheduler invoker: `run.invoker` on the two jobs only.
-  - Create both jobs with timeout 3 h, max retries 1, parallelism 1, `CD1_PG_EXPECT_SYSID` set to the pinned value (private).
-  - Create the schedules: backup daily 05:30 America/New_York (after the Windows 03:00 run); verify on Sundays at 08:00.
-- **A8 First run.**
-  - Execute once manually.
-  - Compare counts with the Windows backup of the same day.
-  - Run `verify-remote`.
-  - Run a timed restore drill.
+Rules for every step:
+- **Nothing proceeds without a recorded owner approval for that step.** Record it in the owner-private recovery report: date, step and scope.
+- Owner actions are marked 👤.
+- The agent may only prepare commands. It never sees secret values.
+- The Windows backup keeps running throughout.
+
+| Step | Owner actions | Billing | Permissions granted | Credential dependencies | Rollback |
+|---|---|---|---|---|---|
+| **A1** Project + billing | 👤 Create the ops Google Cloud project in the Workspace org. 👤 Link a billing account (**billing activation**). 👤 Budget $5 with 50/90/100% e-mail alerts. 👤 Enforce 2-step verification for the Workspace admin. Enable the Run, Scheduler, Secret Manager, IAM Credentials, Artifact Registry and Drive APIs | Billing account required; free tiers are per billing account | Owner = project Owner; no one else | None | Unlink billing / shut down the project (30-day recovery window) |
+| **A2** Backup Shared Drive + scoped external access | 👤 Create the Shared Drive "Cardetail1 Backups" (owner = Manager). 👤 Create an empty OU `cd1-backup-external`, move only this drive into it, and allow external members **for that OU only**. 👤 Optional trust rule allowing only the writer/retention addresses. 👤 Create a separate private Shared Drive for audits/recovery reports (default OU, no external members) | $0 (Workspace pool) | None to the cloud yet | None | Move the drive back to its original OU; remove the OU exception |
+| **A3** Cloudflare R2 | 👤 Activate R2 (a payment method may be required even at $0). 👤 Create the backup bucket. 👤 Lifecycle: delete after 35 d. 👤 Bucket lock: 30 d on `blob/`, `pg/`, `manifest/` (not `control/`). 👤 API token "Object Read & Write" scoped to **this bucket only** (runner). 👤 Optional read-only token for restores | Payment method may be required; expected $0 | Runner token cannot change lifecycle or lock rules (account-level, owner only) | New R2 token → secret (A6) | Revoke the token; lifecycle removes objects after 35 d. Locked objects cannot be removed early, by design |
+| **A4** healthchecks.io | 👤 Free account. 👤 Checks `backup` (period 1 d, grace 2 h) and `verify` (period 7 d, grace 6 h); optional `retention`. E-mail to the owner | $0 | — | Two ping URLs → secrets (A6) | Delete the checks |
+| **A5** Dedicated credentials (with the F7 plan, which is private) | 👤 Prisma Postgres: create a connection string for the cloud backup only. Needs one free slot: the **owner chooses** which slot to free; nothing is revoked blindly. 👤 Netlify PAT for backup only (Netlify has no read-only PAT: accepted risk; shortest expiry available). Backup passphrase: unchanged | $0 | Read-only use by the runner (export/dump) | F7 order: these are new credentials, created **before** any revocation | Revoke the new string/PAT; the Windows runner keeps its own |
+| **A6** Secrets | 👤 Owner enters the values into Secret Manager: passphrase, Netlify PAT, PG URL, R2 credentials JSON, two heartbeat URLs (6 versions). The Shared Drive id and the writer account address are plain job variables, kept private | $0 (6 free versions) | Job identity: `secretAccessor` per secret | A5, A3, A4 | Disable or destroy the versions |
+| **A7** Identities + jobs | Create service accounts `job`, `drive-writer`, `invoker` (and `job-retention`, `drive-retention` only if A7b is approved). Grants: `job` → `serviceAccountTokenCreator` on `drive-writer` only; `invoker` → `run.invoker` on the jobs only. 👤 Add `drive-writer` to the backup Shared Drive as **Contributor**. Build the image from a reviewed master SHA, push it, and create jobs `backup` and `verify-remote` (1 task, parallelism 1, **timeout 2 h**, max retries 0). Schedules: `backup` 05:30 America/New_York daily, `verify-remote` Sunday 08:00 | $0 expected | As listed; no project-wide roles, no keys | A6 | Pause or delete the Scheduler jobs; remove `drive-writer` from the Shared Drive; delete the jobs |
+| **A7b** Optional Drive retention | 👤 Decide on automatic retention. Default: **none**; the owner trashes old files by hand (about 3 GB/year). If yes: `drive-retention` as Content manager, impersonable only by `job-retention`; job `drive-retention` with `CD1_DRIVE_RETENTION_DAYS ≥ 35`, monthly | $0 (third Scheduler job is free) | Content manager on the backup drive only | — | Pause the job; remove `drive-retention` from the drive. Trashed files restore for 30 d |
+| **A8** First run + validation | Run `backup` manually. Confirm: (1) the impersonated `drive.file` token can create, list and download; if not, set `CD1_DRIVE_SCOPE=drive` and re-run; (2) the metadata `?scopes=` path, recorded as works or does not; (3) `drive-writer` trashing a file is **refused**; (4) an R2 delete of a locked object is **refused** (409); (5) identity pin OK; (6) counts match the same day's Windows backup; (7) `verify-remote` OK; (8) heartbeat alert fires when a check is paused; (9) timed restore drill (§4). Record in the private recovery report | $0 | — | All of the above | Pause the schedules; the Windows runner remains the backup |
 
 ## 6. Migration and exit criteria
 1. Run in parallel: Windows (03:00) and cloud (05:30) both run daily.
@@ -170,6 +177,6 @@ Then verify it:
 | Entry points | `scripts/cloud-backup/runner.js` (`backup`, `verify-remote`), `scripts/cloud-backup/drive-consent.js` (Google One fallback only; unused for Workspace), `scripts/cloud-backup/Dockerfile` |
 | Dependencies | Node 22, PostgreSQL 17 client, `@netlify/blobs`; HTTP only to Netlify, Prisma Postgres, Google OAuth/Drive, R2, healthchecks.io |
 | Data ownership | Writes only backup objects + `manifest/` + `control/` in its own destinations; reads production read-only |
-| Parameters | `CD1_DRIVE_SHARED_ID` (Workspace mode), `CD1_BACKUP_DESTINATIONS` (drive,r2), `CD1_CONTROL` (r2), `CD1_DRIVE_FOLDER`, `CD1_SITE_ID`, retries 3, lease 4 h, max age 26 h, Drive retention 35 d |
+| Parameters | `CD1_DRIVE_SHARED_ID`, `CD1_DRIVE_WRITER` (impersonated writer), `CD1_DRIVE_SCOPE` (drive.file), `CD1_DRIVE_RETENTION` + `CD1_DRIVE_RETENTION_DAYS` (retention job only), `CD1_BACKUP_DESTINATIONS` (drive,r2), `CD1_CONTROL` (r2), `CD1_DRIVE_FOLDER`, `CD1_SITE_ID`, retries 3, lease 4 h, max age 26 h, Drive retention 35 d |
 | Tests | `node --require ./tests/support/test-isolation.cjs --test tests/cloud-backup.test.js tests/blob-backup.test.js tests/pg-backup.test.js` (synthetic; no network) |
 | Known limitations | Blob export is a read window, not a point-in-time snapshot (unchanged). Drive create-only is check-then-create, which the lease makes safe. Cloud Run Jobs free-tier applicability is unverified. The image is not built in CI yet |

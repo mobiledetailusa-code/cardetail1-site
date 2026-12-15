@@ -10,7 +10,7 @@ const Storage = require('../scripts/cloud-backup/lib/storage');
 const { lease, LockHeld } = require('../scripts/cloud-backup/lib/lock');
 const Runner = require('../scripts/cloud-backup/runner');
 const Core = require('../scripts/lib/blob-backup-core');
-const { driveClient } = require('../scripts/cloud-backup/lib/drive');
+const { driveClient, impersonatedToken } = require('../scripts/cloud-backup/lib/drive');
 
 function memStore(name) {
   const map = new Map();
@@ -292,4 +292,33 @@ test('Drive (Workspace): Shared Drive mode uses the Cloud Run identity with driv
   for (const c of calls.slice(1)) assert.match(c.url, /supportsAllDrives=true/);
   assert.equal(calls[4].init.headers.authorization, 'Bearer sa');
   assert.throws(() => driveClient({ sharedDriveId: 'bad id!' }), /Shared Drive id invalid/);
+});
+
+test('backup never deletes or trashes in any destination (writer identity has no retention rights)', async () => {
+  const d = deps();
+  for (const s of d.destinations) s.prune = async () => { throw new Error('prune must not run in backup'); };
+  assert.equal((await Runner.runBackup(d)).code, 0);
+});
+
+test('drive-retention is a separate job with its own identity and a 35-day floor', async () => {
+  const env = { CD1_DRIVE_SHARED_ID: '0ABCdefGHIjklMNOpq', CD1_DRIVE_RETENTION: 'cd1-drive-retention@p.iam.gserviceaccount.com' };
+  assert.equal((await Runner.JOBS['drive-retention']({ env: { ...env, CD1_DRIVE_RETENTION_DAYS: '7' } })).code, 2);
+  let asked = null;
+  const r = await Runner.JOBS['drive-retention']({ env: { ...env, CD1_DRIVE_RETENTION_DAYS: '35' }, retentionDrive: { prune: async (days) => { asked = days; return 3; } } });
+  assert.equal(r.code, 0);
+  assert.equal(asked, 35);
+});
+
+test('keyless impersonation: generateAccessToken for the target only, requested scope, no key material', async () => {
+  const calls = [];
+  const tok = impersonatedToken({ target: 'cd1-drive-writer@p.iam.gserviceaccount.com', scope: 'https://www.googleapis.com/auth/drive.file', base: async () => 'job-identity',
+    fetchImpl: async (url, init) => { calls.push({ url, init }); return res(200, { accessToken: 'writer', expireTime: '2999-01-01T00:00:00Z' }); } });
+  assert.equal(await tok(), 'writer');
+  assert.equal(await tok(), 'writer', 'cached until expiry');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/cd1-drive-writer%40p.iam.gserviceaccount.com:generateAccessToken');
+  assert.equal(calls[0].init.headers.authorization, 'Bearer job-identity');
+  assert.deepEqual(JSON.parse(calls[0].init.body), { scope: ['https://www.googleapis.com/auth/drive.file'], lifetime: '900s' });
+  assert.throws(() => impersonatedToken({ target: 'someone@gmail.com', scope: 'x' }), /service account/);
+  assert.throws(() => driveClient({ sharedDriveId: '0ABCdefGHIjklMNOpq', scope: 'https://www.googleapis.com/auth/cloud-platform' }), /drive.file or drive/);
 });

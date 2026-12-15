@@ -32,7 +32,7 @@ const COMPONENTS = {
   blob: { script: 'scripts/blob-backup.js', ext: 'cd1bak', prefix: 'blobs', secrets: ['NETLIFY_AUTH_TOKEN'] },
   pg: { script: 'scripts/pg-backup.js', ext: 'cd1pg', prefix: 'pg', secrets: ['CD1_PG_BACKUP_URL', 'CD1_PG_EXPECT_SYSID'] },
 };
-const DEFAULTS = { attempts: 3, retryDelaysMs: [60000, 300000], leaseMs: 4 * 3600 * 1000, childTimeoutMs: 150 * 60 * 1000, maxAgeHours: 26, driveRetentionDays: 35 };
+const DEFAULTS = { attempts: 3, retryDelaysMs: [60000, 300000], leaseMs: 4 * 3600 * 1000, childTimeoutMs: 150 * 60 * 1000, maxAgeHours: 26, minRetentionDays: 35 };
 const LOCK_KEY = 'control/locks/backup.lock';
 
 const clean = (s) => String(s || '').replace(/postgres(ql)?:\/\/\S+/gi, '<url>').replace(/nfp_\w+/g, '<token>').replace(/https:\/\/hc-ping\.com\/\S+/g, '<hb>').trim();
@@ -104,7 +104,7 @@ function config(env) {
 
 function defaultDeps(env) {
   const c = config(env);
-  const make = { r2: () => Storage.r2Client(c.r2), drive: () => driveClient({ oauth: c.drive, sharedDriveId: env.CD1_DRIVE_SHARED_ID || null, folderName: env.CD1_DRIVE_FOLDER || undefined }), gcs: () => Storage.gcsClient({ bucket: env.CD1_GCS_BUCKET }) };
+  const make = { r2: () => Storage.r2Client(c.r2), drive: () => driveClient({ oauth: c.drive, sharedDriveId: env.CD1_DRIVE_SHARED_ID || null, impersonate: env.CD1_DRIVE_WRITER || null, scope: env.CD1_DRIVE_SCOPE || undefined, folderName: env.CD1_DRIVE_FOLDER || undefined }), gcs: () => Storage.gcsClient({ bucket: env.CD1_GCS_BUCKET }) };
   const built = {};
   const get = (n) => (built[n] = built[n] || make[n]());
   return {
@@ -201,9 +201,7 @@ async function runBackup(deps, { force = false, components = ['blob', 'pg'], ...
       for (const c of fresh) state[c].manifested = mkey;
       await deps.control.put(stateKey, Buffer.from(JSON.stringify(state)), { ifAbsent: false });
     }
-    for (const dest of deps.destinations) {
-      if (typeof dest.prune === 'function') { const n = await dest.prune(opts.driveRetentionDays, deps.now()); if (n) deps.log(`${dest.name}: moved ${n} file(s) older than ${opts.driveRetentionDays} d to trash`); }
-    }
+    // No deletion here: the writer identity cannot trash (Contributor). Retention is the separate drive-retention job.
   } catch (err) {
     deps.log(`runner error: ${clean(err.message)}`);
   } finally {
@@ -264,6 +262,15 @@ async function runVerifyRemote(deps, o = {}) {
 const JOBS = {
   backup: (deps, argv) => runBackup(deps, { force: argv.includes('--force') }),
   'verify-remote': (deps) => runVerifyRemote(deps),
+  // Separate job, separate identity (CD1_DRIVE_RETENTION = Content manager); not scheduled unless approved.
+  'drive-retention': async (deps) => {
+    const days = Number(deps.env.CD1_DRIVE_RETENTION_DAYS || 0);
+    if (!Number.isInteger(days) || days < DEFAULTS.minRetentionDays) return { code: 2, summary: `drive-retention: CD1_DRIVE_RETENTION_DAYS must be an integer >= ${DEFAULTS.minRetentionDays}` };
+    if (!deps.env.CD1_DRIVE_SHARED_ID || !deps.env.CD1_DRIVE_RETENTION) return { code: 2, summary: 'drive-retention: CD1_DRIVE_SHARED_ID and CD1_DRIVE_RETENTION required' };
+    const drive = deps.retentionDrive || driveClient({ sharedDriveId: deps.env.CD1_DRIVE_SHARED_ID, impersonate: deps.env.CD1_DRIVE_RETENTION, scope: 'https://www.googleapis.com/auth/drive', folderName: deps.env.CD1_DRIVE_FOLDER || undefined });
+    const n = await drive.prune(days, (deps.now || (() => new Date()))());
+    return { code: 0, summary: `drive-retention: moved ${n} file(s) older than ${days} d to Shared Drive trash` };
+  },
   'ads-import': async () => ({ code: 2, summary: 'ads-import is reserved and disabled (owner approval required)' }),
   'gsc-import': async () => ({ code: 2, summary: 'gsc-import is reserved and disabled (owner approval required)' }),
 };
