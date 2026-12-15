@@ -149,6 +149,29 @@ Rules for every step:
 - **A4:** both checks are idle ("new") until their first ping, and the e-mail test notification was delivered.
 - **A5–A8 await owner approval.**
 
+**Status (2026-12-15):**
+- **A5–A8 done.** Resource ids and evidence are in the owner-private recovery report only.
+- **A5/A6:**
+  - Six secrets, each readable only by the `job` identity.
+  - The Netlify token is new and dedicated; the R2 token is scoped to the backup bucket.
+  - The owner entered secrets through hidden prompts piped to Secret Manager, so no value appeared in chat, logs or Git.
+  - The PostgreSQL credential is *temporarily shared* with the Windows runner. Read-only use is enforced in the application (dump only, plus a production identity pin). This is an F7 residual risk until the coordinated rotation.
+- **A7:**
+  - Four dedicated identities (`job`, `drive-writer`, `invoker`, `build`). None has a project-level role.
+  - The auto-created Compute default identity had no Editor role and is disabled.
+  - `drive-writer` is a Contributor on the Shared Drive. A7b was not implemented.
+  - The image is built from this PR's head (not master, because a merge was not in scope) and is pinned by digest. Rebuild it from master after merge.
+  - Scheduler jobs are created **paused**.
+- **A8 evidence:**
+  - First production backup: COMPLETE in about 40 min (the Blob export dominates; PG about 14 s).
+  - Both copies were verified, and the download re-hash matched.
+  - Blob key/byte counts, PG row counts and money totals are identical to the same day's Windows backup.
+  - `verify-remote` passed in 15 s.
+  - Deletion is refused: Drive trash returns 403; R2 delete and overwrite of a locked object return 409.
+  - The heartbeat recorded success; a `/fail` then success sequence was sent.
+  - Timed restore of the cloud copy into a disposable local Postgres: 5.8 s. It was then deleted.
+  - Estimated spend: $0/month (inside free tiers).
+
 | Step | Owner actions | Billing | Permissions granted | Credential dependencies | Rollback |
 |---|---|---|---|---|---|
 | **A1** Project + billing | 👤 Create the ops Google Cloud project in the Workspace org. 👤 Link a billing account (**billing activation**). 👤 Budget $5 with 50/90/100% e-mail alerts. 👤 Enforce 2-step verification for the Workspace admin. Enable the Run, Scheduler, Secret Manager, IAM Credentials, Artifact Registry and Drive APIs | Billing account required; free tiers are per billing account | Owner = project Owner; no one else | None | Unlink billing / shut down the project (30-day recovery window) |
