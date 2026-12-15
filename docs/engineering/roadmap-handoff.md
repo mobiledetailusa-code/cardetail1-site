@@ -53,7 +53,7 @@ Mandatory, in order:
 1. Done 2026-12-14: live switch verified paused; #478 released.
 2. Keep the switch paused; Google Ads/MRI evaluation starts only after ≥ 14 days of v2 events.
 3. F9: off-host backup execution with an external heartbeat ([cloud runner](features/cloud-backup-runner.md): Cloud Run Jobs → Google Drive + R2, healthchecks.io; live since 2026-12-15, timed restore done); complete the 7-day cloud streak before retiring the Windows runner.
-4. F7: coordinated rotation.
+4. F7: coordinated rotation. Accelerate → pooled TCP prepared ([pooled-tcp-migration](features/pooled-tcp-migration.md)); activation needs owner authorization.
 5. F2, then F4: dry-runs, activation, authorized backfill.
 6. F5 minimum and F10 before reopening automatic confirmation or CRM writes.
 7. F6 before any financial or marketing reporting.
