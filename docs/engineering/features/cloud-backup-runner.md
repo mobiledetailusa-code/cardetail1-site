@@ -192,6 +192,12 @@ Rules for every step:
 - The previous image (built from the PR head) is kept in the registry for rollback: `gcloud run jobs update <job> --image=<previous digest>`.
 - Supervised run on the master image: `backup --force` COMPLETE in about 45 min; `verify-remote` OK, with both destinations identical.
 - Schedules are enabled: daily 05:30 ET, verify Sunday 08:00 ET.
+**Runner sync (2026-12-16, after F10):**
+- Image rebuilt from master `ed910a35` (only `scripts/lib/blob-backup-core.js` differs from `7bd7a22b`: `cd1-ops-events` is `ephemeral`, never exported) and pinned by digest on both jobs; job diff = image only. Previous image (tag `7bd7a22b`) kept for rollback.
+- Supervised `backup --force` 19:38–20:23Z COMPLETE (Blob size unchanged vs the 10:30Z run although 15+ events existed); `verify-remote` OK, both copies identical.
+- Windows runner worktree moved to `ed910a35` (lockfile unchanged); previous commit tagged locally `backup-runner-prev-4c3c23d5`. Rollback: `git checkout --detach backup-runner-prev-4c3c23d5` in that worktree. Forced Blob run on it 2026-12-16 20:25–21:14Z: verify OK, SUMMARY COMPLETE, copies in both folders, size unchanged vs the 03:00 run.
+- No earlier backup contains operational events: the first event was written 2026-12-16 17:45Z, after both runners' last backups of that day. Historical copies untouched.
+
 ## 6. Migration and exit criteria
 1. Run in parallel: Windows (03:00) and cloud (05:30) both run daily.
 2. F9 is closed when there are 7 consecutive cloud `SUMMARY COMPLETE` days with both destinations verified, one weekly `verify-remote` OK, one timed restore within RTO, and the heartbeat alert proven by pausing a check once.
