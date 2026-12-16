@@ -47,6 +47,13 @@ test('slow or hanging ping endpoint is bounded and never blocks the job result',
   assert.ok(Date.now() - t0 < 6000);
 });
 
+test('failure reasons are short tokens, never payload text', () => {
+  assert.equal(hb.failureReason({ statusCode: 200, body: JSON.stringify({ ok: true, degraded: ['occupancy', 'reconciliation'] }) }), 'occupancy+reconciliation');
+  assert.equal(hb.failureReason({ statusCode: 503, body: JSON.stringify({ ok: false, reason: 'sweep_failed' }) }), 'sweep_failed');
+  assert.equal(hb.failureReason({ statusCode: 503, body: JSON.stringify({ ok: false, reason: 'call +1 555 123 4567' }) }), 'ok_false');
+  assert.equal(hb.failureReason(null, Object.assign(new Error('secret text'), { code: 'P2028' })), 'P2028');
+});
+
 test('manual invocations and missing key never ping; ping failures never break the job', async () => {
   const f = recorder();
   await hb.superviseScheduledJob('x', async () => ({ statusCode: 200 }), { env, fetchImpl: f })({});
