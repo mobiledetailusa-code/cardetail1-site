@@ -72,7 +72,7 @@ function safeWorkerLog(payload = {}) {
   });
 }
 
-exports.handler = async (event = {}) => {
+const runJob = async (event = {}) => {
   const nextRun = presentedNextRun(event);
   if (nextRun && !isIsoNextRun(nextRun)) {
     const response = json(400, { ok: false, error: 'invalid_next_run', processed: 0 });
@@ -137,6 +137,12 @@ exports.handler = async (event = {}) => {
 // Native scheduled function. `path` is mutually exclusive with `schedule`, so
 // production does not publish a public URL for this worker. netlify.toml pins
 // the same cron because an in-code schedule was previously dropped at build.
+// F10: external heartbeat (start / verified success / fail) for scheduled runs only.
+exports.handler = require('../lib/job-heartbeat').superviseScheduledJob('twilio-outbox-worker', runJob, {
+  // Successful drains are covered by the heartbeat; log only non-success runs.
+  onOutcome: (o) => (o.outcome === 'success' ? null : require('../lib/ops-event-log').recordEvent('job.run', o)),
+});
+
 exports.config = { schedule: '*/2 * * * *' };
 exports.isIsoNextRun = isIsoNextRun;
 exports.header = header;

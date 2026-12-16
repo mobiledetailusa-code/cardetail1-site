@@ -169,6 +169,14 @@ test('Netlify Function changes vs production master are limited to approved RevO
   }
   const changed = diff.trim().split(/\r?\n/).filter(Boolean);
   const allowed = new Set([
+    // F10 job supervision + 90-day operational events
+    'netlify/lib/job-heartbeat.js',
+    'netlify/lib/ops-event-log.js',
+    'netlify/functions/admin-auth.js',
+    'netlify/functions/twilio-outbox-worker.js',
+    'netlify/functions/request-expiry-sweep.js',
+    'netlify/functions/confirm-analytics-recovery.js',
+    'netlify/functions/attribution-retention-purge.js',
     'netlify/functions/ai-chat.js',
     'netlify/functions/revenue-event.js',
     'netlify/functions/garage-plan-submit.js',

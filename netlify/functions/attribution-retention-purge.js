@@ -21,7 +21,7 @@ function json(statusCode, payload) {
   };
 }
 
-exports.handler = async () => {
+const runJob = async () => {
   const env = (deps && deps.env) || process.env;
   if (!retentionPurgeEnabled(env)) return json(200, { ok: true, skipped: true, reason: 'disabled' });
   if (!(deps && deps.ignorePreview) && sharedPreviewContext()) {
@@ -36,12 +36,33 @@ exports.handler = async () => {
     };
     const result = await runAttributionRetentionPurge(io, { now: deps && deps.now, limit: 200 });
     console.log('[attribution-retention-purge]', { candidates: result.candidates, purged: result.purged, skipped: result.skipped.length });
-    return json(200, { ok: true, candidates: result.candidates, purged: result.purged, skipped: result.skipped.length });
+    const failed = result.skipped.filter((s) => s.reason !== 'nothing_to_purge').length;
+    return json(200, { ok: true, candidates: result.candidates, purged: result.purged, skipped: result.skipped.length, ...(failed ? { failed, degraded: ['commit_failed'] } : {}) });
   } catch (err) {
     console.warn('[attribution-retention-purge] failed', String(err && err.name || 'error'));
     return json(503, { ok: false, reason: 'purge_failed' });
   }
 };
+
+// F10: expire 90-day operational events daily (when CD1_OPS_EVENT_LOG is 1 or expire, whatever the attribution gate says).
+async function runWithOpsRetention(event, context) {
+  let opsOk = true;
+  try {
+    const r = await require('../lib/ops-event-log').purgeExpired();
+    console.log('[ops-event-log] purge', { deleted: r.deleted });
+  } catch (err) {
+    opsOk = false;
+    console.warn('[ops-event-log] purge failed', String(err && err.name || 'error'));
+  }
+  const res = await runJob(event, context);
+  if (!opsOk && res && res.statusCode < 400) return json(503, { ok: false, reason: 'ops_event_purge_failed' });
+  return res;
+}
+
+// F10: external heartbeat (start / verified success / fail) for scheduled runs only.
+exports.handler = require('../lib/job-heartbeat').superviseScheduledJob('attribution-retention-purge', runWithOpsRetention, {
+  onOutcome: (o) => require('../lib/ops-event-log').recordEvent('job.run', o),
+});
 
 exports.config = { schedule: '17 9 * * *' };
 exports.__test = { setTestDeps };
