@@ -1,12 +1,12 @@
 # Current state
 
-_Verified 2026-12-16 after the F7 P1 release (pooled TCP): master `bcbb0849`, published deploy `6b21fa3d`, production deployment variables listed by name/value for non-secret flags only. Canonical roadmap, release gates and F1–F12 closure matrix: [roadmap-handoff.md](roadmap-handoff.md)._
+_Verified 2026-12-16 after the F10 release: master `728020e2`, published deploy `6b22ba6e`, production deployment variables listed by name/value for non-secret flags only. Canonical roadmap, release gates and F1–F12 closure matrix: [roadmap-handoff.md](roadmap-handoff.md)._
 
 ## Production
 | Item | Value |
 |---|---|
-| Published deploy | `6b21fa3d5cfe881b29ec2c59` (2026-12-16 ~02:55Z, CLI release per runbooks §3 from a fresh worktree at master `bcbb0849` = #482 squash). Runtime database connection: Prisma Postgres **pooled TCP** through `@prisma/adapter-pg` (was Accelerate). 88 functions, 0 null `bd`, none shrunk, 0 link entries, 4 schedules |
-| Previous deploy (immediate rollback) | `6b20754d460de45c47777579` (2026-12-14 ~23:20Z, CLI release per runbooks §3 from a fresh worktree at master `148ec19f` = #478 squash, tree identical to tested head `2789538b`). 88 functions, 0 null `bd`, 4 schedules |
+| Published deploy | `6b22ba6ee25b26fbef2d9c73` (2026-12-16, CLI release per runbooks §3 from a fresh worktree at master `728020e2` = #484 squash): F10 scheduled-job heartbeats + 90-day operational event log ACTIVE (`CD1_HC_PING_KEY` secret + `CD1_OPS_EVENT_LOG=1`, production context only). 88 functions, 0 null `bd`, none missing/shrunk, 0 link entries, 4 schedules; only those 2 variables changed. Runtime database connection unchanged: pooled TCP |
+| Previous deploy (immediate rollback) | `6b21fa3d5cfe881b29ec2c59` (F7 P1 pooled TCP, master `bcbb0849`; production env with the dedicated application credential, so it stays valid after R1). Older: `6b20754d` (Accelerate, legacy credential: invalid after R1) |
 | F1 rollback target | `6b1f9ab4a1af3e0be44a08ff` (master `25f4bb00`, F1 + F2/F4 code, flags OFF). Next: `6b1ec583` (F1 only). Do **not** roll back to `6b1b4189` or `6b1b3d64`: both predate F1 |
 | Netlify site | `stop_builds=true` (no Git auto-deploys; CLI releases only) |
 | Post-release checks 2026-12-14 | home/sitemap/`recent-work` 200; `tech-auth` invalid 401; `db-health` configured + reachable; `stripe-config` customerPayments=false; availability `available` and a live selection returns matching date/window; v2 funnel definition served; with Analytics denied no funnel/checkout session keys are stored; Hudson hub delegates to the embedded booking (`cars`) on mobile. No production booking submitted |
