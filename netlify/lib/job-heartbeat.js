@@ -84,17 +84,32 @@ function superviseScheduledJob(job, handler, { env = process.env, fetchImpl, onO
     } catch (err) {
       if (scheduled) {
         await ping(job, 'fail', opts);
-        await safeOutcome(onOutcome, { job, outcome: 'exception', statusCode: 0, durationMs: clock() - started });
+        const reason = failureReason(null, err);
+        console.warn('[job-heartbeat]', job, 'outcome=exception', `reason=${reason}`);
+        await safeOutcome(onOutcome, { job, outcome: 'exception', statusCode: 0, durationMs: clock() - started, reason });
       }
       throw err;
     }
     if (scheduled) {
       const ok = completedOk(result);
       await ping(job, ok ? 'success' : 'fail', opts);
-      await safeOutcome(onOutcome, { job, outcome: ok ? 'success' : (completedStatus(result) ? 'degraded' : 'failed'), statusCode: Number(result && result.statusCode) || 0, durationMs: clock() - started });
+      const outcome = ok ? 'success' : (completedStatus(result) ? 'degraded' : 'failed');
+      const reason = ok ? undefined : failureReason(result);
+      if (!ok) console.warn('[job-heartbeat]', job, `outcome=${outcome}`, `status=${Number(result && result.statusCode) || 0}`, `reason=${reason}`);
+      await safeOutcome(onOutcome, { job, outcome, reason, statusCode: Number(result && result.statusCode) || 0, durationMs: clock() - started });
     }
     return result;
   };
+}
+
+/** Short allowlisted token describing why a run did not succeed (no payload data). */
+function failureReason(result, err) {
+  const tok = (v) => (typeof v === 'string' && /^[a-z0-9][a-z0-9_.:-]{0,63}$/i.test(v) ? v : '');
+  if (err) return tok(err.code) || tok(err.name) || 'exception';
+  let body = null;
+  try { body = result && result.body ? JSON.parse(result.body) : null; } catch { body = null; }
+  if (body && Array.isArray(body.degraded) && body.degraded.length) return body.degraded.map(tok).filter(Boolean).join('+').slice(0, 64) || 'degraded';
+  return (body && (tok(body.reason) || tok(body.error))) || (body && body.ok === false ? 'ok_false' : `status_${Number(result && result.statusCode) || 0}`);
 }
 
 function completedStatus(result) {
@@ -107,4 +122,4 @@ async function safeOutcome(fn, detail) {
   try { await fn(detail); } catch { /* monitoring must never break the job */ }
 }
 
-module.exports = { superviseScheduledJob, isScheduledInvocation, pingUrl, ping, completedOk, SLUG_PREFIX };
+module.exports = { superviseScheduledJob, isScheduledInvocation, pingUrl, ping, completedOk, failureReason, SLUG_PREFIX };

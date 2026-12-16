@@ -23,7 +23,7 @@ const TYPES = new Set([
 ]);
 const TOKEN = /^[a-z0-9][a-z0-9_.:-]{0,63}$/;
 const NUMERIC = new Set(['statusCode', 'durationMs', 'processed', 'count']);
-const STRING = new Set(['job', 'outcome', 'reason']);
+const STRING = new Set(['job', 'outcome', 'reason', 'error']);
 
 function enabled(env = process.env) {
   return String(env.CD1_OPS_EVENT_LOG || '').trim() === '1';
@@ -54,8 +54,10 @@ function eventKey(now = new Date()) {
   return `v1/${dayKey(now)}/${t}-${crypto.randomBytes(4).toString('hex')}.json`;
 }
 
-function store(opts = {}) {
-  return opts.store || require('./guarded-blobs').getStore(STORE);
+// Scheduled functions have no Blobs runtime context: use the shared helper that
+// falls back to the site credentials (same path as every other production store).
+async function store(opts = {}) {
+  return opts.store || require('./tech-security').blobsStore(STORE);
 }
 
 async function recordEvent(type, fields = {}, opts = {}) {
@@ -65,7 +67,7 @@ async function recordEvent(type, fields = {}, opts = {}) {
   const event = sanitize(type, fields, now);
   if (!event) return false;
   try {
-    await store(opts).setJSON(eventKey(now), event);
+    await (await store(opts)).setJSON(eventKey(now), event);
     return true;
   } catch {
     return false; // logging must never break the caller
@@ -77,7 +79,7 @@ async function purgeExpired(opts = {}) {
   const env = opts.env || process.env;
   if (!expiryEnabled(env) && !opts.force) return { ok: true, skipped: true, deleted: 0 };
   const now = opts.now || new Date();
-  const s = store(opts);
+  const s = await store(opts);
   let deleted = 0;
   for (let d = RETENTION_DAYS + 1; d <= RETENTION_DAYS + PURGE_LOOKBACK_DAYS; d += 1) {
     const day = dayKey(new Date(now.getTime() - d * 86400000));
