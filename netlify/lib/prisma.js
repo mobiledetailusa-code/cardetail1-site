@@ -4,8 +4,11 @@
  * Netlify injects DATABASE_URL; local scripts/prisma-smoke.js loads dotenv explicitly.
  *
  * Prisma 7 requires either:
- * - accelerateUrl for prisma+postgres / Accelerate URLs (production pooled runtime), or
- * - a driver adapter for direct postgres:// URLs (staging / TCP).
+ * - accelerateUrl for prisma+postgres / Accelerate URLs (legacy production runtime, kept for rollback), or
+ * - a driver adapter for postgres:// URLs: Prisma Postgres pooled TCP (pooled.db.prisma.io, PgBouncer in
+ *   transaction mode; the preferred serverless runtime) or direct TCP (CLI, backups, staging).
+ * Transaction-mode pooling: only transaction-scoped session state is safe (pg_advisory_xact_lock,
+ * set_config(..., true), SET TRANSACTION). Never use session advisory locks, plain SET or LISTEN.
  */
 
 let _prisma = null;
@@ -20,6 +23,27 @@ function sharedContextBlocksDatabase() {
 function prismaConfigured() {
   if (sharedContextBlocksDatabase()) return false;
   return !!(process.env.DATABASE_URL && String(process.env.DATABASE_URL).trim());
+}
+
+/** Prisma Postgres pooled endpoint (PgBouncer, transaction mode). */
+function isPooledPrismaPostgresUrl(url) {
+  try {
+    return /^postgres(ql)?:$/.test(new URL(url).protocol) && new URL(url).hostname === 'pooled.db.prisma.io';
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * pg.Pool sizing for one serverless instance. Each warm function instance keeps its own pool, so
+ * the total is instances x max: keep it small (pooled Starter limit 1,000 clients; direct 45 backends).
+ * CD1_PG_POOL_MAX overrides (1..10).
+ */
+function poolOptions(url) {
+  const pooled = isPooledPrismaPostgresUrl(url);
+  const requested = Number.parseInt(process.env.CD1_PG_POOL_MAX || '', 10);
+  const max = Number.isFinite(requested) && requested >= 1 && requested <= 10 ? requested : (pooled ? 3 : 2);
+  return { max, idleTimeoutMillis: 10000, connectionTimeoutMillis: 5000 };
 }
 
 function isAccelerateUrl(url) {
@@ -63,9 +87,9 @@ function buildPrismaClient(url) {
     return new PrismaClient({ accelerateUrl: url });
   }
   if (url.startsWith('postgres://') || url.startsWith('postgresql://')) {
-    // Direct TCP — Prisma 7 client engine requires a driver adapter.
+    // Pooled or direct TCP — Prisma 7 client engine requires a driver adapter.
     const { PrismaPg } = require('@prisma/adapter-pg');
-    const adapter = new PrismaPg({ connectionString: url });
+    const adapter = new PrismaPg({ connectionString: url, ...poolOptions(url) });
     return new PrismaClient({ adapter });
   }
   // Both supported shapes are handled above; anything else is a config error
@@ -88,6 +112,7 @@ function connectionMechanism() {
   if (!prismaConfigured()) return 'unconfigured';
   const url = String(process.env.DATABASE_URL).trim();
   if (isAccelerateUrl(url)) return 'prisma_accelerate';
+  if (isPooledPrismaPostgresUrl(url)) return 'pooled_postgres';
   if (url.startsWith('postgres://') || url.startsWith('postgresql://')) return 'direct_postgres';
   return 'unsupported';
 }
@@ -110,6 +135,8 @@ module.exports = {
   getPrisma,
   _resetPrismaForTests,
   isAccelerateUrl,
+  isPooledPrismaPostgresUrl,
+  poolOptions,
   createIsolatedPrismaClient,
   connectionMechanism,
 };
