@@ -1,18 +1,21 @@
 # Current state
 
-_Verified 2026-12-14 after the #478 release: master `148ec19f`, published deploy `6b20754d`, production deployment variables listed by name/value for non-secret flags only. Canonical roadmap, release gates and F1–F12 closure matrix: [roadmap-handoff.md](roadmap-handoff.md)._
+_Verified 2026-12-16 after the F7 P1 release (pooled TCP): master `bcbb0849`, published deploy `6b21fa3d`, production deployment variables listed by name/value for non-secret flags only. Canonical roadmap, release gates and F1–F12 closure matrix: [roadmap-handoff.md](roadmap-handoff.md)._
 
 ## Production
 | Item | Value |
 |---|---|
-| Published deploy | `6b20754d460de45c47777579` (2026-12-14 ~23:20Z, CLI release per runbooks §3 from a fresh worktree at master `148ec19f` = #478 squash, tree identical to tested head `2789538b`). 88 functions, 0 null `bd`, 4 schedules |
-| Rollback target | `6b1f9ab4a1af3e0be44a08ff` (master `25f4bb00`, F1 + F2/F4 code, flags OFF). Next: `6b1ec583` (F1 only). Do **not** roll back to `6b1b4189` or `6b1b3d64`: both predate F1 |
+| Published deploy | `6b21fa3d5cfe881b29ec2c59` (2026-12-16 ~02:55Z, CLI release per runbooks §3 from a fresh worktree at master `bcbb0849` = #482 squash). Runtime database connection: Prisma Postgres **pooled TCP** through `@prisma/adapter-pg` (was Accelerate). 88 functions, 0 null `bd`, none shrunk, 0 link entries, 4 schedules |
+| Previous deploy (immediate rollback) | `6b20754d460de45c47777579` (2026-12-14 ~23:20Z, CLI release per runbooks §3 from a fresh worktree at master `148ec19f` = #478 squash, tree identical to tested head `2789538b`). 88 functions, 0 null `bd`, 4 schedules |
+| F1 rollback target | `6b1f9ab4a1af3e0be44a08ff` (master `25f4bb00`, F1 + F2/F4 code, flags OFF). Next: `6b1ec583` (F1 only). Do **not** roll back to `6b1b4189` or `6b1b3d64`: both predate F1 |
 | Netlify site | `stop_builds=true` (no Git auto-deploys; CLI releases only) |
 | Post-release checks 2026-12-14 | home/sitemap/`recent-work` 200; `tech-auth` invalid 401; `db-health` configured + reachable; `stripe-config` customerPayments=false; availability `available` and a live selection returns matching date/window; v2 funnel definition served; with Analytics denied no funnel/checkout session keys are stored; Hudson hub delegates to the embedded booking (`cars`) on mobile. No production booking submitted |
 | Non-production deploys | visitor access Private (team login); anonymous → 401 |
+| Database credentials | Production context: dedicated application credential (pooled + direct forms). Backups: separate dedicated credential. Legacy credential still valid (kept ≥7 days for rollback) and still set in the `deploy-preview`, `branch-deploy` and `dev` contexts and baked into every deploy before `6b21fa3d`. Inventory with identifiers: owner-private record |
+| Post-release checks 2026-12-16 | `db-health` 200 reachable (cold 2.0 s, warm 0.2–0.6 s); `recent-work` 200; `tech-auth` invalid 401; `stripe-config` customerPayments=false; home 200; `twilio-outbox-worker` and `request-expiry-sweep` scheduled runs after the release completed without errors; 5 of 45 database backends; 0 stuck SMS leases. **No live Stripe webhook traffic** occurred (0 events in the previous 7 days), so the webhook path is not yet proven in production on pooled TCP (idempotency validated only on isolated infrastructure) |
 
 ## master
-`148ec19f` — booking UX and analytics integrity (#478), on top of `25f4bb00` (#477 F2/F4) and `fd2c5336` (#476 F1).
+`bcbb0849` — Accelerate → pooled TCP runtime (#482), on top of `148ec19f` — booking UX and analytics integrity (#478), on top of `25f4bb00` (#477 F2/F4) and `fd2c5336` (#476 F1).
 
 ## Active PRs (release candidates)
 | PR | Head | State |

@@ -40,7 +40,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | F4 | P2 | Cross-store account ownership | Implemented, **inactive** | Paired dry-run, two-store verification, activation after F2 |
 | F5 | P2 | Notification delivery state | Open | Durable ambiguous-submission state, no automatic resend from it, scheduled e-mail retry |
 | F6 | P1 | Historical ledger lineage | Open | Read-only lineage audit and immutable production vs synthetic classification |
-| F7 | P1 | Credential exposure | Contained, not remediated | Coordinated rotation in an owner window (plan in owner-private storage) |
+| F7 | P1 | Credential exposure | In progress: backups and production runtime moved to dedicated new credentials (2026-12-15/16, deploy `6b21fa3d`); legacy credential revocation (R1) pending ≥7 stable days | Coordinated rotation in an owner window (plan in owner-private storage) |
 | F8 | P2 | Admin session hardening | Open | Detail in owner-private storage |
 | F9 | P1 | Backup independence | Partial; cloud runner LIVE 2026-12-15 (master `7bd7a22b`, schedules enabled), Windows runner in parallel | Owner checklist in [features/cloud-backup-runner.md](features/cloud-backup-runner.md) §5, then 7 consecutive complete cloud days + timed restore (§6) |
 | F10 | P2 | Job supervision | Open; backup heartbeat prepared | External heartbeat for backup jobs (cloud runner); Netlify scheduled functions next; 90-day log retention |
@@ -53,7 +53,7 @@ Mandatory, in order:
 1. Done 2026-12-14: live switch verified paused; #478 released.
 2. Keep the switch paused; Google Ads/MRI evaluation starts only after ≥ 14 days of v2 events.
 3. F9: off-host backup execution with an external heartbeat ([cloud runner](features/cloud-backup-runner.md): Cloud Run Jobs → Google Drive + R2, healthchecks.io; live since 2026-12-15, timed restore done); complete the 7-day cloud streak before retiring the Windows runner.
-4. F7: coordinated rotation. Accelerate → pooled TCP prepared ([pooled-tcp-migration](features/pooled-tcp-migration.md)); activation needs owner authorization.
+4. F7: coordinated rotation. Pooled TCP LIVE 2026-12-16 ([pooled-tcp-migration](features/pooled-tcp-migration.md)). Remaining: 24 h monitoring, minute-level uptime alerting (gap), SSL-mode normalization, then R1 after ≥7 stable days, then the remaining secret families.
 5. F2, then F4: dry-runs, activation, authorized backfill.
 6. F5 minimum and F10 before reopening automatic confirmation or CRM writes.
 7. F6 before any financial or marketing reporting.

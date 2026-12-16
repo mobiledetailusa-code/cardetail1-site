@@ -1,6 +1,6 @@
-# Accelerate → Prisma Postgres pooled TCP (prepared, not active)
+# Accelerate → Prisma Postgres pooled TCP (LIVE)
 
-Status: code ready, **not active**. Production keeps the Accelerate `DATABASE_URL` until a separately authorized env-only release.
+Status: **LIVE since 2026-12-16** — master `bcbb0849` (#482), deploy `6b21fa3d`; production-context `DATABASE_URL` = pooled form, `DIRECT_URL` = direct form of a dedicated application credential. Immediate rollback: restore `6b20754d` (Accelerate) while the legacy credential is valid.
 
 ## Why
 Prisma deprecated Accelerate; the Console now issues only `postgres://` strings. Hosted Prisma Postgres Accelerate URLs keep working with ≥30 days' notice before any cutoff ([Prisma: switch from Accelerate](https://www.prisma.io/docs/postgres/database/switch-from-accelerate)). Official recommendation for Node/serverless functions with TCP: pooled TCP (`pooled.db.prisma.io`, PgBouncer transaction mode) through `@prisma/adapter-pg`, client created once per instance.
@@ -49,3 +49,11 @@ Scheduled workers: `twilio-outbox-worker` (outbox claim, covered), `request-expi
 3. Monitoring for 24 h with explicit rollback triggers (database health failures, Prisma connection/timeout errors, webhook 5xx, lock-busy rate, stuck outbox leases, backend connections near the limit).
 4. Rollback: restore the previous published deploy while the Accelerate credential is still valid. Before that credential is revoked, build unpublished env-only rollback twins of the previous release targets with the new pooled credential (older code already supports `postgres://` through the adapter).
 5. Scheduled workers and the backup runners are unaffected (backups use their own direct credential).
+
+## Production release and open limitations (2026-12-16)
+- Release audit and smoke: see [state.md](../state.md). Scheduled workers ran cleanly after publish.
+- **Stripe webhooks:** no live events occurred; production webhook handling on pooled TCP is unproven until the first real event (watch it). Idempotency was validated only on isolated infrastructure.
+- **Rollback twins:** unpublished drafts were built but run in the `deploy-preview` context (legacy environment), so they are not valid after the legacy credential is revoked. Use the rebuild procedure in [runbooks §4](../runbooks.md#4-rollback).
+- **Monitoring gap:** the approved trigger "db-health non-200 twice in 5 min" needs minute-level checks; the interim owner-PC check runs every 30 min and only while the PC is on. Zero-cost fix evaluated: a Cloud Monitoring uptime check on the existing project (1-min, 3 regions ≈ 131k executions/month, inside the 1M free tier) with an email alert; alerting on uptime metrics is not charged. Needs owner authorization to create.
+- **SSL warning:** `pg` warns that `sslmode=require` is currently treated as `verify-full` and will follow libpq semantics (no certificate verification) in the next major version. Current behaviour is full verification. Fix without weakening TLS: normalize `sslmode=require` to `verify-full` for Prisma Postgres hosts in `prisma.js` (code PR) or set `verify-full` in the stored URLs; do not use `uselibpqcompat`.
+- **Non-production contexts** (`deploy-preview`, `branch-deploy`, `dev`) still hold the legacy credential; previews are database-blocked by runtime isolation. Clear or replace them before the legacy credential is revoked.
