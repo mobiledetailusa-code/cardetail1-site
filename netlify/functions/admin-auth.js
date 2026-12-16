@@ -62,19 +62,25 @@ exports.handler = async (event) => {
   const ip = clientIp(event);
   const rate = await checkLoginRateLimit(ip);
   if (!rate.ok) {
+    await require('../lib/ops-event-log').recordEvent('security.admin_login_rate_limited');
     return jsonCors(429, { ok: false, error: 'too_many_attempts', retryAfterMs: rate.retryAfterMs });
   }
 
   const username = String(body.username || '').trim();
   const password = String(body.password || '').trim();
-  if (!username || !password) return jsonCors(401, { ok: false, error: 'invalid_credentials' });
+  if (!username || !password) {
+    await require('../lib/ops-event-log').recordEvent('security.admin_login_failed', { reason: 'missing_credentials' });
+    return jsonCors(401, { ok: false, error: 'invalid_credentials' });
+  }
 
   if (!verifyAdminCredentials(username, password)) {
     await recordLoginFailure(ip);
+    await require('../lib/ops-event-log').recordEvent('security.admin_login_failed', { reason: 'invalid_credentials' });
     return jsonCors(401, { ok: false, error: 'invalid_credentials' });
   }
 
   await clearLoginFailures(ip);
+  await require('../lib/ops-event-log').recordEvent('security.admin_login_succeeded');
   let sess;
   try {
     sess = await createAdminSession(username);

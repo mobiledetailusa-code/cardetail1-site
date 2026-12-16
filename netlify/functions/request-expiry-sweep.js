@@ -49,7 +49,7 @@ async function runReconciliation() {
   }
 }
 
-exports.handler = async () => {
+const runJob = async () => {
   const preview = sharedPreviewContext();
   // F1 and expiry have priority over all optional reconciliation work.
   if (!preview) {
@@ -80,3 +80,8 @@ exports.handler = async () => {
   await runReconciliation();
   return response;
 };
+
+// F10: external heartbeat (start / verified success / fail) for scheduled runs only.
+exports.handler = require('../lib/job-heartbeat').superviseScheduledJob('request-expiry-sweep', runJob, {
+  onOutcome: (o) => require('../lib/ops-event-log').recordEvent('job.run', o),
+});

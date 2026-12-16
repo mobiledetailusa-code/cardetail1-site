@@ -16,7 +16,7 @@ function json(statusCode, payload) {
   };
 }
 
-exports.handler = async () => {
+const runJob = async () => {
   if (sharedPreviewContext()) {
     return json(200, { ok: true, skipped: true, reason: 'preview', recovered: 0 });
   }
@@ -28,5 +28,10 @@ exports.handler = async () => {
     return json(503, { ok: false, recovered: 0, reason: 'recovery_failed' });
   }
 };
+
+// F10: external heartbeat (start / verified success / fail) for scheduled runs only.
+exports.handler = require('../lib/job-heartbeat').superviseScheduledJob('confirm-analytics-recovery', runJob, {
+  onOutcome: (o) => require('../lib/ops-event-log').recordEvent('job.run', o),
+});
 
 exports.config = { schedule: '*/15 * * * *' };
