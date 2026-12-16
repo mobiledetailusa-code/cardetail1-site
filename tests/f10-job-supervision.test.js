@@ -27,6 +27,26 @@ test('error status and exceptions ping fail (exception still propagates)', async
   assert.deepEqual(kinds(f2.calls), ['/start', '/fail']);
 });
 
+test('partial failures (ok:false or degraded) never produce a success ping', async () => {
+  for (const body of [{ ok: false }, { ok: true, degraded: ['occupancy'] }]) {
+    const f = recorder(); const outcomes = [];
+    await hb.superviseScheduledJob('x', async () => ({ statusCode: 200, body: JSON.stringify(body) }), { env, fetchImpl: f, onOutcome: (o) => outcomes.push(o) })(scheduled);
+    assert.deepEqual(kinds(f.calls), ['/start', '/fail']);
+    assert.equal(outcomes[0].outcome, 'degraded');
+  }
+  const ok = recorder();
+  await hb.superviseScheduledJob('x', async () => ({ statusCode: 200, body: JSON.stringify({ ok: true, degraded: [] }) }), { env, fetchImpl: ok })(scheduled);
+  assert.deepEqual(kinds(ok.calls), ['/start', 'success']);
+});
+
+test('slow or hanging ping endpoint is bounded and never blocks the job result', async () => {
+  const hang = (url, o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(new Error('aborted'))));
+  const t0 = Date.now();
+  const r = await hb.superviseScheduledJob('x', async () => ({ statusCode: 200 }), { env, fetchImpl: hang })(scheduled);
+  assert.equal(r.statusCode, 200);
+  assert.ok(Date.now() - t0 < 6000);
+});
+
 test('manual invocations and missing key never ping; ping failures never break the job', async () => {
   const f = recorder();
   await hb.superviseScheduledJob('x', async () => ({ statusCode: 200 }), { env, fetchImpl: f })({});

@@ -54,10 +54,18 @@ async function ping(job, kind, { env = process.env, fetchImpl = globalThis.fetch
   }
 }
 
-/** A result is verified complete only when the handler returned a 2xx/3xx response. */
+/**
+ * A run is verified complete only when the handler returned 2xx/3xx AND its JSON
+ * body does not report `ok: false` or a non-empty `degraded` list (partial failure).
+ */
 function completedOk(result) {
   const code = Number(result && result.statusCode);
-  return Number.isFinite(code) && code >= 200 && code < 400;
+  if (!Number.isFinite(code) || code < 200 || code >= 400) return false;
+  let body = null;
+  try { body = result.body ? JSON.parse(result.body) : null; } catch { body = null; }
+  if (body && body.ok === false) return false;
+  if (body && Array.isArray(body.degraded) && body.degraded.length > 0) return false;
+  return true;
 }
 
 /**
@@ -83,10 +91,15 @@ function superviseScheduledJob(job, handler, { env = process.env, fetchImpl, onO
     if (scheduled) {
       const ok = completedOk(result);
       await ping(job, ok ? 'success' : 'fail', opts);
-      await safeOutcome(onOutcome, { job, outcome: ok ? 'success' : 'failed', statusCode: Number(result && result.statusCode) || 0, durationMs: clock() - started });
+      await safeOutcome(onOutcome, { job, outcome: ok ? 'success' : (completedStatus(result) ? 'degraded' : 'failed'), statusCode: Number(result && result.statusCode) || 0, durationMs: clock() - started });
     }
     return result;
   };
+}
+
+function completedStatus(result) {
+  const code = Number(result && result.statusCode);
+  return Number.isFinite(code) && code >= 200 && code < 400;
 }
 
 async function safeOutcome(fn, detail) {

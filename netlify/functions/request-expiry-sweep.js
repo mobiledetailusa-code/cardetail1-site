@@ -36,7 +36,7 @@ async function proposalSweep() {
 
 async function runReconciliation() {
   const summary = await require('../lib/booking-prisma-mirror').sweepBookingReconciliation();
-  if (!summary) return;
+  if (!summary) return true;
   console.info('[request-expiry-sweep] booking_reconciliation', summary);
   if (summary.failed || summary.conflict || summary.retry || summary.identityPending || summary.retryOverflow || summary.limited || summary.timedOut
     || summary.oldestPendingMs >= 30 * 60_000) {
@@ -46,15 +46,19 @@ async function runReconciliation() {
       detail: 'Inspect booking reconciliation markers, storage health and inventory limits before activation',
       meta: { ...summary },
     });
+    return false;
   }
+  return true;
 }
 
 const runJob = async () => {
   const preview = sharedPreviewContext();
+  const degraded = [];
   // F1 and expiry have priority over all optional reconciliation work.
   if (!preview) {
     const occ = await require('../lib/checkout-capacity').reconcileConfirmationOccupancy();
     if (occ.open || !occ.ok) console.log('[request-expiry-sweep] occupancy', JSON.stringify(occ));
+    if (!occ.ok) degraded.push('occupancy');
   }
   const RequestExpiry = require('../lib/request-expiry');
   const requestsOff = RequestExpiry.expiryMode() === 'off';
@@ -77,7 +81,11 @@ const runJob = async () => {
       }
     }
   }
-  await runReconciliation();
+  if (!(await runReconciliation())) degraded.push('reconciliation');
+  // F10: partial failures keep the status (no behavior change) but block a success heartbeat.
+  if (degraded.length && response.statusCode < 400) {
+    response = json(response.statusCode, { ...JSON.parse(response.body), degraded });
+  }
   return response;
 };
 

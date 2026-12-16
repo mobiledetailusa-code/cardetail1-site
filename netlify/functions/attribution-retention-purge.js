@@ -36,7 +36,8 @@ const runJob = async () => {
     };
     const result = await runAttributionRetentionPurge(io, { now: deps && deps.now, limit: 200 });
     console.log('[attribution-retention-purge]', { candidates: result.candidates, purged: result.purged, skipped: result.skipped.length });
-    return json(200, { ok: true, candidates: result.candidates, purged: result.purged, skipped: result.skipped.length });
+    const failed = result.skipped.filter((s) => s.reason !== 'nothing_to_purge').length;
+    return json(200, { ok: true, candidates: result.candidates, purged: result.purged, skipped: result.skipped.length, ...(failed ? { failed, degraded: ['commit_failed'] } : {}) });
   } catch (err) {
     console.warn('[attribution-retention-purge] failed', String(err && err.name || 'error'));
     return json(503, { ok: false, reason: 'purge_failed' });
