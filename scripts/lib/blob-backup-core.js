@@ -42,6 +42,8 @@ const STORE_TIERS = {
     'cd1-admin-login-rate', 'cd1-admin-sessions', 'cd1-admin-quick-ops-sessions', 'cd1-admin-quick-ops-tokens',
     'cd1-customer-auth-tokens', 'cd1-customer-sessions', 'cd1-tech-sessions', 'cd1-tech-quick-ops-sessions',
     'cd1-tech-quick-ops-tokens', 'cd1-public-rate-limit', 'cd1-blobs-health',
+    // F10 operational events: kept 90 days in place, never copied into backups (so expiry is real).
+    'cd1-ops-events',
   ],
 };
 

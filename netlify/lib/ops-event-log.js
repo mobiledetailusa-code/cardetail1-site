@@ -29,6 +29,11 @@ function enabled(env = process.env) {
   return String(env.CD1_OPS_EVENT_LOG || '').trim() === '1';
 }
 
+/** Expiry runs when logging is on, and in `expire` mode (logging stopped, old events still aging out). */
+function expiryEnabled(env = process.env) {
+  return enabled(env) || String(env.CD1_OPS_EVENT_LOG || '').trim() === 'expire';
+}
+
 /** Returns a sanitized event or null. Unknown keys and non-token strings are dropped. */
 function sanitize(type, fields = {}, now = new Date()) {
   if (!TYPES.has(type)) return null;
@@ -69,7 +74,8 @@ async function recordEvent(type, fields = {}, opts = {}) {
 
 /** Deletes every event older than RETENTION_DAYS (checks a bounded window of expired days). */
 async function purgeExpired(opts = {}) {
-  // Runs even when logging is disabled, so retention still expires old events.
+  const env = opts.env || process.env;
+  if (!expiryEnabled(env) && !opts.force) return { ok: true, skipped: true, deleted: 0 };
   const now = opts.now || new Date();
   const s = store(opts);
   let deleted = 0;
@@ -81,7 +87,7 @@ async function purgeExpired(opts = {}) {
       deleted += 1;
     }
   }
-  return { ok: true, deleted };
+  return { ok: true, skipped: false, deleted };
 }
 
-module.exports = { STORE, RETENTION_DAYS, TYPES, enabled, sanitize, eventKey, recordEvent, purgeExpired };
+module.exports = { STORE, RETENTION_DAYS, TYPES, enabled, expiryEnabled, sanitize, eventKey, recordEvent, purgeExpired };

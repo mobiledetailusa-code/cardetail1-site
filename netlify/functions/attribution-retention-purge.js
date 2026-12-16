@@ -43,7 +43,7 @@ const runJob = async () => {
   }
 };
 
-// F10: expire 90-day operational events daily (runs whatever the attribution gate says).
+// F10: expire 90-day operational events daily (when CD1_OPS_EVENT_LOG is 1 or expire, whatever the attribution gate says).
 async function runWithOpsRetention(event, context) {
   let opsOk = true;
   try {

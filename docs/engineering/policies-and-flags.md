@@ -43,7 +43,7 @@ These are deployment variables, frozen into each deploy. The automatic-confirmat
 | `CD1_CRM_PROPOSAL_VALIDITY_HOURS`, `CD1_CRM_PROPOSAL_MIN_LEAD_HOURS` | **4 / 2 set in production 2026-12-10** (owner approved) | runbooks §6.6 |
 | `CD1_CRM_VERBAL_SMS_CONSENT`, `CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED` | absent (off); code not merged | Both are required |
 | `CD1_HC_PING_KEY` | absent (inactive); secret, production context only | F10 scheduled-job heartbeats to Healthchecks.io ([f10-job-supervision](features/f10-job-supervision.md)) |
-| `CD1_OPS_EVENT_LOG` | absent (off) | F10 90-day operational/security event log; `1` enables writes (expiry runs regardless) |
+| `CD1_OPS_EVENT_LOG` | absent (off) | F10 90-day operational/security event log; `1` writes and expires; `expire` only expires (use when turning logging off) |
 | `CD1_TEST_ISOLATION`, `CD1_TEST_ALLOW_NETLIFY_SITE`, `CD1_FORCE_LOCAL_STRIPE_GUARD` | tests/local only | Never set in production |
 
 Refresh the code inventory with:

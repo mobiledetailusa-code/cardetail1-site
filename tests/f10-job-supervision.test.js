@@ -57,11 +57,13 @@ test('recordEvent is off by default and writes day-partitioned keys when enabled
   assert.equal(await log.recordEvent('job.run', {}, { env: { CD1_OPS_EVENT_LOG: '1' }, store: broken, now }), false);
 });
 
-test('purge deletes only events older than 90 days, even when logging is disabled', async () => {
+test('purge deletes only events older than 90 days (on and expire modes); inert when off', async () => {
   const s = memStore(); const now = new Date('2026-12-16T12:00:00Z');
   const at = (days) => new Date(now.getTime() - days * 86400000);
   for (const d of [0, 89, 90, 91, 119]) await s.setJSON(log.eventKey(at(d)), {});
-  const r = await log.purgeExpired({ env: {}, store: s, now });
+  assert.equal((await log.purgeExpired({ env: {}, store: s, now })).skipped, true);
+  assert.equal(s.m.size, 5);
+  const r = await log.purgeExpired({ env: { CD1_OPS_EVENT_LOG: 'expire' }, store: s, now });
   assert.equal(r.deleted, 2);
   assert.equal(s.m.size, 3);
 });
