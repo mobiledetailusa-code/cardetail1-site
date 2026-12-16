@@ -28,8 +28,24 @@ Only transaction-scoped session state is used, which PgBouncer transaction mode 
 
 Lesson: one client running many concurrent lock transactions exhausts its own small pool (interactive transaction start timeout). Functions serve one request per instance, so this matches production; do not fan out parallel `$transaction` calls inside one invocation.
 
+## Worker-level validation (isolated schema on the staging database, 2026-12-15)
+`scripts/pooled-tcp-workers.js` runs real production code through pooled TCP in a disposable schema (migrations applied with `?schema=`, dropped afterwards); no SMS is sent.
+
+| Check | Result |
+|---|---|
+| SMS outbox: 12 workers drain 36 rows (`claimNextSms`) | each claimed exactly once |
+| Stripe event inbox: same event delivered 20× concurrently | 1 row, 19 duplicates, 0 errors |
+| Pool exhaustion inside one instance (pool 2, 8 transactions) | 2 ok, 6 fail fast with P2028 in ~1.7 s; client recovers |
+| `SET LOCAL statement_timeout` | fails in ~0.57 s; no leak |
+| Server-side disconnect (backends terminated) | 12/12 clients recover |
+| App load + concurrent `pg_dump` (backup path) | all ok; peak 21/45 backends |
+| Cold start (require + connect + first query) | ~290 ms |
+
+Scheduled workers: `twilio-outbox-worker` (outbox claim, covered), `request-expiry-sweep` (booking mirror reconciliation: ordinary Prisma reads/upserts, covered by the transaction checks), `confirm-analytics-recovery` and `attribution-retention-purge` (Blob only, no database). Build: no Accelerate extension or `--no-engine` generate; `@prisma/adapter-pg` and `pg` already bundled as external modules; the build does not connect to the database.
+
 ## Activation (separate owner authorization; not done)
 1. Owner creates a connection string in the production database; the Console shows pooled and direct forms. Pooled → Netlify `DATABASE_URL` (production context only); direct → `DIRECT_URL`.
-2. Env-only release of the published commit (runbooks §3), then smoke: db-health, booking read, capacity lock, scheduled workers.
-3. Rollback: set `DATABASE_URL` back to the Accelerate value and release env-only; the Accelerate credential stays until the new path is stable.
-4. Scheduled workers and the backup runners are unaffected (backups use their own direct credential).
+2. Merge this PR, then a production release of master with only these two production values changed (runbooks §3), then smoke: db-health, booking read, capacity lock, scheduled workers.
+3. Monitoring for 24 h with explicit rollback triggers (database health failures, Prisma connection/timeout errors, webhook 5xx, lock-busy rate, stuck outbox leases, backend connections near the limit).
+4. Rollback: restore the previous published deploy while the Accelerate credential is still valid. Before that credential is revoked, build unpublished env-only rollback twins of the previous release targets with the new pooled credential (older code already supports `postgres://` through the adapter).
+5. Scheduled workers and the backup runners are unaffected (backups use their own direct credential).
