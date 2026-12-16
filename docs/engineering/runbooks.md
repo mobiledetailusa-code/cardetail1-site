@@ -83,6 +83,7 @@ Restore the previous production deploy. This is instant and does not rebuild.
 - A flag-only change rolls back by restoring the previous env value and republishing.
 - Revoking a credential breaks rollback targets that baked it.
 - **Rollback after a database credential is revoked (rebuild, ~20 min):** an unpublished draft cannot serve as a pre-built rollback twin, because Netlify gives CLI drafts the `deploy-preview` context and therefore that context's environment (tested 2026-12-16). Instead, rebuild the older commit with the current production environment: fresh worktree at the target commit on a local branch, real `npm ci`, then `BRANCH=master HEAD=master netlify deploy --prod --build --context production` (§3 checks apply). The rollback targets `148ec19f` and `25f4bb00` accept `postgres://` URLs through the adapter (default `pg` pool, max 10 per instance — validated on isolated infrastructure).
+- **F10 monitoring off without touching the jobs:** (1) silence alerts immediately: pause the `cd1-job-*` checks in Healthchecks (no deploy); (2) stop pings: delete `CD1_HC_PING_KEY` (production) and release; (3) stop event writes but keep expiry: set `CD1_OPS_EVENT_LOG=expire` and release (delete it only after 90 days). Scheduled functions keep running and responding exactly as before in every step; code rollback = restore `6b21fa3d`.
 - A DB migration has no automatic rollback. `LedgerEntry` is append-only, so never delete rows to roll back.
 
 ## 5. Security incident
