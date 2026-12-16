@@ -475,11 +475,19 @@ async function strongIndexStore() {
   });
   const { getStore } = require('./guarded-blobs');
   const opts = { name: SlotIndex.SLOT_INDEX_STORE, consistency: 'strong' };
-  if (!inFunction && process.env.NETLIFY_SITE_ID && process.env.NETLIFY_AUTH_TOKEN) {
-    opts.siteID = process.env.NETLIFY_SITE_ID;
-    opts.token = process.env.NETLIFY_AUTH_TOKEN;
+  const siteID = String(process.env.NETLIFY_SITE_ID || '').trim();
+  const token = String(process.env.NETLIFY_AUTH_TOKEN || '').trim();
+  if (!inFunction && siteID && token) return getStore({ ...opts, siteID, token });
+  try {
+    return getStore(opts);
+  } catch (err) {
+    // Scheduled functions run without the Blobs runtime context: fall back to the
+    // site credentials (same rule as tech-security.blobsStore), still strong reads.
+    if (inFunction && siteID && token && err && err.name === 'MissingBlobsEnvironmentError') {
+      return getStore({ ...opts, siteID, token });
+    }
+    throw err;
   }
-  return getStore(opts);
 }
 
 async function listKeys(store, prefix) {
