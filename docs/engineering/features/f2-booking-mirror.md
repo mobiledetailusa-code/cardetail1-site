@@ -35,7 +35,7 @@ Alert route for F2 reconciliation (code review 2026-12-18). `booking_reconciliat
 
 The same path delivered real `degraded occupancy` failures on 2026-12-16. Gaps:
 - A combined reason such as `occupancy+reconciliation` is dropped from the event, because the event token grammar has no `+`. The event keeps `outcome: degraded` without a reason.
-- Healthchecks e-mail receipt and the GCP uptime alert must be confirmed by the owner. Neither can be read without owner sign-in.
+- Delivery confirmed by the owner on 2026-12-18: the Healthchecks failure e-mails of 2026-12-16 and the GCP uptime alert e-mail were both received. The primary route is therefore proven end to end on real failures; the F2-specific `reconciliation` reason has not fired yet.
 No alert was triggered in production to test this.
 
 ## Release limits
