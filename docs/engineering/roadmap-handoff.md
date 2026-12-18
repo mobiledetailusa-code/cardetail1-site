@@ -42,20 +42,43 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | F6 | P1 | Historical ledger lineage | Open | Read-only lineage audit and immutable production vs synthetic classification |
 | F7 | P1 | Credential exposure | In progress: backups and production runtime moved to dedicated new credentials (2026-12-15/16, deploy `6b21fa3d`); legacy credential revocation (R1) pending ≥7 stable days | Coordinated rotation in an owner window (plan in owner-private storage) |
 | F8 | P2 | Admin session hardening | Open | Detail in owner-private storage |
-| F9 | P1 | Backup independence | Partial; cloud runner LIVE 2026-12-15 (schedules enabled), both runners synced 2026-12-16 to master `ed910a35` (excludes `cd1-ops-events`), Windows runner in parallel | Owner checklist in [features/cloud-backup-runner.md](features/cloud-backup-runner.md) §5, then 7 consecutive complete cloud days + timed restore (§6) |
-| F10 | P2 | Job supervision | Scheduled-function heartbeats and 90-day operational event log live; backup heartbeats and uptime email alert live | Validate F2/F4-specific primary/backup routing before activation |
+| F9 | P1 | Backup independence | Partial; cloud runner LIVE 2026-12-15 (schedules enabled), both runners synced 2026-12-16 to master `ed910a35` (excludes `cd1-ops-events`, verified by decrypted manifest 2026-12-17); cloud streak 3 consecutive COMPLETE days (12-15..12-17); Windows runner in parallel (missed 12-17, PC standby) | Exit criteria W1–W5 below |
+| F10 | P2 | Job supervision | **Active** (#484/#486/#487, deploy `6b22e587`): 4 scheduled-function heartbeats + backup/verify heartbeats all UP; 90-day event log writing; first natural retention purge 2026-12-17 09:17Z succeeded (0 deleted) with heartbeat and `job.run` event | Validate F2/F4-specific primary/backup routing before activation; gaps in [features/f10-job-supervision.md](features/f10-job-supervision.md) (function logs 7 d; no error-rate/Stripe/saturation alerts; no read UI) |
 | F11 | P2 | Documentation consistency | Corrected 2026-12-14 (had regressed after #476/#477) | Automated contradiction check in CI (optional) |
 | F12 | P3 | Dependency triage | Open | Lockfile update under freeze with test/bundle rerun |
+
+## Objective exit criteria (recorded 2026-12-18)
+
+None of these is executed without separate owner authorization.
+
+**R1: revoke the legacy database credential (F7)**
+- R1a: at least 7 full stable days on the dedicated application credential since P1 deploy `6b21fa3d` (2026-12-16), so the earliest date is **2026-12-24**. Stable means `db-health` reachable, no database-connection errors in function logs, and no unresolved DOWN in healthchecks.
+- R1b: no production consumer uses the legacy credential (production runtime and both backup runners verified on dedicated credentials); the `deploy-preview`, `branch-deploy` and `dev` contexts moved off it or explicitly accepted to break.
+- R1c: post-R1 rollback targets are built with the new credential only (`6b21fa3d` or later); `6b20754d` and older are marked invalid; a rollback after R1 is a `--prod --build` of an older commit, not a draft twin.
+- R1d: a fresh cloud `SUMMARY COMPLETE` the same day, before revoking.
+
+**Disable the Windows backup runner (F9)**
+- W1: 7 consecutive calendar days with a scheduled cloud `SUMMARY COMPLETE` (both destinations SHA-verified). Current streak 12-15..12-17, so the earliest date is **2026-12-21**; any FAIL or missing day resets it.
+- W2: at least one scheduled weekly `verify-remote` with `VERIFY OK` (first: 2026-12-20).
+- W3: timed restore within RTO 4 h. Done 2026-12-15 (5.8 s).
+- W4: heartbeat alert proven. Done 2026-12-15 (A8 drill).
+- W5: the Windows task is disabled, not deleted; local `.cd1bak`/`.cd1pg` files are kept until their retention ends.
+
+**Prisma plan downgrade (Starter to Free)**
+- P-a: W1 met, counting only days whose cloud run includes the PG dump.
+- P-b: an isolated restore of a cloud-runner PG dump with identical counts and money sums (runbooks §6.4a).
+- P-c: Free limits hold: ops below 50 % of 200K/month and storage below 50 % of 2 GB.
+- P-d: after R1, never in the same window as R1.
 
 ## Minimum work for a stable 12-month baseline
 
 Mandatory, in order:
 1. Done 2026-12-14: live switch verified paused; #478 released.
 2. Keep the switch paused; Google Ads/MRI evaluation starts only after ≥ 14 days of v2 events.
-3. F9: off-host backup execution with an external heartbeat ([cloud runner](features/cloud-backup-runner.md): Cloud Run Jobs → Google Drive + R2, healthchecks.io; live since 2026-12-15, timed restore done); complete the 7-day cloud streak before retiring the Windows runner.
-4. F7: coordinated rotation. Pooled TCP LIVE 2026-12-16 ([pooled-tcp-migration](features/pooled-tcp-migration.md)). Remaining: 24 h monitoring, minute-level uptime alerting (gap), SSL-mode normalization, then R1 after ≥7 stable days, then the remaining secret families.
+3. F9: off-host backup execution with an external heartbeat ([cloud runner](features/cloud-backup-runner.md): Cloud Run Jobs → Google Drive + R2, healthchecks.io; live since 2026-12-15, timed restore done); complete the 7-day cloud streak before retiring the Windows runner (criteria W1–W5).
+4. F7: coordinated rotation. Pooled TCP LIVE 2026-12-16 ([pooled-tcp-migration](features/pooled-tcp-migration.md)). Remaining: 24 h monitoring, minute-level uptime alerting (gap), SSL-mode normalization, then R1 after ≥7 stable days (criteria R1a–R1d), then the remaining secret families.
 5. F2: classify the portal visibility bound, measure authenticated latency and prove alert/capacity gates; then seek activation approval. No backfill is currently authorized.
-6. F4 only after F2: disposable two-store verification, then activation approval. F5 minimum remains required before CRM writes.
+6. F4 only after F2: disposable two-store verification, then activation approval. F5 minimum and F10 remain required before CRM writes.
 7. F6 before any financial or marketing reporting.
 8. F3 before `CD1_REQUEST_EXPIRY=enforce`; F8.
 
