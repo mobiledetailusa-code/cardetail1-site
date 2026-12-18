@@ -28,6 +28,16 @@ Classification (2026-12-18, read-only aggregate SQL in a `READ ONLY` transaction
 - The inventory flags them because `isArchivedOrTest` recognises only the `archived`, `isTest` and `archived_test` markers, not test ID prefixes.
 - Consequence: with F2 ON, these rows stop appearing in My Garage, which is the desired outcome. This gate is resolved as a classification. Any cleanup or marking of these rows is a separate production write that needs its own authorization.
 
+Alert route for F2 reconciliation (code review 2026-12-18). `booking_reconciliation_attention` itself is log-only (`email: false, sms: false`). The route to a person is indirect:
+1. When attention fires, `request-expiry-sweep` adds `reconciliation` to `degraded`.
+2. `job-heartbeat` then sends a `/fail` ping to Healthchecks, which e-mails the owner. This is the primary route.
+3. A 90-day operational event is written, and the function log is kept for 7 days. These are the backup routes.
+
+The same path delivered real `degraded occupancy` failures on 2026-12-16. Gaps:
+- A combined reason such as `occupancy+reconciliation` is dropped from the event, because the event token grammar has no `+`. The event keeps `outcome: degraded` without a reason.
+- Healthchecks e-mail receipt and the GCP uptime alert must be confirmed by the owner. Neither can be read without owner sign-in.
+No alert was triggered in production to test this.
+
 ## Release limits
 
 The flag is OFF by default. Legacy best-effort scheduling stays available while OFF, with the same monotonic SQL guard. Keep PRISMA_BOOKING_MIRROR configured when enabling F2. The 2026-12-17 inventory observed 500 booking keys in one page: 991 keys of headroom to the 1,500-key discovery cap, 491 to warning and 691 to escalation. A healthy pass can span 13–16 ticks (195–240 minutes) depending on priority retries. Operational limits remain 3 pages, batch 40, concurrency 4, 4-second response budget, retry queue 40, 8 due retries per 15-minute tick. There were no reconciliation markers, cursor or retry entries.
