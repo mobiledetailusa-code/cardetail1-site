@@ -14,7 +14,8 @@ Activated 2026-12-16 (#484 master `728020e2`, deploy `6b22ba6e`; #486 master `11
 Resolved 2026-12-16: the `request-expiry-sweep` `/fail` (`reason=occupancy`) came from a pre-existing F1 defect: `capacity-engine.strongIndexStore()` had no Blobs context in scheduled functions, so occupancy reconciliation returned `incidents_unreadable` every run. #487 (master `ed910a35`, deploy `6b22e587`) falls back to site credentials only on `MissingBlobsEnvironmentError`, keeps strong reads, and still fails closed without credentials. First scheduled run after release (19:45Z) succeeded; heartbeat UP; 0 open incidents. Backup exclusion is effective since both runners were synced to `ed910a35` the same day; no earlier backup contains events (the first event was written after the last backups of 12-16).
 
 ## Remaining F10 gaps
-- `attribution-retention-purge` heartbeat and event expiry: first run 2026-12-17 09:17Z.
+- `attribution-retention-purge`: first scheduled run 2026-12-17 09:17Z verified `success` (operational event). Event expiry not yet observed (first events expire after 90 days).
+- Non-success events store `outcome` and `statusCode` but not `reason`; the reason (for example a Prisma error code) is only in the function log, which Netlify keeps 7 days.
 - Netlify function logs themselves stay 7 days (plan limit); only the allowlisted events above are kept 90 days.
 - No alert on error *rates* inside successful runs, Stripe webhook health or backend-connection saturation (uptime check covers DB reachability only).
 - `cd1-ops-events` has no read UI; read with the site token (owner) only.
