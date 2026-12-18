@@ -103,9 +103,16 @@ function superviseScheduledJob(job, handler, { env = process.env, fetchImpl, onO
 }
 
 /** Short allowlisted token describing why a run did not succeed (no payload data). */
+// Lower-cased because the 90-day event log accepts only lower-case tokens: an upper-case code such as
+// `P2028` used to be dropped silently, leaving events without a reason.
 function failureReason(result, err) {
+  return rawFailureReason(result, err).toLowerCase();
+}
+
+function rawFailureReason(result, err) {
   const tok = (v) => (typeof v === 'string' && /^[a-z0-9][a-z0-9_.:-]{0,63}$/i.test(v) ? v : '');
-  if (err) return tok(err.code) || tok(err.name) || 'exception';
+  // Driver adapter errors carry the database code (for example 08P01) on `cause`.
+  if (err) return tok(err.cause && err.cause.originalCode) || tok(err.code) || tok(err.name) || 'exception';
   let body = null;
   try { body = result && result.body ? JSON.parse(result.body) : null; } catch { body = null; }
   if (body && Array.isArray(body.degraded) && body.degraded.length) return body.degraded.map(tok).filter(Boolean).join('+').slice(0, 64) || 'degraded';
