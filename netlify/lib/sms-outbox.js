@@ -149,6 +149,38 @@ function retryableProviderError(err) {
   return [429, 500, 502, 503, 504].includes(status);
 }
 
+// Claim transaction start budget. Production evidence (2026-12-16/18): on pooled TCP the pg pool
+// drops idle connections after 10 s, so every 2-minute worker tick opens a fresh connection to the
+// pooler. Prisma's default interactive maxWait (2 s) is shorter than the pool's connect timeout
+// (5 s, prisma.js poolOptions), so a slow pooler login surfaced as P2028 before any row was claimed.
+// Match the pool connect timeout here only; the global defaults stay unchanged.
+const CLAIM_TX_MAX_WAIT_MS = 5_000;
+const CLAIM_TX_TIMEOUT_MS = 5_000;
+// Stop claiming new rows once this much of the run has elapsed (scheduled functions stop at 30 s;
+// one more claim + send must still fit).
+const OUTBOX_RUN_BUDGET_MS = 15_000;
+
+// Connection-level failures that a later tick can recover from. Nothing was claimed when these
+// come out of claimNextSms: the claim transaction either never started or rolled back.
+const TRANSIENT_DB_CODES = new Set([
+  'P1001', 'P1002', 'P1008', 'P1017', 'P2024', 'P2028',
+  '57P01', '57P02', '57P03', '53300',
+  'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE',
+]);
+
+/** Sanitized, lower-case error code (no message text): driver cause first, then the error itself. */
+function dbErrorCode(err) {
+  const pick = (v) => (typeof v === 'string' && /^[A-Za-z0-9_]{2,32}$/.test(v) ? v : '');
+  const code = pick(err?.cause?.originalCode) || pick(err?.cause?.code) || pick(err?.code);
+  return code ? code.toLowerCase() : '';
+}
+
+function isTransientDbError(err) {
+  const code = dbErrorCode(err).toUpperCase();
+  if (!code) return false;
+  return TRANSIENT_DB_CODES.has(code) || code.startsWith('08'); // SQLSTATE class 08: connection exception
+}
+
 async function claimNextSms(prisma, now = new Date()) {
   const leaseToken = crypto.randomUUID();
   const leaseExpiresAt = new Date(now.getTime() + 60_000);
@@ -182,7 +214,7 @@ async function claimNextSms(prisma, now = new Date()) {
       }
     }
     return null;
-  });
+  }, { maxWait: CLAIM_TX_MAX_WAIT_MS, timeout: CLAIM_TX_TIMEOUT_MS });
 }
 
 function normalizeProviderStatus(value) {
@@ -460,10 +492,23 @@ async function processSmsOutbox(opts = {}) {
     return { ok: false, error: 'sms_outbox_unavailable', processed: 0 };
   }
   const limit = Math.min(20, Math.max(1, Number(opts.limit) || 10));
+  const clock = typeof opts.clock === 'function' ? opts.clock : Date.now;
+  const budgetMs = Number.isFinite(Number(opts.budgetMs)) ? Number(opts.budgetMs) : OUTBOX_RUN_BUDGET_MS;
+  const started = clock();
   let processed = 0;
   const results = [];
   while (processed < limit) {
-    const row = await claimNextSms(prisma, opts.now ? new Date(opts.now) : new Date());
+    if (clock() - started >= budgetMs) return { ok: true, processed, results, budgetExhausted: true };
+    let row;
+    try {
+      row = await claimNextSms(prisma, opts.now ? new Date(opts.now) : new Date());
+    } catch (err) {
+      // A transient connection failure before a claim leaves every row untouched: report it as a
+      // non-ok run (sanitized code only) instead of throwing, so the platform does not replay the
+      // invocation; the next scheduled tick retries. Anything else still throws.
+      if (!isTransientDbError(err)) throw err;
+      return { ok: false, error: 'db_unavailable', reason: dbErrorCode(err), processed, results };
+    }
     if (!row) break;
     results.push(await processClaimedSms(row, { ...opts, prisma, env }));
     processed += 1;
@@ -522,6 +567,10 @@ module.exports = {
   normalizeProviderStatus,
   enqueueSms,
   claimNextSms,
+  dbErrorCode,
+  isTransientDbError,
+  CLAIM_TX_MAX_WAIT_MS,
+  OUTBOX_RUN_BUDGET_MS,
   claimSmsById,
   processClaimedSms,
   processSmsOutbox,
