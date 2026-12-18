@@ -166,12 +166,23 @@ const TRANSIENT_DB_CODES = new Set([
   'P1001', 'P1002', 'P1008', 'P1017', 'P2024', 'P2028',
   '57P01', '57P02', '57P03', '53300',
   'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE',
+  'CONN_TERMINATED', 'CONNECT_TIMEOUT',
+]);
+
+// pg / pg-pool raise these without a code when the server or pooler drops or never completes the
+// connection. Exact messages only (fixed library strings, no data): mapped to a stable token.
+const PG_CONNECTION_MESSAGES = new Map([
+  ['Connection terminated unexpectedly', 'CONN_TERMINATED'],
+  ['Connection terminated due to connection timeout', 'CONNECT_TIMEOUT'],
+  ['timeout exceeded when trying to connect', 'CONNECT_TIMEOUT'],
 ]);
 
 /** Sanitized, lower-case error code (no message text): driver cause first, then the error itself. */
 function dbErrorCode(err) {
   const pick = (v) => (typeof v === 'string' && /^[A-Za-z0-9_]{2,32}$/.test(v) ? v : '');
-  const code = pick(err?.cause?.originalCode) || pick(err?.cause?.code) || pick(err?.code);
+  const known = (e) => (e && typeof e.message === 'string' ? PG_CONNECTION_MESSAGES.get(e.message) || '' : '');
+  const code = pick(err?.cause?.originalCode) || pick(err?.cause?.code) || pick(err?.code)
+    || known(err?.cause) || known(err);
   return code ? code.toLowerCase() : '';
 }
 

@@ -6,7 +6,7 @@
 require('./helpers/availability-store').useDefaultAvailabilityStore();
 
 const net = require('node:net');
-const { describe, it, before, after } = require('node:test');
+const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 
 const outbox = require('../netlify/lib/sms-outbox');
@@ -44,6 +44,11 @@ describe('transient database error classification', () => {
     assert.equal(outbox.isTransientDbError(adapterError('08P01')), true);
     assert.equal(outbox.isTransientDbError(Object.assign(new Error('x'), { code: 'ECONNRESET' })), true);
     assert.equal(outbox.isTransientDbError(prismaError('P2024')), true);
+    // pg / pg-pool fixed messages without a code (seen on Linux when the pooler drops the socket).
+    assert.equal(outbox.dbErrorCode(new Error('Connection terminated unexpectedly')), 'conn_terminated');
+    assert.equal(outbox.isTransientDbError(new Error('Connection terminated unexpectedly')), true);
+    assert.equal(outbox.isTransientDbError(new Error('timeout exceeded when trying to connect')), true);
+    assert.equal(outbox.isTransientDbError(new Error('Connection terminated unexpectedly for +1 555 0100')), false);
   });
 
   it('does not treat data or logic errors as transient', () => {
@@ -177,6 +182,8 @@ describe('pooled TCP slow-connection behaviour (disposable PostgreSQL)', { skip:
       },
     };
   }
+
+  beforeEach(() => { delayMs = 0; refuse = false; });
 
   before(async () => {
     const upstream = new URL(DB_URL);
