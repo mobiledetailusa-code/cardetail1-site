@@ -22,7 +22,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | Decision | Verdict | Gate to change it |
 |---|---|---|
 | Release #478 | Done (2026-12-14) | — |
-| Activate F2 (`CD1_DURABLE_BOOKING_MIRROR`) | NO-GO | Classify/resolve the 164-row, 2-account portal visibility bound; authenticated My Garage p50/p95; alert-route proof; same-day backup; owner approval |
+| Activate F2 (`CD1_DURABLE_BOOKING_MIRROR`) | NO-GO | ~~Classify the 164-row bound~~ done 2026-12-18: all synthetic (see f2-booking-mirror.md); authenticated My Garage p50/p95; alert-route proof; same-day backup; owner approval |
 | Activate F4 (`CD1_CONFLICT_SAFE_ACCOUNT_LINK`) | NO-GO | After safe F2 activation; disposable two-store verification; owner approval (paired active inventory is clean) |
 | Automatic confirmation | NO-GO to run; confirm paused | F1 owner alert and pending queue validated; F5 minimum; owner decision |
 | CRM assisted writes | NO-GO | F4 active; F5 minimum; keep verbal SMS gates OFF; owner approval |
@@ -35,7 +35,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | # | Prio | Topic | Status | Remaining to close |
 |---|---|---|---|---|
 | F1 | P1 | Confirmation without verified occupancy | **Closed** (code + production) | Validate the `confirmation_occupancy_unresolved` alert and pending queue before reopening automatic confirmation |
-| F2 | P1 | Durable booking mirror | Implemented, **inactive** | 164-row visibility lineage/decision; authenticated latency; alert route; staging capacity; activation approval |
+| F2 | P1 | Durable booking mirror | Implemented, **inactive** | 164-row bound classified synthetic (2026-12-18); authenticated latency; alert route; staging capacity; activation approval |
 | F3 | P2 | Request-expiry shadow mode | Open | Make shadow record what enforce would do; policy for old holds before `enforce` |
 | F4 | P2 | Cross-store account ownership | Implemented, **inactive**; paired active inventory clean | Two-store verification and activation approval after F2 |
 | F5 | P2 | Notification delivery state | Open | Durable ambiguous-submission state, no automatic resend from it, scheduled e-mail retry |

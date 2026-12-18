@@ -22,6 +22,12 @@ The stable paired window counted 509 Blob keys (9 internal), 500 projected recor
 
 F2 must remain OFF. Activating its authoritative-Blob read rule would withhold 164 currently active mirror-only rows linked to 2 active accounts; both accounts have no verified active Blob history and could lose their entire visible My Garage history. This is a visibility-risk bound, not authorization to restore or backfill. Classify those rows under F6 and obtain an explicit owner decision before reconsidering activation.
 
+Classification (2026-12-18, read-only aggregate SQL in a `READ ONLY` transaction; no rows changed): all 164 rows are **synthetic**, so no real customer history is at risk.
+- 163 rows belong to one account. Every ID carries the test-suite prefix `TESTDB-PKGIDX-`; none has an e-mail, a name, a preferred date, a source or a Stripe reference, and none has a `LedgerEntry`. They were created 2026-07-19 → 2026-09-07, which matches the period when tests wrote to production (see the test-isolation preload/guards). The same account's 26 real-flow bookings are Blob-backed and are not in the bound.
+- 1 row belongs to the second account: a `CD1-TOK` test ID, a test-domain e-mail, a 2099 preferred date, and no ledger entry.
+- The inventory flags them because `isArchivedOrTest` recognises only the `archived`, `isTest` and `archived_test` markers, not test ID prefixes.
+- Consequence: with F2 ON, these rows stop appearing in My Garage, which is the desired outcome. This gate is resolved as a classification. Any cleanup or marking of these rows is a separate production write that needs its own authorization.
+
 ## Release limits
 
 The flag is OFF by default. Legacy best-effort scheduling stays available while OFF, with the same monotonic SQL guard. Keep PRISMA_BOOKING_MIRROR configured when enabling F2. The 2026-12-17 inventory observed 500 booking keys in one page: 991 keys of headroom to the 1,500-key discovery cap, 491 to warning and 691 to escalation. A healthy pass can span 13–16 ticks (195–240 minutes) depending on priority retries. Operational limits remain 3 pages, batch 40, concurrency 4, 4-second response budget, retry queue 40, 8 due retries per 15-minute tick. There were no reconciliation markers, cursor or retry entries.
