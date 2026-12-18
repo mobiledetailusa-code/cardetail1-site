@@ -43,7 +43,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | F7 | P1 | Credential exposure | In progress: backups and production runtime moved to dedicated new credentials (2026-12-15/16, deploy `6b21fa3d`); legacy credential revocation (R1) pending ≥7 stable days | Coordinated rotation in an owner window (plan in owner-private storage) |
 | F8 | P2 | Admin session hardening | Open | Detail in owner-private storage |
 | F9 | P1 | Backup independence | Partial; cloud runner LIVE 2026-12-15 (schedules enabled), both runners synced 2026-12-16 to master `ed910a35` (excludes `cd1-ops-events`), Windows runner in parallel | Owner checklist in [features/cloud-backup-runner.md](features/cloud-backup-runner.md) §5, then 7 consecutive complete cloud days + timed restore (§6) |
-| F10 | P2 | Job supervision | Backup heartbeats live; uptime check + email alert live (2026-12-16); scheduled-function heartbeats and 90-day event log prepared in #484 (inactive); runner logs kept 90 days | Activate #484 (`CD1_HC_PING_KEY`, `CD1_OPS_EVENT_LOG=1`; see features/f10-job-supervision.md) |
+| F10 | P2 | Job supervision | Scheduled-function heartbeats and 90-day operational event log live; backup heartbeats and uptime email alert live | Validate F2/F4-specific primary/backup routing before activation |
 | F11 | P2 | Documentation consistency | Corrected 2026-12-14 (had regressed after #476/#477) | Automated contradiction check in CI (optional) |
 | F12 | P3 | Dependency triage | Open | Lockfile update under freeze with test/bundle rerun |
 
