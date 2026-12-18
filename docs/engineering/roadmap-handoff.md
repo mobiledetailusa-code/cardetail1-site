@@ -22,7 +22,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | Decision | Verdict | Gate to change it |
 |---|---|---|
 | Release #478 | Done (2026-12-14) | — |
-| Activate F2 (`CD1_DURABLE_BOOKING_MIRROR`) | NO-GO | ~~Classify the 164-row bound~~ done 2026-12-18: all synthetic (see f2-booking-mirror.md); authenticated My Garage p50/p95; alert-route proof; same-day backup; owner approval |
+| Activate F2 (`CD1_DURABLE_BOOKING_MIRROR`) | NO-GO | ~~Classify the 164-row bound~~ done 2026-12-18: all synthetic (see f2-booking-mirror.md); My Garage baseline measured 2026-12-18 (p50 12.0 s / p95 19.8 s on the 191-item worst-case account, F2 OFF): re-measure with F2 ON on staging; alert-route proof; same-day backup; owner approval |
 | Activate F4 (`CD1_CONFLICT_SAFE_ACCOUNT_LINK`) | NO-GO | After safe F2 activation; disposable two-store verification; owner approval (paired active inventory is clean) |
 | Automatic confirmation | NO-GO to run; confirm paused | F1 owner alert and pending queue validated; F5 minimum; owner decision |
 | CRM assisted writes | NO-GO | F4 active; F5 minimum; keep verbal SMS gates OFF; owner approval |
