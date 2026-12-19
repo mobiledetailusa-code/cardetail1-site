@@ -108,3 +108,73 @@ v2 events need Analytics consent, so a v2 count of 0 next to a non-zero `booking
 - **Per-stage abandonment:** not measurable until v2 has volume.
 - **Queue:** 4 opportunities, all Garage Plan "new" from July/August 2026, $0 value. Two are `release_gate_preview` test records. No live commercial follow-up is pending.
 - **Opportunities to act on:** recover start→submit abandonment (53 sessions in 30 days, all before the collection drop); restore traffic first (ads paused, organic plan in progress).
+
+## Phase 1 close-out (2026-12-19)
+
+### End-to-end v2 validation (production, isolated browser)
+
+- Isolated browser with no cookies, landing on `/?utm_source=cd1_qa_audit&utm_medium=qa_internal&utm_campaign=mri_v2_e2e_dec19`. Consent given explicitly as "Analytics only" (marketing off).
+- Walked category → vehicle → package → info → review with fictional contact data and stopped at review. Nothing was submitted: there were 0 calls to `submit-booking`, `create-setup-intent` or `submit-inquiry`. No draft, lead or booking was created.
+- **Emission:** 11 `revenue-event` POSTs, all returning 200.
+- **Storage:** 11 records under `revenue-events/2026-12-19/`, all tagged with the QA UTMs. Nine of them carry `booking_session_id` and `event_definition_version = booking-funnel-v2-2026-12-13`:
+  - `booking_started`, `package_selected`, `booking_vehicle_selected`, `booking_contact_submitted`;
+  - `booking_stage_viewed` × 5 (category, vehicle, package, info, review).
+- **Privacy:** none of the typed name, phone, email or address appears in any stored record.
+- **Classification and exclusion:** run against these records, the production module (`3adbf6b0`) counts 0 at every v2 stage and 0 starts, because every record is QA. As a control, the same records with the UTMs removed count 1 at each of the 5 stages and 2 starts. The v2 classifier works and QA is excluded from commercial indicators.
+- **Authenticated admin confirmation (after re-login):** `view=funnel` returned `complete` for 2026-11-19 → 2026-12-19, with 1,047 keys, 1,035 counted, `qaExcluded` 12 and 0 read failures. Every v2 stage is still 0, so the QA session is not in the commercial figures.
+- **Edge case seen:** the first call after login took 4.05 s, stopped at the 4 s budget, and returned `truncated` with `lowerBound` set on every figure. That is the intended label, not a wrong total. The next calls were complete in about 3.9 s. Event volume (~1,050/30 days) is now close to the 4 s budget, so Phase 2 daily aggregates are the fix before volume grows.
+- **Known gaps:**
+  - `booking_step` numbers are internal panel numbers. The UI shows Vehicle as step 2, while the event records step 3. Stage names are correct; use `booking_stage`, not `booking_step`.
+  - QA sessions are classified `traffic_type: referral`.
+  - GA4 also receives QA sessions when analytics consent is given. GA4 has no exclusion for `cd1_qa_audit` (a configuration change, not made).
+
+### Consent-gated collection since 2026-12-14: findings
+
+- **No code or consent change explains a break on 12-14.**
+  - `consent-manager.js` was last changed 2026-12-03 and `revenue-event.js` 2026-12-09.
+  - #478 changed `revenue-events.js` only in three ways: it allow-listed the v2 events, and it stopped a duplicate GA4 page view and a duplicate internal `page_view` inside the embedded booking frame (`?embed=1`). The parent page still counts the visit.
+  - Today's end-to-end run proves the pipeline works after consent.
+- **The baseline was already small and uneven.** Stored events per day, 12-07 → 12-19: 2, 3, 27, 1, 35, 1, 70, 6, 1, 0, 0, 0, 13 (12-19 is QA).
+  - The large days are 1–2 long sessions each. For example, 12-13 is 67 events from one direct desktop session.
+  - Consented paid sessions were about 1 per active day (12-11: 1, 12-13: 2, 12-14: 1). "~5–7 sessions/day" described late November, when campaigns ran at volume.
+- **What changed after 12-14** is the absence of long direct sessions, plus zero consented paid sessions on 12-15 → 12-17 while Ads still delivered clicks. That is consistent with low traffic multiplied by the analytics opt-in rate. It is not a collection fault.
+- **Limit:** there is no consent-free visit counter, so traffic volume cannot be separated from the opt-in rate with first-party data. GSC daily clicks (consent-free, organic only) and Ads daily clicks are the independent references. Re-read them when the reporting quota resets; the connector resets 2026-12-25.
+
+## Phase 2 plan: unified channels, funnel and revenue panel (proposal, not authorized)
+
+**Goal:** one admin view answers, per channel and per period:
+
+> spend → clicks → visits → booking starts → requests → confirmed → paid revenue
+
+Each figure shows its coverage, and a figure is shown as complete only when its source is complete.
+
+| # | Workstream | Source | Notes |
+|---|---|---|---|
+| 1 | Channel spend and clicks | Google Ads daily (manual CSV or API read), GSC daily clicks | Read-only import into a daily aggregate. No new tracker, no paid service. |
+| 2 | Consented behaviour | Existing `revenue-events` (v2 funnel) | Reuse Phase 1 loaders. Aggregates per day by channel and stage; raw events kept. |
+| 3 | Requests and bookings | Booking records / ledger (consent-independent) | Joined by booking reference and stored attribution (CAPTURE already on). |
+| 4 | Paid revenue | Payments ledger | Confirmed and paid only. No estimates presented as revenue. |
+| 5 | Coverage model | Per source | `complete / partial / unavailable`. The ratio of consented to independent visits is shown as an opt-in estimate, never used to scale numbers up. |
+| 6 | QA and test hygiene | UTMs plus fixture rules | Extend the exclusion to the `release_gate_preview` records at read time (no data mutation); add the GA4 QA filter after owner approval. |
+
+**Milestones:**
+
+| Milestone | Scope |
+|---|---|
+| P2.1 | Daily aggregate store and backfill-free forward aggregation, behind a flag, with the read-only panel. |
+| P2.2 | Ads and GSC daily import, by manual upload first. |
+| P2.3 | Revenue join and channel ROAS, with lower-bound labelling. |
+| P2.4 | Reassess v2 at ≥ 30 consented starts. |
+
+**Decisions needed from the owner:**
+
+- whether an anonymous, cookieless, consent-free daily visit counter is acceptable under the privacy policy;
+- whether to apply the GA4 QA filter;
+- the Ads data source (manual CSV vs API).
+
+**Exit criteria:**
+
+- p95 < 5 s for the panel;
+- figures reconcile with the ledger;
+- QA excluded and shown;
+- no figure shown as complete when its source is partial.
