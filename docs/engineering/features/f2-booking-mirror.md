@@ -57,6 +57,8 @@ Reconciliation: one full pass takes 13 ticks (195 min) at 25 ms reads, with no t
 
 Alert route: `tests/f2-reconciliation-alert-route.test.js` covers failed, conflict, retry, pending marker ≥ 30 min, retry overflow, listing limit, timeout and identity-pending. Each one yields `degraded: ['reconciliation']`, no success ping, heartbeat reason `reconciliation` (Healthchecks e-mail), and an ops event that keeps the reason. A healthy pass pings success with no alert. Known gap: combined with an F1 failure, the event drops the `occupancy+reconciliation` reason (the heartbeat still fails). Existing F2 suites: 66/66 with disposable PostgreSQL.
 
+**Update 2026-12-18 (later):** the two operational blockers below are fixed in PR #494 ([f2-reconciliation-budget.md](f2-reconciliation-budget.md)), which adds the adaptive budget, ETag change detection, no-progress alerting and an F1+F2 event reason. The benchmark and alert-route tests moved there. Re-run with 30 samples: 0 alert ticks, changed bookings synced within 1 tick, My Garage ON +2.9–3.7 %. A second blocker was found and fixed there too: marker discovery took a full slow pass. Current verdict: **NO-GO until #494 is merged and deployed with F2 OFF**, then the release criteria in that file.
+
 ### Verdict 2026-12-18: **NO-GO** (code and data integrity ready; operations not)
 Blockers:
 1. Reconciliation budget: measure the strong-read latency of a scheduled function (no isolated staging exists, because previews share production data). If 40 records do not fit in 4 s, either alert on `timedOut` only when a tick makes no progress (or after N consecutive ticks), or lower the batch size or raise the concurrency in a reviewed PR.

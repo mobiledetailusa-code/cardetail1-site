@@ -35,7 +35,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | # | Prio | Topic | Status | Remaining to close |
 |---|---|---|---|---|
 | F1 | P1 | Confirmation without verified occupancy | **Closed** (code + production) | Validate the `confirmation_occupancy_unresolved` alert and pending queue before reopening automatic confirmation |
-| F2 | P1 | Durable booking mirror | Implemented, **inactive**; 2026-12-18 verdict **NO-GO** ([readiness](features/f2-booking-mirror.md)): integrity, latency (+7 %) and alert route proven on a disposable copy | Reconciliation 4 s budget times out at production-like latency (measure, then fix the timeout alerting); same-day backup; owner approval |
+| F2 | P1 | Durable booking mirror | Implemented, **inactive**; 2026-12-18 verdict **NO-GO** ([readiness](features/f2-booking-mirror.md)): integrity, latency (+7 %) and alert route proven on a disposable copy | PR #494 (draft): adaptive budget + ETag change detection fixes the timeout and slow-discovery blockers (0 alert ticks in benchmark); merge+deploy with F2 OFF, then same-day backup, owner approval, criteria in [f2-reconciliation-budget](features/f2-reconciliation-budget.md) |
 | F3 | P2 | Request-expiry shadow mode | Open | Make shadow record what enforce would do; policy for old holds before `enforce` |
 | F4 | P2 | Cross-store account ownership | Implemented, **inactive**; paired active inventory clean | Two-store verification and activation approval after F2 |
 | F5 | P2 | Notification delivery state | Open | Durable ambiguous-submission state, no automatic resend from it, scheduled e-mail retry |
