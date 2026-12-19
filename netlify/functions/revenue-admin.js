@@ -11,6 +11,8 @@ const { enqueueRecoveryJob, cancelRecoveryForLead } = require('../lib/revenue-re
 const { hubspotEnabled, upsertContact } = require('../lib/hubspot-adapter');
 const {
   buildRevopsDashboard,
+  buildRevopsFunnel,
+  buildRevopsQueue,
   loadOpportunities,
   buildPriorityQueue,
   sanitizeOpportunityForAdmin,
@@ -80,6 +82,16 @@ exports.handler = async (event) => {
     if (event.httpMethod === 'GET') {
       const q = event.queryStringParameters || {};
       const view = String(q.view || 'dashboard').toLowerCase();
+
+      // Phase 1 MRI: the admin tab loads the funnel and the queue separately,
+      // so a slow event scan never blocks the opportunity queue.
+      if (view === 'funnel') {
+        return revopsJson(200, await buildRevopsFunnel(q));
+      }
+
+      if (view === 'queue') {
+        return revopsJson(200, await buildRevopsQueue(q));
+      }
 
       if (view === 'dashboard' || view === 'summary') {
         const dashboard = await buildRevopsDashboard(q);
