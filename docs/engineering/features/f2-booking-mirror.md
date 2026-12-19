@@ -59,6 +59,8 @@ Alert route: `tests/f2-reconciliation-alert-route.test.js` covers failed, confli
 
 **Update 2026-12-18 (later):** the two operational blockers below are fixed in PR #494 ([f2-reconciliation-budget.md](f2-reconciliation-budget.md)), which adds the adaptive budget, ETag change detection, no-progress alerting and an F1+F2 event reason. The benchmark and alert-route tests moved there. Re-run with 30 samples: 0 alert ticks, changed bookings synced within 1 tick, My Garage ON +2.9–3.7 %. A second blocker was found and fixed there too: marker discovery took a full slow pass. Current verdict: **NO-GO until #494 is merged and deployed with F2 OFF**, then the release criteria in that file.
 
+**Update 2026-12-19:** #494 is LIVE with F2 OFF (squash `896866ea`, deploy `6b26d910`, rollback `6b26213a`). Read-only production checks passed: ETags present and content-derived on 509/509 keys; 0 commercial mirror-only rows (all 199 identity-bearing mirror-only rows are synthetic). Activation is now an owner decision; the 72 h monitoring and rollback plan is in [f2-reconciliation-budget.md](f2-reconciliation-budget.md).
+
 ### Verdict 2026-12-18: **NO-GO** (code and data integrity ready; operations not)
 Blockers:
 1. Reconciliation budget: measure the strong-read latency of a scheduled function (no isolated staging exists, because previews share production data). If 40 records do not fit in 4 s, either alert on `timedOut` only when a tick makes no progress (or after N consecutive ticks), or lower the batch size or raise the concurrency in a reviewed PR.
@@ -71,7 +73,7 @@ F2 is one global flag; there is no per-account rollout. Gradual means staged obs
 1. Set `CD1_DURABLE_BOOKING_MIRROR=true` in the production context only, keep `PRISMA_BOOKING_MIRROR` configured, and release with the CLI-bundled procedure (env is baked into the deploy).
 2. First 2 sweep ticks: heartbeat UP, the summary logs `scanned>0` with no failed, conflict or timedOut, and F1 occupancy stays ok.
 3. Full pass (about 13 ticks, 3–4 h): counters stay clean, retryQueue is 0, oldestPending is under 30 min.
-4. My Garage spot check on the owner account: 26+ commercial items, no `TESTDB-PKGIDX-`, complete, p50 within +15 % of 12.0 s.
+4. My Garage spot check on the owner account: every Blob-backed item still listed (the count may drop only by synthetic mirror-only rows), no `TESTDB-`/`CD1-TOK`/`CD1-IDX` rows, complete, p50 within +15 % of 12.0 s.
 5. 24 h and 72 h checks: no reconciliation alert, and no customer complaint about missing history.
 
 Rollback: republish the previous deploy, whose env has the flag OFF (fastest), or set the flag to false and redeploy. Markers written while ON are inert with the flag OFF. Triggers: any reconciliation alert that is not a timeout, a commercial booking missing from My Garage, F1 degradation, or p95 above 25 s.
