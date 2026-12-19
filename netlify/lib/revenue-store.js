@@ -21,7 +21,7 @@ const REVENUE_STORES = Object.freeze({
 
 const RETENTION_DAYS = {
   events: 400,
-  aggregates: 400,
+  aggregates: 92, // derived; see revops-daily-aggregates AGG_RETENTION_DAYS
   households: 730,
   leads: 730,
   opportunities: 730,

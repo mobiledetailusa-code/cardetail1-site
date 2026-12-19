@@ -54,8 +54,26 @@ async function runWithOpsRetention(event, context) {
     opsOk = false;
     console.warn('[ops-event-log] purge failed', String(err && err.name || 'error'));
   }
+  // MRI Phase 2: aggregate retention, whatever the aggregates flag says, so a
+  // summary never outlives its raw day or the 92-day window. Skipped outside
+  // the Netlify runtime (tests) and on shared previews.
+  let aggOk = true;
+  const purgeAggregates = (deps && deps.purgeAggregates)
+    || (require('../lib/revenue-store').runningInNetlifyFunction() && !sharedPreviewContext()
+      ? require('../lib/revops-daily-aggregates').purgeAggregates : null);
+  if (purgeAggregates) {
+    try {
+      const r = await purgeAggregates();
+      console.log('[revops-aggregates] purge', r);
+      if (r.failures) aggOk = false;
+    } catch (err) {
+      aggOk = false;
+      console.warn('[revops-aggregates] purge failed', String(err && err.name || 'error'));
+    }
+  }
   const res = await runJob(event, context);
   if (!opsOk && res && res.statusCode < 400) return json(503, { ok: false, reason: 'ops_event_purge_failed' });
+  if (!aggOk && res && res.statusCode < 400) return json(503, { ok: false, reason: 'aggregate_purge_failed' });
   return res;
 }
 

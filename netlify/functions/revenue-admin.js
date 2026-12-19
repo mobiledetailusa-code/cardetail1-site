@@ -214,8 +214,8 @@ exports.handler = async (event) => {
       const mode = dailyAggregates.aggregateMode();
       if (mode !== 'write') return revopsJson(409, { ok: false, error: 'aggregates_write_disabled' });
       const range = parseDateRange({ from: body.from, to: body.to });
-      const result = await dailyAggregates.rebuildDays(range, { mode });
-      await auditAdminAction(admin.username, 'rebuild_daily_aggregates', { from: range.fromDay, to: range.toDay, rebuilt: result.rebuilt.length, skipped: result.skipped.length });
+      const result = await dailyAggregates.rebuildDays(range, { mode, full: body.full === true });
+      await auditAdminAction(admin.username, 'rebuild_daily_aggregates', { from: range.fromDay, to: range.toDay, full: body.full === true, rebuilt: result.rebuilt.length, skipped: result.skipped.length });
       return revopsJson(200, result);
     }
 

@@ -6,10 +6,10 @@ State: implemented (draft PR), not merged, not deployed. Flag `REVOPS_DAILY_AGGR
 |---|---|
 | Entry points | `revenue-admin` `view=funnel` (uses aggregates when the flag is `read`/`write`); `view=aggregate-status[&reconcileDay=YYYY-MM-DD]` (read-only freshness map and one-day reconciliation); POST `action=rebuild_daily_aggregates {from,to}` (refused with 409 unless `write`; audited) |
 | Dependencies | `netlify/lib/revops-daily-aggregates.js`; reducer in `netlify/lib/revops-dashboard.js` (`reduceEvents`, `mergeReduced`, `serializeReduced`) |
-| Data ownership | Reads `revenue-events` (authoritative, never written). Writes `revenue-aggregates`, key `daily/v1/<UTC day>` (derived; safe to delete; rebuilt from raw) |
+| Data ownership | Reads `revenue-events` (authoritative, never written). Writes `revenue-aggregates`, key `daily/v1/<UTC day>` (derived; safe to delete; rebuilt from raw; 92-day retention enforced daily) |
 | Parameters | Time budget 1.5 s; raw-read cap 2,000 per request; reads: lists 6, aggregate gets 8, event gets 16 in flight; per-day listing cap 2,000 keys (a day at the cap is declared `events_day_overflow`, never trusted); admin rebuild budget 20 s per call |
 | Flags | `REVOPS_DAILY_AGGREGATES`: `off` (default; Phase 1 path, aggregates store untouched) / `read` (uses aggregates that match the raw key list, reads only what they lack, never writes) / `write` (same, and persists refreshed days) |
-| Tests | `tests/revops-daily-aggregates.test.js` (16), plus the Phase 1 suites. Benchmark: `node --require ./tests/support/test-isolation.cjs scripts/bench-revops-aggregates.js [latencyMs]` (in-memory, disposable) |
+| Tests | `tests/revops-daily-aggregates.test.js` (19), plus the Phase 1 suites. Benchmark: `node --require ./tests/support/test-isolation.cjs scripts/bench-revops-aggregates.js [latencyMs]` (in-memory, disposable) |
 
 ## Design
 
@@ -45,7 +45,6 @@ The current day is handled the same way, so in `write` mode each request reads o
 - **Unique sessions across days:** sessions are unioned as pseudonymous keys. The new summary field `uniqueSessions` counts a session seen on several days once; v2 stage reach counts once per booking session across days. Tested.
 - **Late events and safe reprocessing:** late events are handled as a delta. Content is a pure function of the key list, so repeated or concurrent rebuilds converge to byte-identical records (tested). A read failure or time cut is never persisted, and the result is a declared lower bound.
 - **Concurrency:** writes are last-writer-wins with content that is a pure function of the key list. Two concurrent requests converge. An older record written after a newer one is detected as `delta` on the next read and costs one extra read; it is never a wrong total. Tested.
-- **Retention:** if raw ids vanish, the day is `stale` and recomputed from what remains. If a day is fully purged, `write` mode and the rebuild action delete its aggregate, and `read` mode ignores it. Aggregates never delete raw events. Any future `revenue-events` purge must run a rebuild (or delete `daily/v1/<day>`) for days outside the 90-day view range. Tested.
 - **Session dedup without event ids:** a session (anonymous or booking) seen on several days counts once whatever the event ids. A legacy duplicate stored under two days stays one session; event totals follow the stored rows, as on the raw path. Tested.
 - **Flag off:** zero reads, writes or deletes on `revenue-aggregates`, and zero raw writes (tested). Compared with the master implementation on 1,200 events, every field is byte-identical except the new additive `summary.uniqueSessions`. Equal-count breakdown rows keep the raw first-seen order; only the aggregate path orders ties by name.
 - **Reconciliation:** each read checks the key-list digest. `view=aggregate-status&reconcileDay=` recomputes a day fully from raw and lists any differing fields; a test tampers a record and expects `eventCounts` to be reported.
@@ -64,31 +63,93 @@ The current day is handled the same way, so in `write` mode each request reads o
 - The one-off build is the backfill. With the 20 s admin budget it takes 1–9 calls, and each call skips days already fresh. It must not run without owner authorization.
 - Aggregate size at 50,000 events per month: about 65 KB per day.
 
-## Activation (each step needs owner authorization)
+## Retention
 
-1. Merge and deploy with the flag absent. Behaviour is unchanged.
-2. Sync both backup runners to a commit that classifies `revenue-aggregates`, so a new store is not reported as unclassified.
-3. Set the flag to `write` and run `rebuild_daily_aggregates` over the 30-day window. This is the backfill.
-4. Compare `view=funnel` under `write` with a one-off raw run for the same day range. Then reconcile 3 random days with `view=aggregate-status&reconcileDay=`. Exit criteria: zero differing fields and status `complete`.
-5. Measure p50/p95 authenticated (target p95 < 2 s).
-- **Rollback:** remove the flag (back to the raw path). The aggregates store can be left in place or deleted.
+- **Window:** aggregates live at most 92 days, which is the 90-day maximum view range plus 2. They never outlive their raw day.
+- **Daily purge:** the scheduled job `attribution-retention-purge` (09:17 UTC) runs `purgeAggregates()` whatever the flag says. It deletes any aggregate that:
+  - is older than 92 days;
+  - has an empty raw day;
+  - is stale: it holds ids no longer present in raw, after a purge or a write that raced one.
+- **Failures:** a purge failure makes the run fail (503), so the F10 heartbeat reports it.
+- **With no aggregates:** the job is one list call and writes nothing.
+- **What an aggregate holds:** pseudonymous session keys and event ids, only for raw days that still exist. No contact data, no free text, no raw session ids.
+- **Backups:** `revenue-aggregates` is classified `ephemeral` in `scripts/lib/blob-backup-core.js`, so it is never exported. Runners pinned to an older commit export unclassified stores by default, which would keep the session keys for the 30-day backup retention. Hence step 2 of the activation runbook below.
 
-## Phase 2 sources: architecture for Search Console, GBP, GA4 and Google Ads (not implemented)
+## Correctness under concurrency and purges
 
-The same store and the same contract apply. Each source writes daily records under `sources/<source>/v1/<day>` with its own `coverage` (`complete` / `partial` / `unavailable`, `fetchedAt`, `sourceVersion`). The unified panel joins records by day and channel, and a figure is complete only when every source it uses is complete for the range.
+A figure is labelled `complete` only if every day in the range is in one of these states:
 
-| Source | Data per day | First ingestion (no cost) | Later | Notes |
-|---|---|---|---|---|
-| Google Ads | spend, clicks, impressions, conversions by campaign | Manual CSV upload through an admin action | Ads API read-only (developer token approval) | Join on `utm_campaign` and the stored click-id presence; never on PII |
-| Search Console | clicks, impressions, CTR, position by page and query group | CSV export upload | Search Console API (free) | Consent-free organic reference |
-| GA4 | sessions, key events by channel | CSV/exploration export | GA4 Data API (free quota) | Consent-gated like internal events: a comparison, not a correction |
-| Google Business Profile | calls, direction requests, website clicks | Performance CSV | Business Profile Performance API (approval) | Offline intent signals |
+| State | Meaning |
+|---|---|
+| fresh | The aggregate's ids equal the current raw key list |
+| delta-complete | The new ids were all read |
+| empty | The day has no raw events |
+| raw-complete | The day was fully read from raw |
 
-**Rules:**
-- Raw imports are stored as received under `sources/<source>/raw/<importId>`, and the daily records derive from them, so re-importing is idempotent by `(source, day, sourceVersion)`.
-- Imports never overwrite internal events or bookings.
-- Revenue only comes from the booking ledger.
-- No source is used to scale consented counts up. Ratios are shown as ratios.
+How each scenario is handled:
+
+| Scenario | Result | Test |
+|---|---|---|
+| Two writers at the same time | Same content; converge | yes |
+| An older record written after a newer one | Next read sees `delta`; one extra read | yes |
+| Partial raw purge | `stale`: recomputed from remaining raw, never from the aggregate | yes |
+| Full raw purge | `empty`: the aggregate is ignored; deleted by `write` or the daily purge | yes |
+| A writer resurrects a purged record | Never used, as in the two rows above; deleted by the next purge | yes |
+| Read failure or time cut | Not persisted; `partial`/`truncated` with `lowerBound` | yes |
+
+## Activation runbook (each step needs owner authorization; nothing below has been run)
+
+**0. Preconditions:**
+- The F2 activation window is closed.
+- #501 is still at CI 6/6 on its final SHA.
+- A `SUMMARY COMPLETE` backup exists for the day.
+
+**1. Release:** merge and deploy with `REVOPS_DAILY_AGGREGATES` absent, using the usual release procedure.
+- Verify: `view=funnel` returns the same figures as before (the only difference is the additive `uniqueSessions`).
+- Verify: the next 09:17 purge logs `[revops-aggregates] purge {scanned:0,…}`.
+
+**2. Backup runners:** sync both to the release commit.
+- **Windows:** `git -C <runner> fetch; git -C <runner> checkout --detach origin/master`.
+- **Cloud:** rebuild the image from that master SHA, pin it by digest on `backup` and `verify-remote`, and keep the previous digest for rollback. This is the same procedure as the `cd1-ops-events` classification (cloud-backup-runner.md).
+- **Check:** `node scripts/blob-backup.js stores --site <site>` shows no unclassified stores.
+
+**3. Shadow:** set the flag to `read` for at least 24 h. Nothing is written.
+- `coverage.events.aggregates.missingDays` equals the number of days with data, which is expected.
+- The figures equal those under `off`.
+
+**4. Write and rebuild (the backfill):** set the flag to `write`. Then POST `{action:'rebuild_daily_aggregates', from, to}` over the last 30 days.
+- Repeat until `rebuilt` is empty and `fresh` lists every day with data. Each call has a 20 s budget and skips fresh days.
+
+**5. Reconcile:** for 3 random days, run `view=aggregate-status&reconcileDay=YYYY-MM-DD`.
+- Expect `match:true` and `differingFields:[]`.
+- Expect `view=funnel` status `complete`, with the same totals as a raw run (`off`) on the same range.
+
+**6. Measure:** 20 authenticated loads. Targets: p95 < 2 s and `coverage.status` = `complete`.
+
+### Monitoring (daily for the first week, then weekly)
+
+- **Panel coverage line:** status, and `aggregates.daysFromAggregate / daysDelta / daysFromRaw / staleDays / written / deleted`.
+  - Expect: most days from aggregate, ≤ 1 delta (today), no stale days.
+- **Warnings:** `aggregates_write_failed:*`, `events_day_overflow:*` and `events_truncated:*` should not appear.
+- **Purge log:** `[revops-aggregates] purge` shows `failures:0`. `stale > 0` more than once a week means an unexplained raw deletion: investigate.
+- **Weekly:** reconcile one random day.
+- **Latency:** `timings.eventsMs` should stay below 1,500.
+
+### Rollback
+
+| Level | Action | Effect |
+|---|---|---|
+| 1 | Remove the flag, or set it to `off` | The raw Phase 1 path comes back at once. The daily purge keeps enforcing retention on what is left |
+| 2 | Delete every `daily/v1/*` key, after an owner decision | Derived data only; nothing is lost |
+| 3 | Republish the previous deploy | Only if code is at fault. The aggregates are then simply not read |
+
+### Rebuild after an incident
+
+Run `rebuild_daily_aggregates` with `full:true` to recompute every day in the range from raw, ignoring existing aggregates. Raw events are never modified, so a rebuild cannot lose data.
+
+## Phase 3 sources
+
+See `mri-phase3-sources.md` (plan only).
 
 ## Known limitations
 

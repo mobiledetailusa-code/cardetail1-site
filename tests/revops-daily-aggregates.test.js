@@ -377,3 +377,61 @@ test('flag off: no aggregate reads, writes or deletes, and no raw writes', async
     assert.equal(s.stats.eventSets + s.stats.eventDeletes, 0);
   } finally { s.restore(); }
 });
+
+test('retention purge: expired, raw-empty and stale aggregates deleted; fresh and delta kept; raw untouched', async () => {
+  const events = mixedEvents(4);
+  const s = installStore({ events });
+  try {
+    await funnel('write');
+    // Expired: an aggregate 93 days old (outside every possible view range).
+    const old = dayOf(93);
+    s.aggregates[agg.aggKey(old)] = { ...s.aggregates[agg.aggKey(dayOf(1))], day: old };
+    // Raw-empty: day 2 fully purged. Stale: day 3 partially purged. Delta: day 4 gets a late event.
+    for (const k of Object.keys(events).filter((x) => x.startsWith(`${dayOf(2)}/`))) delete events[k];
+    delete events[Object.keys(events).find((x) => x.startsWith(`${dayOf(3)}/evt-`))];
+    put(events, dayOf(4), 'page_view', { anonymous_session_id: 'late_p' });
+    const rawBefore = Object.keys(events).length;
+    const r = await agg.purgeAggregates();
+    assert.deepEqual({ expired: r.expired, rawEmpty: r.rawEmpty, stale: r.stale, failures: r.failures }, { expired: 1, rawEmpty: 1, stale: 1, failures: 0 });
+    assert.equal(s.aggregates[agg.aggKey(old)], undefined);
+    assert.equal(s.aggregates[agg.aggKey(dayOf(2))], undefined);
+    assert.equal(s.aggregates[agg.aggKey(dayOf(3))], undefined);
+    assert.ok(s.aggregates[agg.aggKey(dayOf(1))], 'fresh kept');
+    assert.ok(s.aggregates[agg.aggKey(dayOf(4))], 'delta kept (superset of raw)');
+    assert.equal(Object.keys(events).length, rawBefore);
+    assert.equal(s.stats.eventDeletes + s.stats.eventSets, 0);
+    assert.deepEqual(await agg.purgeAggregates(), { scanned: 3, expired: 0, rawEmpty: 0, stale: 0, invalid: 0, failures: 0 });
+  } finally { s.restore(); }
+});
+
+test('a write that races a purge can resurrect a summary, but it is never reported and the next purge removes it', async () => {
+  const events = mixedEvents(3);
+  const s = installStore({ events });
+  try {
+    await funnel('write');
+    const snapshot = JSON.parse(JSON.stringify(s.aggregates));
+    // Purge: day 1 loses some events, day 2 loses all; then a slow writer puts the old records back.
+    for (const k of Object.keys(events).filter((x) => x.startsWith(`${dayOf(1)}/evt-`)).slice(0, 4)) delete events[k];
+    for (const k of Object.keys(events).filter((x) => x.startsWith(`${dayOf(2)}/`))) delete events[k];
+    Object.assign(s.aggregates, snapshot);
+    for (const mode of ['read', 'write']) {
+      const f = await funnel(mode);
+      assert.equal(f.coverage.events.status, 'complete');
+      assert.deepEqual(comparable(f), comparable(await funnel('off')), `${mode}: purged events never counted`);
+    }
+    Object.assign(s.aggregates, snapshot);
+    const r = await agg.purgeAggregates();
+    assert.equal(r.rawEmpty + r.stale, 2);
+  } finally { s.restore(); }
+});
+
+test('daily job: an aggregate purge failure makes the run fail (503), success keeps 200', async () => {
+  const fn = require('../netlify/functions/attribution-retention-purge');
+  const base = { env: {}, ignorePreview: true };
+  try {
+    fn.__test.setTestDeps({ ...base, purgeAggregates: async () => ({ scanned: 1, failures: 1 }) });
+    assert.equal((await fn.handler()).statusCode, 503);
+    fn.__test.setTestDeps({ ...base, purgeAggregates: async () => ({ scanned: 0, failures: 0 }) });
+    assert.ok((await fn.handler()).statusCode < 400);
+  } finally { fn.__test.setTestDeps(null); }
+});

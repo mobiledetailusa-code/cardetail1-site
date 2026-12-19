@@ -27,6 +27,9 @@ const AGG_PREFIX = 'daily/v1/';
 const AGG_TIME_BUDGET_MS = 1500;
 const AGG_READ_CONCURRENCY = 8;
 const MAX_RAW_EVENTS = 2000;
+// Aggregates are only reachable through the funnel view, whose range is at
+// most 90 days. Keep them 2 days longer, never longer than the raw events.
+const AGG_RETENTION_DAYS = 92;
 
 function dash() {
   // Lazy: revops-dashboard requires this module lazily as well.
@@ -359,7 +362,41 @@ async function rebuildDays(range, { mode, budgetMs = 20000, now = Date.now, full
   return out;
 }
 
+/**
+ * Daily retention for aggregates (scheduled job; independent of the flag).
+ * Deletes a day's aggregate when it is older than AGG_RETENTION_DAYS, when
+ * its raw day is empty, or when it is stale (ids no longer in raw: a purge or
+ * a write that raced one). Never touches raw events. Nothing to do, and no
+ * write, while the store is empty.
+ */
+async function purgeAggregates({ now = Date.now, retentionDays = AGG_RETENTION_DAYS } = {}) {
+  const d = dash();
+  const [eventStore, aggStore] = await stores();
+  const keys = await revenueStore.blobListKeys(aggStore, { prefix: AGG_PREFIX, limit: 2000 });
+  const cutoff = new Date(now() - retentionDays * 86400000).toISOString().slice(0, 10);
+  const out = { scanned: keys.length, expired: 0, rawEmpty: 0, stale: 0, invalid: 0, failures: 0 };
+  await d.mapLimit(keys, 4, async (key) => {
+    const day = key.slice(AGG_PREFIX.length);
+    let reason = null;
+    try {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) reason = 'invalid';
+      else if (day < cutoff) reason = 'expired';
+      else {
+        const raw = await listDay(eventStore, day);
+        if (!raw.length) reason = 'rawEmpty';
+        else if (classifyDay(await d.readJsonChecked(aggStore, key), day, raw).state === 'stale') reason = 'stale';
+      }
+      if (reason) { await revenueStore.blobDeleteKey(aggStore, key); out[reason]++; }
+    } catch (e) {
+      out.failures++;
+    }
+  });
+  return out;
+}
+
 module.exports = {
+  AGG_RETENTION_DAYS,
+  purgeAggregates,
   SCHEMA,
   MODE_ENV,
   AGG_TIME_BUDGET_MS,
