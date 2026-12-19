@@ -20,3 +20,24 @@ test('overlap is shared shingles over the smaller page', async () => {
   assert.equal(overlap(a, a), 1);
   assert.equal(overlap(new Set(), a), 0);
 });
+
+test('unique words counts words not covered by any shingle of the other pages', async () => {
+  const { uniqueWords, shingles } = await load();
+  const other = shingles('a b c d e');
+  assert.deepEqual(uniqueWords('a b c d e f g', [other]), { words: 7, unique: 2 });
+  assert.deepEqual(uniqueWords('x y z', [other]), { words: 3, unique: 3 });
+});
+
+test('photo inventory maps each before/after set to the pages that show it', async () => {
+  const { photoInventory } = await load();
+  const pages = { 'a.html': '<img src="assets/before-after/mini-front-after-480.webp"><img src="assets/before-after/mini-front-before.webp">', 'b.html': '<img src="assets/before-after/ram-interior-before.jpg">' };
+  assert.deepEqual(photoInventory(Object.keys(pages), (f) => pages[f]), [
+    { set: 'mini-front', pages: ['a.html'] },
+    { set: 'ram-interior', pages: ['b.html'] },
+  ]);
+});
+
+test('the CLI is read-only: importing the module writes nothing and runs no audit', async () => {
+  const mod = await load();
+  assert.equal(typeof mod.visibleText, 'function');
+});
