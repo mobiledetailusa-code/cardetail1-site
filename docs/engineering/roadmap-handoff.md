@@ -26,7 +26,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | Decision | Verdict | Gate to change it |
 |---|---|---|
 | Release #478 | Done (2026-12-14) | — |
-| Activate F2 (`CD1_DURABLE_BOOKING_MIRROR`) | NO-GO | Read-only production dry-run reviewed; same-day backup; then owner approval |
+| Activate F2 (`CD1_DURABLE_BOOKING_MIRROR`) | READY FOR OWNER DECISION | #494 live with F2 OFF (`6b26d910`); ETag + preservation checks passed 2026-12-19 (re-run `scripts/f2-preactivation-check.js` on the day); same-day backup; owner approval; 72 h plan in [features/f2-reconciliation-budget.md](features/f2-reconciliation-budget.md) |
 | Activate F4 (`CD1_CONFLICT_SAFE_ACCOUNT_LINK`) | NO-GO | After F2; paired identity dry-run; two-store disposable verification |
 | Automatic confirmation | NO-GO to run; confirm paused | F1 owner alert and pending queue validated; F5 minimum; owner decision |
 | CRM assisted writes | NO-GO | F4 active; F5 minimum |
@@ -39,7 +39,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | # | Prio | Topic | Status | Remaining to close |
 |---|---|---|---|---|
 | F1 | P1 | Confirmation without verified occupancy | **Closed** (code + production) | Validate the `confirmation_occupancy_unresolved` alert and pending queue before reopening automatic confirmation |
-| F2 | P1 | Durable booking mirror | Implemented, **inactive** | Production dry-run, activation, authorized backfill |
+| F2 | P1 | Durable booking mirror | Implemented, **inactive** (#494 live 2026-12-19) | Owner approval, activation + 72 h monitoring, authorized backfill |
 | F3 | P2 | Request-expiry shadow mode | Open | Make shadow record what enforce would do; policy for old holds before `enforce` |
 | F4 | P2 | Cross-store account ownership | Implemented, **inactive** | Paired dry-run, two-store verification, activation after F2 |
 | F5 | P2 | Notification delivery state | Open | Durable ambiguous-submission state, no automatic resend from it, scheduled e-mail retry |

@@ -1,6 +1,6 @@
-# F2 reconciliation budget and change detection (prepared 2026-12-18, not deployed)
+# F2 reconciliation budget and change detection (LIVE 2026-12-19 with F2 OFF, deploy `6b26d910`)
 
-Fixes the two operational blockers in the 2026-12-18 F2 readiness review ([f2-booking-mirror.md](f2-booking-mirror.md)). F2 stays OFF (`CD1_DURABLE_BOOKING_MIRROR` absent), and this change does nothing while it is OFF.
+Fixes the two operational blockers in the 2026-12-18 F2 readiness review ([f2-booking-mirror.md](f2-booking-mirror.md)). F2 stays OFF (`CD1_DURABLE_BOOKING_MIRROR=false`), and this change does nothing while it is OFF.
 
 ## Problems
 1. **Hard timeout on every tick.** With production-like Blob latency, every 15-minute tick aborted at the 4 s budget (18/18 ticks `timedOut`). Each abort raises attention, so the `request-expiry-sweep` heartbeat would stay DOWN and hide real F1 failures. Each group of 4 records also costs a cursor CAS write, which the earlier benchmark left out.
@@ -63,6 +63,25 @@ Every request strongly reads every booking body (about 500) just to match identi
    - `readP95Ms` logged.
 5. Seeding window (up to ~16 h): no alert other than a `budgetExhausted` stop, and `oldestPendingMs` < 30 min for every marker written after activation.
 6. Steady state, 72 h: every changed booking synced within 2 ticks, zero reconciliation alerts, F1 alerts unaffected.
-7. My Garage on the owner account: 26+ commercial items, no `TESTDB-PKGIDX-`, `complete=true`, p50 ≤ 13.8 s (+15 %), p95 ≤ 25 s.
+7. My Garage on the owner account: every Blob-backed item still listed (the item count may drop only by synthetic mirror-only rows, see below), no `TESTDB-`/`CD1-TOK`/`CD1-IDX` rows, `complete=true`, p50 ≤ 13.8 s (+15 %), p95 ≤ 25 s.
 
 Rollback triggers: any hard timeout or `noProgress` on 2 consecutive ticks, a commercial booking missing from My Garage, or F1 degradation. Rollback is to republish the previous deploy, which has F2 OFF. Markers written while F2 was ON are inert with it OFF.
+
+## Release 2026-12-19 (F2 still OFF)
+#494 squash `896866ea` (exact head `0cb5bc89` with current master merged, CI 6/6), CLI release per runbooks §3, deploy `6b26d910`. **Rollback: `6b26213a`** (same env). Same-day backup: Windows `SUMMARY COMPLETE` 2026-12-19 01:09 (Blob + PostgreSQL). Flags unchanged: `CD1_DURABLE_BOOKING_MIRROR=false`; F4, assisted CRM and the auto-confirm switch untouched. With F2 OFF the only behaviour change is that My Garage no longer fetches the bodies of `occupancy-claim/` keys, and that an F1+F2 event keeps both reasons.
+
+## Pre-activation production checks (read-only, 2026-12-19)
+- **ETags on the real store (`cd1-bookings`).** 509/509 listed keys carry an ETag. Two consecutive strong listings returned identical ETags. `getWithMetadata` returned the same ETag as the listing for every key. For 509/509 keys the ETag equals the MD5 of the stored body, so any content change changes the ETag; the change detector cannot miss a write. A store that omits ETags falls back to the ordered scan (tested).
+- **Commercial records preserved.** PostgreSQL holds 8,758 rows; 79 have a Blob record, 8,679 are mirror-only. Shaped exactly like My Garage (historical adapter + visibility rule, identity by phone/email), only 199 mirror-only rows can match any customer identity, and all 199 are synthetic (`TESTDB-*`, `CD1-IDX`, or a 555/test identity). Zero non-synthetic mirror-only rows; the other 8,480 have no identity and can never appear in a garage. Every Blob-backed booking (302 shaped, 6 non-archived commercial at check time) stays visible with F2 ON, because ON reads every Blob page. Nothing was deleted or rewritten; the synthetic rows stay in PostgreSQL.
+- Re-run both checks on the activation day (scripts in the hand-off, read-only: strong list + get, `BEGIN READ ONLY`).
+
+## 72-hour monitoring after activation
+| Window | Check | Pass |
+|---|---|---|
+| First 4 ticks (~1 h) | sweep heartbeat; `booking_reconciliation` summary | UP; `timedOut=0`, `noProgress=0`; `readP50Ms`/`readP95Ms` logged; F1 `occupancy` ok |
+| Seeding (≤ 16 h) | summaries + Healthchecks e-mail | only healthy `budgetExhausted` stops; `oldestPendingMs` < 30 min for markers written after activation; 0 `reconciliation` alerts |
+| Every 12 h to 72 h | ops events + bookings changed since last check | each changed booking synced within 2 ticks; 0 failed/conflict/limited; retry queue drains |
+| 1 h, 24 h, 72 h | My Garage on the owner account | criterion 7 above |
+| 72 h | close | all rows pass → F2 stays ON; update `state.md` and roadmap |
+
+Immediate rollback (republish the pre-activation deploy, F2 OFF in its env; no data step needed): hard timeout or `noProgress` on 2 consecutive ticks; any `failed`/`conflict` that does not clear on the next tick; a pending marker older than 30 min after seeding; a commercial booking missing from My Garage; any F1 degradation; My Garage p95 > 25 s on 2 checks. After rollback, record the deploy id and the triggering summary in `state.md`.
