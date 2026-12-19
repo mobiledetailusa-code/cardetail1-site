@@ -1,6 +1,6 @@
 # Feature map: Marketing & Revenue Intelligence, Phase 1 (RevOps load and coverage)
 
-State: implemented (draft PR, branch `fix/revops-dashboard-phase1`). Not merged, not deployed. No flag, no new tracker, no consent change, no paid service.
+State: deployed 2026-12-19: #498 squash `61ba1764`, deploy `6b26213a` (rollback `6b26073d`). No flag, no new tracker, no consent change, no paid service.
 
 | Section | Content |
 |---|---|
@@ -65,3 +65,46 @@ Compare with:
 - GA4 (1 session 14–18/12).
 
 v2 events need Analytics consent, so a v2 count of 0 next to a non-zero `booking_submitted` would point to consent, not to tracking. Nothing in this procedure changes consent or adds tracking.
+
+## Production results (2026-12-19, authenticated admin session)
+
+- **Latency:** 20 sequential tab loads (funnel and queue in parallel). Tab p50 3.6 s, p95 3.9 s, max 4.2 s. Server event phase p50 3.4 s, p95 3.6 s. Queue p50 0.16 s (p95 3.6 s, cold start). The legacy `dashboard` view answers in 3.4 s. Before: 29.3 s.
+- **Coverage, 2026-11-19 to 2026-12-19:** complete. 1,037 keys, 1,035 events counted, 2 QA excluded, 0 read failures. The old code stopped at 500.
+- **Privacy and auth:** no customer fields in the funnel payload. All three views return 401 without a session.
+- **Tab:** loads with no error and shows "Funnel data complete for 2026-11-19 to 2026-12-19 (2 internal QA events excluded)".
+
+### Funnel by period (internal events; consent-gated except submit/confirm)
+
+| Period | Events | Sessions | Booking starts | Legacy step views | Submitted | Confirmed (approved value) | Paid-channel events |
+|---|---|---|---|---|---|---|---|
+| 11-19 → 11-30 | 765 | 291 | 41 | 144 | 2 | 2 ($515) | 177 |
+| 12-01 → 12-07 | 125 | 48 | 7 | 17 | 0 | 0 | 20 |
+| 12-08 → 12-13 | 137 | 39 | 6 | 38 | 0 | 0 | 5 |
+| 12-14 → 12-19 | 8 (+2 QA) | 3 | 1 | 1 | 0 | 0 | 1 |
+
+### v2 reassessment since 2026-12-14 (QA excluded)
+
+- Coverage is complete. Every v2 stage count is 0, and so are `booking_vehicle_selected`, `booking_contact_submitted` and `booking_submitted` (v2).
+- The v2 definition only exists since #478 (2026-12-14), so earlier zeros are expected. Since then there has been 1 consented booking start.
+- **Verdict: inconclusive, not enough consented sessions** (n = 1). This is not evidence of a v2 defect.
+- Reassess once there are at least 30 consented booking starts.
+
+### Comparison with GA4 and internal attribution (2026-12-14 → 12-19)
+
+| Source | Value |
+|---|---|
+| Google Ads | 24 clicks on 12-14 → 12-18, then both campaigns paused 12-18 |
+| GA4 (consent-gated) | 1 session (12-14 → 12-18) |
+| Internal events (consent-gated) | 3 sessions, 1 paid-channel event |
+| Attribution ledger | 0 requests, 0 confirmed |
+| CRM | 0 leads |
+
+- GA4 and the internal events agree. Both consent-gated sources fell at the same time, from ~5–7 sessions/day before 12-14 to ~0.5/day.
+- Submit and confirm events do not need consent, and they show no activity since 11-30. So there is **no lost revenue hidden by the collection drop**.
+
+### Verifiable abandonment and opportunities
+
+- **Start → submit, 30 days:** 55 booking starts, 2 submitted. 53 sessions abandoned after starting, and that is the only stage drop measurable with reliable events. Legacy step and contact events exist but are marked unreliable.
+- **Per-stage abandonment:** not measurable until v2 has volume.
+- **Queue:** 4 opportunities, all Garage Plan "new" from July/August 2026, $0 value. Two are `release_gate_preview` test records. No live commercial follow-up is pending.
+- **Opportunities to act on:** recover start→submit abandonment (53 sessions in 30 days, all before the collection drop); restore traffic first (ads paused, organic plan in progress).
