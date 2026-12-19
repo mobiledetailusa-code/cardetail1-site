@@ -18,7 +18,11 @@ const MAX_OPPORTUNITIES = 200;
 const OPPORTUNITY_LIST_CAP = 600;
 const DAY_LIST_CAP = 2000;
 const LIST_CONCURRENCY = 6;
-const READ_CONCURRENCY = 24;
+// Per-request ceilings. The admin tab issues funnel + queue in parallel, so one
+// tab load keeps at most LIST (6) + EVENT (16) + OPPORTUNITY (8) = 30 Blob
+// requests in flight, and the client reuses an in-flight load (no stacking).
+const EVENT_READ_CONCURRENCY = 16;
+const OPPORTUNITY_READ_CONCURRENCY = 8;
 const EVENT_TIME_BUDGET_MS = 4000;
 const OPPORTUNITY_TIME_BUDGET_MS = 3000;
 // Internal QA traffic is tagged with these UTM values (see docs/engineering);
@@ -168,7 +172,7 @@ async function loadEventsInRange(range, {
   limit = MAX_EVENTS,
   budgetMs = EVENT_TIME_BUDGET_MS,
   listConcurrency = LIST_CONCURRENCY,
-  readConcurrency = READ_CONCURRENCY,
+  readConcurrency = EVENT_READ_CONCURRENCY,
   now = Date.now,
 } = {}) {
   const started = now();
@@ -335,7 +339,7 @@ function sanitizeOpportunityForAdmin(opp) {
 
 async function loadOpportunities({
   limit = MAX_OPPORTUNITIES, segment, priority,
-  budgetMs = OPPORTUNITY_TIME_BUDGET_MS, readConcurrency = READ_CONCURRENCY, now = Date.now,
+  budgetMs = OPPORTUNITY_TIME_BUDGET_MS, readConcurrency = OPPORTUNITY_READ_CONCURRENCY, now = Date.now,
 } = {}) {
   const started = now();
   const store = await revenueStore.getRevenueStore('opportunities');
@@ -643,13 +647,19 @@ function funnelPayload(range, eventResult) {
   const summary = buildSummary(eventCounts, [], events);
   for (const k of OPPORTUNITY_SUMMARY_FIELDS) delete summary[k];
   const breakdowns = buildBreakdowns(events);
+  // Incomplete coverage: every count is a lower bound and must not be shown,
+  // or turned into a rate, as if it were complete.
+  const lowerBound = !(eventResult.coverage && eventResult.coverage.complete);
+  summary.lowerBound = lowerBound;
+  const mark = (rows) => (lowerBound ? rows.map((r) => ({ ...r, lowerBound: true })) : rows);
   return {
     range: { from: range.from, to: range.to },
     summary,
+    reliability: { complete: !lowerBound, lowerBound, status: eventResult.coverage ? eventResult.coverage.status : 'unavailable' },
     // Operational lifecycle funnel stays stable; the corrected booking-stage
     // funnel is separate and versioned.
-    funnel: buildFunnel(eventCounts),
-    bookingFunnelV2: buildCorrectedBookingFunnel(events).steps,
+    funnel: mark(buildFunnel(eventCounts)),
+    bookingFunnelV2: mark(buildCorrectedBookingFunnel(events).steps),
     analyticsDefinition: {
       version: BOOKING_EVENT_DEFINITION_VERSION,
       corrected: true,
@@ -668,11 +678,14 @@ function queuePayload(query, oppResult) {
   const opportunities = oppResult.items;
   const pipelineValue = opportunities.reduce((s, o) => s + (Number(o.estimatedValue) || 0), 0);
   const ticketCount = opportunities.filter((o) => o.estimatedValue > 0).length;
+  const lowerBound = !(oppResult.coverage && oppResult.coverage.complete);
   return {
     pipeline: {
       estimatedPipelineValue: pipelineValue,
-      averageEstimatedTicket: ticketCount ? Math.round((pipelineValue / ticketCount) * 100) / 100 : 0,
+      // An average over a partial set is not reported as if it were complete.
+      averageEstimatedTicket: lowerBound ? null : (ticketCount ? Math.round((pipelineValue / ticketCount) * 100) / 100 : 0),
       opportunityCount: opportunities.length,
+      lowerBound,
     },
     priorityQueue: buildPriorityQueue(opportunities),
     garagePlanOpportunities: garagePlanOpportunities(opportunities),
@@ -710,7 +723,8 @@ async function buildRevopsDashboard(query = {}) {
   const [eventResult, oppResult] = await Promise.all([loadEventsSafe(range), loadOpportunitiesSafe(query)]);
   const funnel = funnelPayload(range, eventResult);
   const queue = queuePayload(query, oppResult);
-  const summary = { ...funnel.summary, ...queue.pipeline };
+  const { lowerBound: pipelineLowerBound, ...pipeline } = queue.pipeline;
+  const summary = { ...funnel.summary, ...pipeline, pipelineLowerBound };
   return safeRecord({
     ok: true,
     generatedAt: new Date().toISOString(),
@@ -719,6 +733,7 @@ async function buildRevopsDashboard(query = {}) {
     funnel: funnel.funnel,
     bookingFunnelV2: funnel.bookingFunnelV2,
     analyticsDefinition: funnel.analyticsDefinition,
+    reliability: funnel.reliability,
     sources: funnel.sources,
     channels: funnel.channels,
     categories: funnel.categories,

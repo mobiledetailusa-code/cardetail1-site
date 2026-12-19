@@ -6492,8 +6492,11 @@ async function loadTechs(fetchOpts, loadOpts) {
       covEl.style.color = cov && cov.status !== 'complete' ? 'var(--err)' : '';
     }
     if (!revopsFunnelData) return;
-    const unknown = cov && cov.status === 'unavailable';
-    const v = function (x) { return unknown ? '—' : (x || 0); };
+    const unknown = !cov || cov.status === 'unavailable';
+    // Truncated or partial coverage: counts are lower bounds ("≥"), never shown as complete.
+    const lower = !unknown && cov.status !== 'complete';
+    const v = function (x) { return unknown ? '—' : (lower ? '≥ ' : '') + (x || 0); };
+    const pipeLower = !!pipe.lowerBound;
     $('#revopsStats').innerHTML = [
       ['Category reached · v2', v(stages.category)],
       ['Vehicle reached · v2', v(stages.vehicle)],
@@ -6505,8 +6508,8 @@ async function loadTechs(fetchOpts, loadOpts) {
       ['Validation failures · v2', v(s.validationFailures)],
       ['Requests submitted', v(s.bookingSubmissions)],
       ['Requests submitted · v2', v(s.bookingSubmissionsV2)],
-      ['Pipeline value', revopsQueueData ? '$' + (pipe.estimatedPipelineValue || 0) : '—'],
-      ['Avg ticket', revopsQueueData ? '$' + (pipe.averageEstimatedTicket || 0) : '—'],
+      ['Pipeline value', revopsQueueData ? (pipeLower ? '≥ ' : '') + '$' + (pipe.estimatedPipelineValue || 0) : '—'],
+      ['Avg ticket', revopsQueueData && pipe.averageEstimatedTicket != null ? '$' + pipe.averageEstimatedTicket : '—'],
       ['Garage Plan requests', v(s.garagePlanRequests)],
     ].map(function (row) {
       return '<div class="card"><h3>' + row[0] + '</h3><div class="stat">' + esc(row[1]) + '</div></div>';
@@ -6561,7 +6564,8 @@ async function loadTechs(fetchOpts, loadOpts) {
   // Legacy combined payload (view=dashboard) still renders correctly.
   function renderRevopsDashboard(data) {
     revopsFunnelData = data;
-    revopsQueueData = { pipeline: data.summary || {}, coverage: data.coverage };
+    const sm = data.summary || {};
+    revopsQueueData = { pipeline: Object.assign({}, sm, { lowerBound: !!sm.pipelineLowerBound }), coverage: data.coverage };
     renderRevopsStats();
     renderRevopsQueue(data);
   }

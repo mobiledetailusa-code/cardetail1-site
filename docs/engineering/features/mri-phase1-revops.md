@@ -7,12 +7,13 @@ State: implemented (draft PR, branch `fix/revops-dashboard-phase1`). Not merged,
 | Entry points | `revenue-admin` GET `view=funnel` (events only), `view=queue` (opportunities only), `view=dashboard` (legacy combined, both halves in parallel). Admin tab `admin-ops.html` → Revenue Ops now calls `funnel` and `queue` separately. |
 | Dependencies | Netlify Blobs stores `revenue-events` (`YYYY-MM-DD/<eventId>`) and `revenue-opportunities` (`opp_*`). |
 | Data ownership | Read-only. Raw events and opportunities are unchanged; nothing is written. |
-| Parameters | `MAX_EVENTS` 2000, `READ_CONCURRENCY` 24, `LIST_CONCURRENCY` 6, `EVENT_TIME_BUDGET_MS` 4000, `OPPORTUNITY_TIME_BUDGET_MS` 3000, `OPPORTUNITY_LIST_CAP` 600, `DAY_LIST_CAP` 2000. Function and client timeouts are unchanged (client abort `SOURCE_FETCH_TIMEOUT_MS` 10 s). |
+| Parameters | `MAX_EVENTS` 2000, `EVENT_READ_CONCURRENCY` 16, `OPPORTUNITY_READ_CONCURRENCY` 8, `LIST_CONCURRENCY` 6, `EVENT_TIME_BUDGET_MS` 4000, `OPPORTUNITY_TIME_BUDGET_MS` 3000, `OPPORTUNITY_LIST_CAP` 600, `DAY_LIST_CAP` 2000. Function and client timeouts are unchanged (client abort `SOURCE_FETCH_TIMEOUT_MS` 10 s). |
 | Flags | None. |
 | Business rules | Unread data is never shown as zero. Internal QA traffic (`utm_source=cd1_qa_audit` or `utm_medium=qa_internal`, current or first touch) is excluded from totals and counted in `coverage.events.qaExcluded`. |
 | Tests | `tests/revops-phase1-coverage.test.js` (>500 events, cap, time budget, read and list failures, unavailable, bounded concurrency, no redundant reads, QA exclusion, PII-free funnel, queue ordering, legacy shape, admin-only views, latency); `tests/ai-search-card-loading.test.js` (tab loads funnel and queue independently). Run with `node --require ./tests/support/test-isolation.cjs --test <files>`. |
 | Failure handling | A failed read counts in `readFailures` → `status: partial` (or `unavailable` when nothing could be read). A failed day listing is named in `listFailedDays`. Malformed JSON counts separately. A funnel failure does not block the queue, and the reverse. |
-| Known limitations | With more than ~1,800 events in the window (at ~40 ms per Blob read), the time budget truncates the oldest days, and the response says so (`truncatedBy: time_budget`, `coveredFromDay`). |
+| Known limitations | With more than ~1,200 events in the window (at ~40 ms per Blob read), the time budget truncates the oldest days, and the response says so (`truncatedBy: time_budget`, `coveredFromDay`). Truncated or partial data: every count carries `lowerBound: true`, the tab shows "≥ n", and the average ticket is withheld (null, "—"). |
+| Load / saturation | The tab issues funnel + queue in parallel. Measured peak: 24 concurrent Blob reads (16 + 8) plus ≤6 listings per tab load. `revopsInflight` reuses a running load, so focus and visibility refreshes never stack. Before, there was 1 serial request of ~730 calls lasting ~29 s. |
 | Next steps | 1) Owner review, merge and deploy. 2) Reassess v2 (below). 3) Daily aggregates only if real volume makes `truncated` common (design below). |
 
 ## What changed and why
@@ -21,7 +22,7 @@ Before: about 730 sequential Blob calls (30 day listings, ≤500 event reads, �
 
 After:
 - Days are listed newest-first, in small parallel batches, until the cap is reached.
-- Keys are de-duplicated and read once, with at most 24 reads in flight, inside the time budget.
+- Keys are de-duplicated and read once, with at most 16 event reads in flight, inside the time budget.
 - `coverage.events` reports: `status` (`complete` / `truncated` / `partial` / `unavailable`), `truncatedBy`, `coveredFromDay`–`coveredToDay` (the unbroken run of complete days from the newest), `partialDay`, `daysNotRead`, `listFailedDays`, `readFailures`, `readsSkipped`, `malformed`, `qaExcluded` and `cap`.
 - The admin tab shows that line above the stats, in red when the data is not complete, and "—" instead of 0 when it is unavailable.
 - Opportunities: every listed key is read in parallel, then sorted by intent, so the top items are no longer limited to the first 200 keys. `coverage.opportunities` reports the same way.
@@ -31,10 +32,10 @@ After:
 
 | Events / opportunities | Before (`dashboard`) | After (`dashboard`) | After (`funnel`) | After (`queue`) |
 |---|---|---|---|---|
-| 300 / 50 | 19.0 s | 0.9 s, complete | 0.9 s | 0.2 s |
-| 500 / 200 | 36.5 s | 1.3 s, complete | 1.4 s | 0.5 s |
-| 1,200 / 200 | 35.6 s, **500 counted silently** | 2.8 s, 1,200 counted, complete | 2.8 s | 0.5 s |
-| 2,000 / 600 | 35.4 s, **500 counted silently** | 4.0 s, 1,824 counted, truncated (`time_budget`) and declared | 4.0 s | 1.3 s |
+| 300 / 50 | 19.1 s | 1.3 s, complete | 1.2 s | 0.4 s |
+| 500 / 200 | 36.5 s | 1.9 s, complete | 1.9 s | 1.3 s |
+| 1,200 / 200 | 35.6 s, **500 counted silently** | 4.0 s, 1,200 counted, complete | 4.0 s | 1.3 s |
+| 2,000 / 600 | 35.4 s, **500 counted silently** | 4.0 s, 1,216 counted, truncated (`time_budget`) and declared as lower bounds | 4.0 s | 3.0 s |
 
 The target is p95 < 5 s. Production p95 must be confirmed after deploy from `timings` (5 loads of the tab).
 

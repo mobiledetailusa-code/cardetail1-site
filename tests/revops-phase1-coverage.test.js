@@ -168,7 +168,7 @@ test('reads are concurrent but bounded, and each key is read once', async () => 
   try {
     await dash.loadEventsInRange(range30());
     assert.ok(s.stats.maxInFlight > 1, 'reads overlap');
-    assert.ok(s.stats.maxInFlight <= 24, `at most 24 reads in flight (saw ${s.stats.maxInFlight})`);
+    assert.ok(s.stats.maxInFlight <= 16, `at most 16 event reads in flight (saw ${s.stats.maxInFlight})`);
     assert.equal(s.stats.gets, 600, 'no redundant reads');
   } finally { s.restore(); }
 });
@@ -248,8 +248,8 @@ test('funnel and queue views require admin auth', async () => {
   }
 });
 
-test('simulated Blob latency: 1,500 events load well under 5 s', async () => {
-  const events = makeEvents(50, 30); // 1,500 events, 30 days
+test('simulated Blob latency: 1,200 events load under 5 s', async () => {
+  const events = makeEvents(40, 30); // 1,200 events, 30 days
   const s = installStore({ events, latencyMs: 40 });
   try {
     const t0 = Date.now();
@@ -257,6 +257,59 @@ test('simulated Blob latency: 1,500 events load well under 5 s', async () => {
     const ms = Date.now() - t0;
     assert.ok(ms < 5000, `took ${ms} ms`);
     assert.equal(f.coverage.events.status, 'complete');
-    assert.equal(f.coverage.events.eventsCounted, 1500);
+    assert.equal(f.coverage.events.eventsCounted, 1200);
   } finally { s.restore(); }
+});
+
+test('truncated or partial coverage marks every count as a lower bound and suppresses the average ticket', async () => {
+  const events = makeEvents(50, 4);
+  const opps = { opp_a: { opportunityId: 'opp_a', intentScore: 50, estimatedValue: 300 }, opp_b: { opportunityId: 'opp_b', intentScore: 40, estimatedValue: 100 } };
+  const s = installStore({ events, opps, failKeys: new Set(['opp_b']) });
+  try {
+    const r = await dash.loadEventsInRange(range30(), { limit: 60 });
+    assert.equal(r.coverage.status, 'truncated');
+    const f = await dash.buildRevopsFunnel({});
+    assert.equal(f.reliability.complete, true, 'a complete load is not flagged');
+    const q = await dash.buildRevopsQueue({});
+    assert.equal(q.pipeline.lowerBound, true);
+    assert.equal(q.pipeline.averageEstimatedTicket, null, 'no average over a partial set');
+    const d = await dash.buildRevopsDashboard({});
+    assert.equal(d.summary.pipelineLowerBound, true);
+    assert.equal(d.summary.lowerBound, false, 'event coverage flag is not overwritten by the queue');
+  } finally { s.restore(); }
+  const s2 = installStore({ events, failKeys: new Set([Object.keys(events)[0]]) });
+  try {
+    const f = await dash.buildRevopsFunnel({});
+    assert.equal(f.reliability.lowerBound, true);
+    assert.equal(f.summary.lowerBound, true);
+    assert.ok(f.bookingFunnelV2.every((row) => row.lowerBound === true));
+    assert.ok(f.funnel.every((row) => row.lowerBound === true));
+  } finally { s2.restore(); }
+});
+
+test('admin tab shows lower bounds with "≥" and no average ticket for partial data', () => {
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'admin-ops.html'), 'utf8');
+  const start = html.indexOf('  // Phase 1 MRI: funnel (events) and queue (opportunities) load separately.');
+  const end = html.indexOf('  function renderRevopsQueue(data) {');
+  assert.ok(start > 0 && end > start);
+  const vm = require('node:vm');
+  const els = {};
+  const el = (id) => (els[id] = els[id] || { innerHTML: '', textContent: '', style: {} });
+  const ctx = { $: (sel) => el(sel.replace(/^#/, '')), esc: (v) => String(v), String };
+  vm.createContext(ctx);
+  vm.runInContext(html.slice(start, end) + '\nthis.set = (f, q) => { revopsFunnelData = f; revopsQueueData = q; }; this.render = renderRevopsStats;', ctx);
+  const cov = (status) => ({ status, requestedFromDay: '2026-11-19', requestedToDay: '2026-12-19', coveredFromDay: '2026-12-10', coveredToDay: '2026-12-19', truncatedBy: 'event_cap', cap: 2000 });
+  ctx.set({ summary: { stageReaches: { category: 7 }, bookingSubmissions: 2 }, coverage: { events: cov('truncated') } }, { pipeline: { estimatedPipelineValue: 400, averageEstimatedTicket: null, lowerBound: true } });
+  ctx.render();
+  assert.match(el('revopsStats').innerHTML, /Category reached · v2<\/h3><div class="stat">≥ 7/);
+  assert.match(el('revopsStats').innerHTML, /Pipeline value<\/h3><div class="stat">≥ \$400/);
+  assert.match(el('revopsStats').innerHTML, /Avg ticket<\/h3><div class="stat">—/);
+  assert.match(el('revopsCoverage').textContent, /TRUNCATED/);
+  ctx.set({ summary: { stageReaches: { category: 7 } }, coverage: { events: cov('complete') } }, { pipeline: { estimatedPipelineValue: 400, averageEstimatedTicket: 200, lowerBound: false } });
+  ctx.render();
+  assert.match(el('revopsStats').innerHTML, /Category reached · v2<\/h3><div class="stat">7/);
+  assert.match(el('revopsStats').innerHTML, /Avg ticket<\/h3><div class="stat">\$200/);
+  ctx.set({ summary: {}, coverage: { events: { status: 'unavailable' } } }, null);
+  ctx.render();
+  assert.match(el('revopsStats').innerHTML, /Requests submitted<\/h3><div class="stat">—/);
 });
