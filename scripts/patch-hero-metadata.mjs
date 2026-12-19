@@ -92,7 +92,7 @@ function patchIndex() {
   let html = fs.readFileSync(path.join(root, file), 'utf8');
   html = html.replace(
     /<title>[^<]*<\/title>/,
-    '<title>Mobile Car Detailing in Bergen County, NJ | Cardetail1</title>'
+    '<title>Mobile Car Detailing in North Jersey | Cardetail1</title>'
   );
   html = html.replace(
     /<h1><span class="hero-h1-line">Mobile Car Detailing<\/span><br class="hero-br"><span class="hero-h1-line">That Comes To You<\/span><\/h1>/,

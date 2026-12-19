@@ -13,7 +13,13 @@ _This repository is public. The full audit, including security detail, credentia
 
 ## Relevant release baselines
 
-#487 is the current published functional baseline; exact deploy and rollback facts are in `state.md`. #478 `2789538b` → squash `148ec19f` → deploy `6b20754d` (2026-12-14) remains the booking UX/analytics baseline. Its release gates were exact-head CI 6/6, same-day `SUMMARY COMPLETE`, live switch paused, F2/F4/CRM OFF, `atomic` + enforcement ON.
+#494 `0cb5bc89` → squash `896866ea` → deploy `6b26d910` (2026-12-19), F2 reconciliation budget with F2 OFF. Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE` 2026-12-19 01:09, production dry-run clean. Rollback `6b26213a`.
+
+Before: #498 `3adbf6b0` → squash `61ba1764` → deploy `6b26213a` (2026-12-19), MRI Phase 1 (RevOps load and coverage). Gates met: exact-head CI 6/6 (`full-test` passed on rerun; the one failure was the unrelated concurrent-checkout test in `booking-preview-isolation`), `SUMMARY COMPLETE` 2026-12-19 01:09, production dry-run clean. Rollback `6b26073d`. Production: p50 3.6 s / p95 3.9 s per tab load (20 samples); 30-day coverage complete (1,037 events; the old code counted 500 silently).
+
+Before: #495 `53145aca` → squash `f1250e42` → deploy `6b26073d` (2026-12-19), static SEO only. Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE` (2026-12-18 03:57), production dry-run clean. Rollback `6b257471`. Both Google Ads campaigns stay paused (owner decision 2026-12-18).
+
+Previous: #478 `2789538b` → squash `148ec19f` → deploy `6b20754d` (2026-12-14). Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE`, live switch paused, F2/F4/CRM OFF, `atomic` + enforcement ON. Post-release checks in `state.md`. Rollback `6b1f9ab4`.
 
 Known #478 limits: the inline hub fallback (used only when the hub bridge script fails) does not emit `vehicle_selected`; availability can change after Review (the server gates still apply); historical v1 funnel events cannot be corrected.
 
@@ -22,7 +28,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | Decision | Verdict | Gate to change it |
 |---|---|---|
 | Release #478 | Done (2026-12-14) | — |
-| Activate F2 (`CD1_DURABLE_BOOKING_MIRROR`) | NO-GO | ~~Classify the 164-row bound~~ done 2026-12-18: all synthetic (see f2-booking-mirror.md); My Garage baseline measured 2026-12-18 (p50 12.0 s / p95 19.8 s on the 191-item worst-case account, F2 OFF): re-measure with F2 ON on staging; alert-route proof; same-day backup; owner approval |
+| Activate F2 (`CD1_DURABLE_BOOKING_MIRROR`) | READY FOR OWNER DECISION | #494 live with F2 OFF (`6b26d910`); ETag + preservation checks passed 2026-12-19 (re-run `scripts/f2-preactivation-check.js` on the day); same-day backup; owner approval; 72 h plan in [features/f2-reconciliation-budget.md](features/f2-reconciliation-budget.md) |
 | Activate F4 (`CD1_CONFLICT_SAFE_ACCOUNT_LINK`) | NO-GO | After safe F2 activation; disposable two-store verification; owner approval (paired active inventory is clean) |
 | Automatic confirmation | NO-GO to run; confirm paused | F1 owner alert and pending queue validated; F5 minimum; owner decision |
 | CRM assisted writes | NO-GO | F4 active; F5 minimum; keep verbal SMS gates OFF; owner approval |
@@ -35,7 +41,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | # | Prio | Topic | Status | Remaining to close |
 |---|---|---|---|---|
 | F1 | P1 | Confirmation without verified occupancy | **Closed** (code + production) | Validate the `confirmation_occupancy_unresolved` alert and pending queue before reopening automatic confirmation |
-| F2 | P1 | Durable booking mirror | Implemented, **inactive**; 2026-12-18 verdict **NO-GO** ([readiness](features/f2-booking-mirror.md)): integrity, latency (+7 %) and alert route proven on a disposable copy | PR #494 (draft): adaptive budget + ETag change detection fixes the timeout and slow-discovery blockers (0 alert ticks in benchmark); merge+deploy with F2 OFF, then same-day backup, owner approval, criteria in [f2-reconciliation-budget](features/f2-reconciliation-budget.md) |
+| F2 | P1 | Durable booking mirror | Implemented, **inactive** (#494 live 2026-12-19) | Owner approval, activation + 72 h monitoring, authorized backfill |
 | F3 | P2 | Request-expiry shadow mode | Open | Make shadow record what enforce would do; policy for old holds before `enforce` |
 | F4 | P2 | Cross-store account ownership | Implemented, **inactive**; paired active inventory clean | Two-store verification and activation approval after F2 |
 | F5 | P2 | Notification delivery state | Open | Durable ambiguous-submission state, no automatic resend from it, scheduled e-mail retry |
@@ -69,6 +75,12 @@ None of these is executed without separate owner authorization.
 - P-b: an isolated restore of a cloud-runner PG dump with identical counts and money sums (runbooks §6.4a).
 - P-c: Free limits hold: ops below 50 % of 200K/month and storage below 50 % of 2 GB.
 - P-d: after R1, never in the same window as R1.
+
+## Marketing & Revenue Intelligence priority (2026-12-18)
+
+**P1: RevOps dashboard ~29 s.** `revenue-admin?view=dashboard` made ~730 sequential Blob calls (30 day listings, ≤500 event reads, ≤600 opportunity reads) and answered just under the function limit, so the admin tab aborted at its 10 s client timeout. Days are read newest-first, but the 500-event cap stopped **silently**: the day cut by the cap was an arbitrary subset and older days counted zero. **Resolved by #498 (live 2026-12-19, deploy `6b26213a`):** bounded concurrent reads inside a time budget, declared coverage with lower bounds, separate funnel and queue views. Production p95 3.9 s. Results and the v2 reassessment are in `features/mri-phase1-revops.md`.
+
+**MRI Phase 1 close-out (2026-12-19):** v2 validated end to end in production with QA traffic; emission, storage, v2 classification and QA exclusion confirmed. Confirmed through the authenticated admin endpoint: complete coverage, 12 QA excluded, v2 at 0. The 12-14 "collapse" is not a collection fault: the baseline was small, and there is no consent-free counter (see the feature map). **Next MRI items (not authorized yet):** Phase 2 unified channel/funnel/revenue panel (plan in `features/mri-phase1-revops.md`); read-time QA exclusion of the two `release_gate_preview` records (no data change); GA4 QA filter (owner); reassess v2 at ≥ 30 consented starts.
 
 ## Minimum work for a stable 12-month baseline
 

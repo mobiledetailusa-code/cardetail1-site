@@ -362,7 +362,10 @@ async function fetchBlobRecordsStrict(store, blobs, { skipKeys } = {}) {
 async function listRawBookingsStrict(options = {}) {
   const store = await bookingStore();
   const listed = await listBlobKeysStrict(store, options);
-  const records = await fetchBlobRecordsStrict(store, listed.blobs, {
+  // History reads only: internal keys (cursors, indexes) never shape into a booking, so their
+  // bodies are not fetched. Counts still report every listed key.
+  const { isInternalBookingStoreKey } = require('./booking-visibility');
+  const records = await fetchBlobRecordsStrict(store, listed.blobs.filter((blob) => !isInternalBookingStoreKey(blob && blob.key)), {
     skipKeys: options.skipKeys,
   });
   return {
