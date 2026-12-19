@@ -75,13 +75,22 @@ async function getRevenueStore(name) {
   return getStore(storeName);
 }
 
-async function blobGetJson(store, key) {
+async function blobGetJson(store, key, { throwOnError = false } = {}) {
+  let raw;
   try {
-    const raw = await store.get(key, { type: 'text' });
-    if (!raw) return null;
-    return JSON.parse(raw);
-  } catch {
+    raw = await store.get(key, { type: 'text' });
+  } catch (e) {
+    if (throwOnError) throw e;
     return null;
+  }
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    if (!throwOnError) return null;
+    const err = new Error('malformed_json');
+    err.code = 'malformed_json';
+    throw err;
   }
 }
 

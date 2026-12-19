@@ -732,6 +732,7 @@ label{display:block;font-size:12px;color:var(--mu);margin-bottom:5px}
       <div id="revopsAiSources" style="margin-top:10px"></div>
     </div>
     <div id="revopsContent">
+    <p class="hint" id="revopsCoverage" style="margin:0 0 10px"></p>
     <div class="grid g4" id="revopsStats"></div>
     <div class="card" style="margin-top:14px">
       <h3 style="margin-bottom:10px">Needs attention now</h3>
@@ -6464,28 +6465,58 @@ async function loadTechs(fetchOpts, loadOpts) {
     }
   }
 
-  function renderRevopsDashboard(data) {
-    const s = data.summary || {};
-    const ec = s.eventCounts || data.eventCounts || {};
-    const stages = s.stageReaches || {};
-    $('#revopsStats').innerHTML = [
-      ['Category reached · v2', stages.category || 0],
-      ['Vehicle reached · v2', stages.vehicle || 0],
-      ['Package reached · v2', stages.package || 0],
-      ['Info reached · v2', stages.info || 0],
-      ['Review reached · v2', stages.review || 0],
-      ['Vehicles selected · v2', s.vehicleSelections || 0],
-      ['Contact submitted · v2', s.contactSubmissions || 0],
-      ['Validation failures · v2', s.validationFailures || 0],
-      ['Requests submitted', s.bookingSubmissions || 0],
-      ['Requests submitted · v2', s.bookingSubmissionsV2 || 0],
-      ['Pipeline value', '$' + (s.estimatedPipelineValue || data.estimatedPipelineValue || 0)],
-      ['Avg ticket', '$' + (s.averageEstimatedTicket || 0)],
-      ['Garage Plan requests', s.garagePlanRequests || 0],
-    ].map(function (row) {
-      return '<div class="card"><h3>' + row[0] + '</h3><div class="stat">' + row[1] + '</div></div>';
-    }).join('');
+  // Phase 1 MRI: funnel (events) and queue (opportunities) load separately.
+  let revopsFunnelData = null;
+  let revopsQueueData = null;
 
+  function revopsCoverageText(cov) {
+    if (!cov || !cov.status) return '';
+    if (cov.status === 'complete') return 'Funnel data complete for ' + cov.requestedFromDay + ' to ' + cov.requestedToDay + (cov.qaExcluded ? ' (' + cov.qaExcluded + ' internal QA events excluded)' : '') + '.';
+    if (cov.status === 'unavailable') return 'Funnel data unavailable: storage could not be read. Totals are unknown, not zero.';
+    const range = cov.coveredFromDay ? ('complete only from ' + cov.coveredFromDay + ' to ' + cov.coveredToDay) : 'no complete day';
+    const why = cov.truncatedBy === 'event_cap' ? 'event cap ' + cov.cap + ' reached'
+      : cov.truncatedBy === 'time_budget' ? 'time budget reached'
+      : 'some records could not be read';
+    return 'Funnel data ' + String(cov.status).toUpperCase() + ' (' + why + '): ' + range + ' of ' + cov.requestedFromDay + ' to ' + cov.requestedToDay + '. Days outside that span are not counted.';
+  }
+
+  function renderRevopsStats() {
+    const data = revopsFunnelData || {};
+    const pipe = (revopsQueueData && revopsQueueData.pipeline) || {};
+    const s = data.summary || {};
+    const stages = s.stageReaches || {};
+    const cov = data.coverage && data.coverage.events;
+    const covEl = $('#revopsCoverage');
+    if (covEl) {
+      covEl.textContent = revopsFunnelData ? revopsCoverageText(cov) : '';
+      covEl.style.color = cov && cov.status !== 'complete' ? 'var(--err)' : '';
+    }
+    if (!revopsFunnelData) return;
+    const unknown = !cov || cov.status === 'unavailable';
+    // Truncated or partial coverage: counts are lower bounds ("≥"), never shown as complete.
+    const lower = !unknown && cov.status !== 'complete';
+    const v = function (x) { return unknown ? '—' : (lower ? '≥ ' : '') + (x || 0); };
+    const pipeLower = !!pipe.lowerBound;
+    $('#revopsStats').innerHTML = [
+      ['Category reached · v2', v(stages.category)],
+      ['Vehicle reached · v2', v(stages.vehicle)],
+      ['Package reached · v2', v(stages.package)],
+      ['Info reached · v2', v(stages.info)],
+      ['Review reached · v2', v(stages.review)],
+      ['Vehicles selected · v2', v(s.vehicleSelections)],
+      ['Contact submitted · v2', v(s.contactSubmissions)],
+      ['Validation failures · v2', v(s.validationFailures)],
+      ['Requests submitted', v(s.bookingSubmissions)],
+      ['Requests submitted · v2', v(s.bookingSubmissionsV2)],
+      ['Pipeline value', revopsQueueData ? (pipeLower ? '≥ ' : '') + '$' + (pipe.estimatedPipelineValue || 0) : '—'],
+      ['Avg ticket', revopsQueueData && pipe.averageEstimatedTicket != null ? '$' + pipe.averageEstimatedTicket : '—'],
+      ['Garage Plan requests', v(s.garagePlanRequests)],
+    ].map(function (row) {
+      return '<div class="card"><h3>' + row[0] + '</h3><div class="stat">' + esc(row[1]) + '</div></div>';
+    }).join('');
+  }
+
+  function renderRevopsQueue(data) {
     const pri = data.priorityQueue || [];
     $('#revopsPriority').innerHTML = pri.length ? (
       '<table class="tbl"><thead><tr><th>Reason</th><th>Segment</th><th>Vehicles</th><th>Intent</th><th>Priority</th><th>Next action</th></tr></thead><tbody>' +
@@ -6528,9 +6559,15 @@ async function loadTechs(fetchOpts, loadOpts) {
       }).join('') + '</tbody></table>'
     ) : '<div class="empty">No opportunities recorded yet.</div>';
 
-    if (data.warnings && data.warnings.length) {
-      toast('RevOps loaded with warnings: ' + data.warnings.slice(0, 2).join(', '));
-    }
+  }
+
+  // Legacy combined payload (view=dashboard) still renders correctly.
+  function renderRevopsDashboard(data) {
+    revopsFunnelData = data;
+    const sm = data.summary || {};
+    revopsQueueData = { pipeline: Object.assign({}, sm, { lowerBound: !!sm.pipelineLowerBound }), coverage: data.coverage };
+    renderRevopsStats();
+    renderRevopsQueue(data);
   }
 
   // AI search performance: recorded counts from revenue-admin?view=ai-search.
@@ -6622,16 +6659,40 @@ async function loadTechs(fetchOpts, loadOpts) {
     revopsInflight = (async function () {
       try {
         const pf = $('#revopsPriorityFilter').value;
-        const q = '/.netlify/functions/revenue-admin?view=dashboard&limit=50' + (pf ? '&priority=' + encodeURIComponent(pf) : '');
-        const data = await api(q);
-        renderRevopsDashboard(data);
+        const base = '/.netlify/functions/revenue-admin?';
+        const errors = [];
+        const warnings = [];
+        await Promise.all([
+          api(base + 'view=funnel').then(function (data) {
+            revopsFunnelData = data;
+            warnings.push.apply(warnings, data.warnings || []);
+            renderRevopsStats();
+          }).catch(function (e) {
+            revopsFunnelData = null;
+            errors.push('funnel: ' + (e.message || 'unknown error'));
+            renderRevopsStats();
+            $('#revopsStats').innerHTML = '<div class="empty">Could not load the commercial funnel. Totals are unknown, not zero.</div>';
+          }),
+          api(base + 'view=queue&limit=50' + (pf ? '&priority=' + encodeURIComponent(pf) : '')).then(function (data) {
+            revopsQueueData = data;
+            warnings.push.apply(warnings, data.warnings || []);
+            renderRevopsQueue(data);
+            renderRevopsStats();
+          }).catch(function (e) {
+            revopsQueueData = null;
+            errors.push('queue: ' + (e.message || 'unknown error'));
+            $('#revopsPriority').innerHTML = '<div class="empty">Could not load priority queue.</div>';
+            $('#revopsGarage').innerHTML = '<div class="empty">Could not load Garage Plan opportunities.</div>';
+            $('#revopsOpps').innerHTML = '<div class="empty">Could not load opportunities.</div>';
+            renderRevopsStats();
+          }),
+        ]);
+        if (errors.length) setRevopsError('RevOps load failed (' + errors.join('; ') + ')');
+        if (warnings.length) toast('RevOps loaded with warnings: ' + warnings.slice(0, 2).join(', '));
         const lu = $('#revopsLastUpdated');
         if (lu) lu.textContent = 'Last updated ' + new Date().toLocaleTimeString();
       } catch (e) {
         setRevopsError('RevOps load failed: ' + (e.message || 'unknown error'));
-        $('#revopsPriority').innerHTML = '<div class="empty">Could not load priority queue.</div>';
-        $('#revopsGarage').innerHTML = '<div class="empty">Could not load Garage Plan opportunities.</div>';
-        $('#revopsOpps').innerHTML = '<div class="empty">Could not load opportunities.</div>';
       } finally {
         setRevopsLoading(false);
         revopsInflight = null;
