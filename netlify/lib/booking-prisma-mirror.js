@@ -246,6 +246,10 @@ const RECONCILIATION_BUDGET_MS = 4_000;
 const RETRY_DELAY_MS = 10 * 60_000;
 const RETRY_LIMIT = 40;
 const CURSOR_KEY = 'booking-reconciliation-cursor';
+// Groups start only while elapsed + 1.5 x the slowest group fits this share of the hard budget.
+const BUDGET_SOFT_SHARE = 0.8;
+// Unchanged keys still re-verified per tick once ETags are known (full verification ~16 h at 500 keys).
+const SLOW_PASS_QUOTA = 8;
 
 // Candidate listing is deliberately capped. Hitting it alerts rather than
 // silently wrapping a prefix and starving later bookings.
@@ -258,14 +262,26 @@ async function sweepBookingReconciliation({ batchSize = 40, prisma, cursorStore,
   const limit = Math.max(1, Math.min(40, batchSize));
   const started = now();
   const summary = { scanned: 0, synced: 0, retry: 0, conflict: 0, identityPending: 0, failed: 0,
-    retryQueue: 0, retryOverflow: 0, oldestPendingMs: 0, maxRetryWaitMs: 0, limited: false, timedOut: false };
+    retryQueue: 0, retryOverflow: 0, oldestPendingMs: 0, maxRetryWaitMs: 0, limited: false, timedOut: false,
+    // Healthy early stop: the next group would not fit the remaining budget. Progress was saved.
+    budgetExhausted: false, noProgress: false, changed: 0, groups: 0, readP50Ms: 0, readP95Ms: 0 };
+  const readMs = [];
   const controller = new AbortController();
   const { signal } = controller;
   const { getStore } = require('./booking-repository');
   const { blobsStore, readJsonStrong } = require('./tech-security');
   const { listBlobKeysStrict } = require('./ops-db');
   const { isInternalBookingStoreKey } = require('./booking-visibility');
-  const finish = () => ({ ...summary, elapsedMs: now() - started });
+  let pendingWork = 0;
+  const finish = () => {
+    const sorted = [...readMs].sort((a, b) => a - b);
+    const at = (p) => (sorted.length ? Math.round(sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)]) : 0);
+    summary.readP50Ms = at(0.5);
+    summary.readP95Ms = at(0.95);
+    // Work was available but nothing was read: a real failure, never a healthy budget stop.
+    summary.noProgress = pendingWork > 0 && summary.scanned === 0;
+    return { ...summary, elapsedMs: now() - started };
+  };
   const work = async () => {
     const [store, cursors] = await Promise.all([getStore(), cursorStore || blobsStore('cd1-ops-settings')]);
     let cursor = await readJsonStrong(cursors, CURSOR_KEY);
@@ -281,17 +297,45 @@ async function sweepBookingReconciliation({ batchSize = 40, prisma, cursorStore,
     const dueIds = new Set(due.map((item) => item.key));
     const keys = listing.truncated ? [] : [...new Set(listing.blobs.map((blob) => blob.key))]
       .filter((key) => key && !isInternalBookingStoreKey(key)).sort();
+    // Change detection: the listing carries each record's ETag. A key whose ETag differs from the
+    // one recorded after its last clean pass changed (new marker, new write) and is read first, so a
+    // fresh marker is reconciled on the next tick instead of after a full slow pass. The slow pass
+    // still verifies every key, with a smaller quota once ETags are known. Without ETags (or after
+    // cursor loss) the sweep falls back to the full ordered scan. Reconciliation itself still uses
+    // the strong read and its own ETag, so CAS and versioning are unchanged.
+    const listedEtag = new Map(listing.blobs.map((blob) => [blob.key, blob.etag]));
+    const seen = new Map(Object.entries(cursor.data?.seen || {}));
+    const etagsKnown = keys.length > 0 && keys.every((key) => typeof listedEtag.get(key) === 'string' && listedEtag.get(key));
+    const changed = etagsKnown && seen.size
+      // Records that changed since their clean pass first, then keys not yet seen (seeding).
+      ? [...keys.filter((key) => seen.has(key) && seen.get(key) !== listedEtag.get(key) && !dueIds.has(key)),
+        ...keys.filter((key) => !seen.has(key) && !dueIds.has(key))].slice(0, limit - due.length)
+      : [];
+    summary.changed = changed.length;
+    const changedIds = new Set(changed);
+    const slowQuota = etagsKnown && seen.size ? Math.min(SLOW_PASS_QUOTA, limit - due.length - changed.length) : limit - due.length - changed.length;
     const after = keys.filter((key) => key > lastKey);
-    const scan = (after.length ? after : keys).filter((key) => !dueIds.has(key)).slice(0, limit - due.length);
-    const batch = [...due.map(({ key }) => ({ key, priority: true })), ...scan.map((key) => ({ key }))];
+    const scan = (after.length ? after : keys).filter((key) => !dueIds.has(key) && !changedIds.has(key)).slice(0, Math.max(0, slowQuota));
+    const batch = [...due.map(({ key }) => ({ key, priority: true })), ...changed.map((key) => ({ key, changed: true })),
+      ...scan.map((key) => ({ key }))];
+    pendingWork = batch.length;
+    let slowestGroupMs = 0;
     for (let i = 0; i < batch.length; i += 4) {
       signal.throwIfAborted();
+      // Stop before a group that would not fit: a healthy, resumable end instead of an abort.
+      if (summary.groups > 0 && now() - started + slowestGroupMs * 1.5 > budgetMs * BUDGET_SOFT_SHARE) {
+        summary.budgetExhausted = true;
+        break;
+      }
+      const groupStarted = now();
       const group = batch.slice(i, i + 4);
       await Promise.all(group.map(async ({ key, priority }) => {
         if (priority) summary.maxRetryWaitMs = Math.max(summary.maxRetryWaitMs, tick - retry.get(key).attemptedAt);
         let again = false;
         try {
+          const readStarted = now();
           const record = await readJsonStrong(store, key);
+          readMs.push(now() - readStarted);
           signal.throwIfAborted();
           summary.scanned++;
           const link = record.data?.accountLinkReconciliation;
@@ -310,15 +354,24 @@ async function sweepBookingReconciliation({ batchSize = 40, prisma, cursorStore,
             again = state === 'retry';
           }
         } catch { summary.failed++; again = true; }
-        if (again) retry.set(key, { key, attemptedAt: tick, dueAt: tick + RETRY_DELAY_MS });
-        else retry.delete(key);
+        if (again) { retry.set(key, { key, attemptedAt: tick, dueAt: tick + RETRY_DELAY_MS }); seen.delete(key); }
+        else {
+          retry.delete(key);
+          // Listing ETag observed before the read: a record rewritten meanwhile shows as changed
+          // next tick and is read once more, never skipped.
+          if (etagsKnown) seen.set(key, listedEtag.get(key));
+        }
       }));
       signal.throwIfAborted();
-      lastKey = group.filter((row) => !row.priority).at(-1)?.key || lastKey;
+      summary.groups++;
+      slowestGroupMs = Math.max(slowestGroupMs, now() - groupStarted);
+      lastKey = group.filter((row) => !row.priority && !row.changed).at(-1)?.key || lastKey;
       const pending = [...retry.values()].sort(order).slice(0, RETRY_LIMIT);
       summary.retryQueue = pending.length;
       summary.retryOverflow = Math.max(0, retry.size - pending.length);
-      const saved = await cursors.setJSON(CURSOR_KEY, { lastKey, retry: pending },
+      const seenOut = {};
+      for (const key of keys) if (seen.has(key)) seenOut[key] = seen.get(key);
+      const saved = await cursors.setJSON(CURSOR_KEY, { lastKey, retry: pending, ...(etagsKnown ? { seen: seenOut } : {}) },
         cursor.etag ? { onlyIfMatch: cursor.etag } : { onlyIfNew: true });
       if (saved?.modified === false) break;
       // A read-back provides the next exact ETag for stores that omit it on writes.
