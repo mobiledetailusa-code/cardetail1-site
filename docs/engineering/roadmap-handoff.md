@@ -13,7 +13,9 @@ _This repository is public. The full audit, including security detail, credentia
 
 ## Last release
 
-#495 `53145aca` → squash `f1250e42` → deploy `6b26073d` (2026-12-19), static SEO only. Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE` (2026-12-18 03:57), production dry-run clean. Rollback `6b257471`. Both Google Ads campaigns stay paused (owner decision 2026-12-18).
+#498 `3adbf6b0` → squash `61ba1764` → deploy `6b26213a` (2026-12-19), MRI Phase 1 (RevOps load and coverage). Gates met: exact-head CI 6/6 (`full-test` passed on rerun; the one failure was the unrelated concurrent-checkout test in `booking-preview-isolation`), `SUMMARY COMPLETE` 2026-12-19 01:09, production dry-run clean. Rollback `6b26073d`. Production: p50 3.6 s / p95 3.9 s per tab load (20 samples); 30-day coverage complete (1,037 events; the old code counted 500 silently).
+
+Before: #495 `53145aca` → squash `f1250e42` → deploy `6b26073d` (2026-12-19), static SEO only. Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE` (2026-12-18 03:57), production dry-run clean. Rollback `6b257471`. Both Google Ads campaigns stay paused (owner decision 2026-12-18).
 
 Previous: #478 `2789538b` → squash `148ec19f` → deploy `6b20754d` (2026-12-14). Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE`, live switch paused, F2/F4/CRM OFF, `atomic` + enforcement ON. Post-release checks in `state.md`. Rollback `6b1f9ab4`.
 
@@ -74,7 +76,9 @@ None of these is executed without separate owner authorization.
 
 ## Marketing & Revenue Intelligence priority (2026-12-18)
 
-**P1: RevOps dashboard ~29 s.** `revenue-admin?view=dashboard` made ~730 sequential Blob calls (30 day listings, ≤500 event reads, ≤600 opportunity reads) and answered just under the function limit, so the admin tab aborted at its 10 s client timeout. Days are read newest-first, but the 500-event cap stopped **silently**: the day cut by the cap was an arbitrary subset and older days counted zero. Fix (no timeout raised): draft PR #498 (MRI Phase 1) reads with bounded concurrency inside a time budget, declares coverage, and splits the funnel and queue views. Benchmark at 40 ms per call: 36.5 s → 1.3 s for 500 events. Feature map: `features/mri-phase1-revops.md` (lands with #498).
+**P1: RevOps dashboard ~29 s.** `revenue-admin?view=dashboard` made ~730 sequential Blob calls (30 day listings, ≤500 event reads, ≤600 opportunity reads) and answered just under the function limit, so the admin tab aborted at its 10 s client timeout. Days are read newest-first, but the 500-event cap stopped **silently**: the day cut by the cap was an arbitrary subset and older days counted zero. **Resolved by #498 (live 2026-12-19, deploy `6b26213a`):** bounded concurrent reads inside a time budget, declared coverage with lower bounds, separate funnel and queue views. Production p95 3.9 s. Results and the v2 reassessment are in `features/mri-phase1-revops.md`.
+
+**Next MRI items (not authorized yet):** (1) explain the collapse of consent-gated collection from 2026-12-14 (GA4 and internal events fell together, from ~5–7 sessions/day to ~0.5/day); (2) flag the two `release_gate_preview` Garage Plan records from 2026-08-19 as QA so they leave the live queue (data change; needs owner approval); (3) reassess the v2 funnel once there are at least 30 consented booking starts.
 
 ## Minimum work for a stable 12-month baseline
 
