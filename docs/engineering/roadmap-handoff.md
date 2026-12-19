@@ -74,7 +74,7 @@ None of these is executed without separate owner authorization.
 
 ## Marketing & Revenue Intelligence priority (2026-12-18)
 
-**P1: RevOps dashboard ~29 s.** `revenue-admin?view=dashboard` makes ~730 sequential Blob calls (30 daily lists, ≤500 event reads, ≤200 opportunity reads) and answers just under the function limit, so the admin tab times out. The 500-event cap is filled from the **oldest** day of the window, so recent days are silently left out: RevOps totals are not evidence of zero recent activity. Fix without raising timeouts: newest-first with `truncated`/`coveredFrom`, bounded-concurrency reads, separate funnel and queue views, then daily aggregates. Acceptance: p95 < 5 s on 30 days and declared coverage.
+**P1: RevOps dashboard ~29 s.** `revenue-admin?view=dashboard` made ~730 sequential Blob calls (30 day listings, ≤500 event reads, ≤600 opportunity reads) and answered just under the function limit, so the admin tab aborted at its 10 s client timeout. Days are read newest-first, but the 500-event cap stopped **silently**: the day cut by the cap was an arbitrary subset and older days counted zero. Fix (no timeout raised): draft PR #498 (MRI Phase 1) reads with bounded concurrency inside a time budget, declares coverage, and splits the funnel and queue views. Benchmark at 40 ms per call: 36.5 s → 1.3 s for 500 events. Feature map: `features/mri-phase1-revops.md` (lands with #498).
 
 ## Minimum work for a stable 12-month baseline
 
