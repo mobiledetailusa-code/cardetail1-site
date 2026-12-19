@@ -15,10 +15,13 @@ const REVENUE_STORES = Object.freeze({
   welcomeLeads: 'revenue-welcome-leads',
   aiIndex: 'revenue-ai-index',
   inquiries: 'revenue-inquiries',
+  // MRI Phase 2: derived daily summaries, rebuildable from revenue-events.
+  aggregates: 'revenue-aggregates',
 });
 
 const RETENTION_DAYS = {
   events: 400,
+  aggregates: 400,
   households: 730,
   leads: 730,
   opportunities: 730,

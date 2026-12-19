@@ -44,6 +44,8 @@ const STORE_TIERS = {
     'cd1-tech-quick-ops-tokens', 'cd1-public-rate-limit', 'cd1-blobs-health',
     // F10 operational events: kept 90 days in place, never copied into backups (so expiry is real).
     'cd1-ops-events',
+    // MRI Phase 2 daily aggregates: derived and rebuildable from revenue-events, so not backed up.
+    'revenue-aggregates',
   ],
 };
 

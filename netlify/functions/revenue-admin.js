@@ -5,6 +5,7 @@ const { verifyAdminRequest } = require('../lib/admin-security');
 const { jsonCors } = require('../lib/tech-security');
 const { getRevenueStore, blobGetJson, blobGetJsonStrict, blobSetJson, generateOpaqueId } = require('../lib/revenue-store');
 const { buildAiSearchReport } = require('../lib/ai-search-report');
+const dailyAggregates = require('../lib/revops-daily-aggregates');
 const { LOST_REASONS } = require('../lib/revenue-household');
 const { createResumeToken } = require('../lib/revenue-resume');
 const { enqueueRecoveryJob, cancelRecoveryForLead } = require('../lib/revenue-recovery');
@@ -87,6 +88,15 @@ exports.handler = async (event) => {
       // so a slow event scan never blocks the opportunity queue.
       if (view === 'funnel') {
         return revopsJson(200, await buildRevopsFunnel(q));
+      }
+
+      // MRI Phase 2: read-only freshness map of daily aggregates; optional
+      // field-by-field reconciliation of one day against raw events.
+      if (view === 'aggregate-status') {
+        const range = parseDateRange(q);
+        const day = /^\d{4}-\d{2}-\d{2}$/.test(String(q.reconcileDay || '')) ? q.reconcileDay : null;
+        const status = await dailyAggregates.aggregateStatus(range, { reconcileDay: day });
+        return revopsJson(200, { ok: true, mode: dailyAggregates.aggregateMode(), range: { from: range.fromDay, to: range.toDay }, ...status });
       }
 
       if (view === 'queue') {
@@ -195,6 +205,18 @@ exports.handler = async (event) => {
       await blobSetJson(store, body.opportunityId, opp);
       await auditAdminAction(admin.username, 'garage_plan_status', { opportunityId: body.opportunityId, status });
       return revopsJson(200, { ok: true, opportunity: sanitizeOpportunityForAdmin(opp) });
+    }
+
+    // MRI Phase 2: explicit rebuild of closed days. Refused unless the
+    // aggregates flag is 'write'; rebuilding past days is a backfill and
+    // needs owner authorization.
+    if (action === 'rebuild_daily_aggregates') {
+      const mode = dailyAggregates.aggregateMode();
+      if (mode !== 'write') return revopsJson(409, { ok: false, error: 'aggregates_write_disabled' });
+      const range = parseDateRange({ from: body.from, to: body.to });
+      const result = await dailyAggregates.rebuildDays(range, { mode });
+      await auditAdminAction(admin.username, 'rebuild_daily_aggregates', { from: range.fromDay, to: range.toDay, rebuilt: result.rebuilt.length, skipped: result.skipped.length });
+      return revopsJson(200, result);
     }
 
     if (action === 'mark_lost') {

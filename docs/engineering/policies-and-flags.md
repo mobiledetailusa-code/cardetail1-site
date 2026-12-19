@@ -34,6 +34,7 @@ These are deployment variables, frozen into each deploy. The automatic-confirmat
 | `CD1_CAPACITY_ENGINE_MODE`, `CD1_ALTERNATIVE_OFFERS`, `CD1_CERAMIC_DEPOSITS`, `CD1_POSTGRES_PAYMENT` | UNVERIFIED (treat as off) | Check `netlify env:list` before relying on them |
 | `CD1_AD_ATTRIBUTION_CAPTURE`, `_REPORT`, `_RETENTION_PURGE` | on | Internal attribution (`docs/privacy-and-consent.md`) |
 | `CD1_AD_ATTRIBUTION_CLICK_IDS`, `_EXPORT` | off | Need owner/legal review |
+| `REVOPS_DAILY_AGGREGATES` | absent (off); not deployed | MRI Phase 2 daily aggregates: `off` / `read` / `write` (`features/mri-phase2-daily-aggregates.md`). `write` plus a rebuild = backfill: owner authorization |
 | `STRIPE_PRODUCTION_CUSTOMER_PAYMENTS_ENABLED` | absent (off) | — |
 | `TWILIO_OUTBOX_ENABLED`, `TWILIO_ENABLED`, `CUSTOMER_TRANSACTIONAL_SMS_ENABLED`, `TWILIO_PRODUCTION_SENDS_ENABLED` | UNVERIFIED per flag (the outbox worker runs) | `twilio-runtime-policy.js` |
 | `REVIEW_SOLICITATION_*`, `REVIEW_REMINDER_AUTOMATION_ENABLED`, `REVIEW_MANUAL_RESEND_ENABLED` | absent (off) | Review asks |
