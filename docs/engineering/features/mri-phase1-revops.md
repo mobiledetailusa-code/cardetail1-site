@@ -121,7 +121,8 @@ v2 events need Analytics consent, so a v2 count of 0 next to a non-zero `booking
   - `booking_stage_viewed` × 5 (category, vehicle, package, info, review).
 - **Privacy:** none of the typed name, phone, email or address appears in any stored record.
 - **Classification and exclusion:** run against these records, the production module (`3adbf6b0`) counts 0 at every v2 stage and 0 starts, because every record is QA. As a control, the same records with the UTMs removed count 1 at each of the 5 stages and 2 starts. The v2 classifier works and QA is excluded from commercial indicators.
-- **Pending:** confirmation through the authenticated admin endpoint. The admin session had expired, and the agent does not enter passwords.
+- **Authenticated admin confirmation (after re-login):** `view=funnel` returned `complete` for 2026-11-19 → 2026-12-19, with 1,047 keys, 1,035 counted, `qaExcluded` 12 and 0 read failures. Every v2 stage is still 0, so the QA session is not in the commercial figures.
+- **Edge case seen:** the first call after login took 4.05 s, stopped at the 4 s budget, and returned `truncated` with `lowerBound` set on every figure. That is the intended label, not a wrong total. The next calls were complete in about 3.9 s. Event volume (~1,050/30 days) is now close to the 4 s budget, so Phase 2 daily aggregates are the fix before volume grows.
 - **Known gaps:**
   - `booking_step` numbers are internal panel numbers. The UI shows Vehicle as step 2, while the event records step 3. Stage names are correct; use `booking_stage`, not `booking_step`.
   - QA sessions are classified `traffic_type: referral`.
