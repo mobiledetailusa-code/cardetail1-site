@@ -13,7 +13,9 @@ _This repository is public. The full audit, including security detail, credentia
 
 ## Last release
 
-#478 `2789538b` → squash `148ec19f` → deploy `6b20754d` (2026-12-14). Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE`, live switch paused, F2/F4/CRM OFF, `atomic` + enforcement ON. Post-release checks in `state.md`. Rollback `6b1f9ab4`.
+#495 `53145aca` → squash `f1250e42` → deploy `6b26073d` (2026-12-19), static SEO only. Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE` (2026-12-18 03:57), production dry-run clean. Rollback `6b257471`. Both Google Ads campaigns stay paused (owner decision 2026-12-18).
+
+Previous: #478 `2789538b` → squash `148ec19f` → deploy `6b20754d` (2026-12-14). Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE`, live switch paused, F2/F4/CRM OFF, `atomic` + enforcement ON. Post-release checks in `state.md`. Rollback `6b1f9ab4`.
 
 Known #478 limits: the inline hub fallback (used only when the hub bridge script fails) does not emit `vehicle_selected`; availability can change after Review (the server gates still apply); historical v1 funnel events cannot be corrected.
 
@@ -69,6 +71,10 @@ None of these is executed without separate owner authorization.
 - P-b: an isolated restore of a cloud-runner PG dump with identical counts and money sums (runbooks §6.4a).
 - P-c: Free limits hold: ops below 50 % of 200K/month and storage below 50 % of 2 GB.
 - P-d: after R1, never in the same window as R1.
+
+## Marketing & Revenue Intelligence priority (2026-12-18)
+
+**P1: RevOps dashboard ~29 s.** `revenue-admin?view=dashboard` makes ~730 sequential Blob calls (30 daily lists, ≤500 event reads, ≤200 opportunity reads) and answers just under the function limit, so the admin tab times out. The 500-event cap is filled from the **oldest** day of the window, so recent days are silently left out: RevOps totals are not evidence of zero recent activity. Fix without raising timeouts: newest-first with `truncated`/`coveredFrom`, bounded-concurrency reads, separate funnel and queue views, then daily aggregates. Acceptance: p95 < 5 s on 30 days and declared coverage.
 
 ## Minimum work for a stable 12-month baseline
 
