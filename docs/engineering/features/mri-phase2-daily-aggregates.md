@@ -9,7 +9,7 @@ State: implemented (draft PR), not merged, not deployed. Flag `REVOPS_DAILY_AGGR
 | Data ownership | Reads `revenue-events` (authoritative, never written). Writes `revenue-aggregates`, key `daily/v1/<UTC day>` (derived; safe to delete; rebuilt from raw) |
 | Parameters | Time budget 1.5 s; raw-read cap 2,000 per request; reads: lists 6, aggregate gets 8, event gets 16 in flight; per-day listing cap 2,000 keys (a day at the cap is declared `events_day_overflow`, never trusted); admin rebuild budget 20 s per call |
 | Flags | `REVOPS_DAILY_AGGREGATES`: `off` (default; Phase 1 path, aggregates store untouched) / `read` (uses aggregates that match the raw key list, reads only what they lack, never writes) / `write` (same, and persists refreshed days) |
-| Tests | `tests/revops-daily-aggregates.test.js` (12), plus the Phase 1 suites. Benchmark: `node --require ./tests/support/test-isolation.cjs scripts/bench-revops-aggregates.js [latencyMs]` (in-memory, disposable) |
+| Tests | `tests/revops-daily-aggregates.test.js` (16), plus the Phase 1 suites. Benchmark: `node --require ./tests/support/test-isolation.cjs scripts/bench-revops-aggregates.js [latencyMs]` (in-memory, disposable) |
 
 ## Design
 
@@ -44,6 +44,10 @@ The current day is handled the same way, so in `write` mode each request reads o
 - **QA:** fixtures and `cd1_qa_audit` / `qa_internal` traffic are excluded before reduction, and the QA session keys never enter the aggregate. Tested.
 - **Unique sessions across days:** sessions are unioned as pseudonymous keys. The new summary field `uniqueSessions` counts a session seen on several days once; v2 stage reach counts once per booking session across days. Tested.
 - **Late events and safe reprocessing:** late events are handled as a delta. Content is a pure function of the key list, so repeated or concurrent rebuilds converge to byte-identical records (tested). A read failure or time cut is never persisted, and the result is a declared lower bound.
+- **Concurrency:** writes are last-writer-wins with content that is a pure function of the key list. Two concurrent requests converge. An older record written after a newer one is detected as `delta` on the next read and costs one extra read; it is never a wrong total. Tested.
+- **Retention:** if raw ids vanish, the day is `stale` and recomputed from what remains. If a day is fully purged, `write` mode and the rebuild action delete its aggregate, and `read` mode ignores it. Aggregates never delete raw events. Any future `revenue-events` purge must run a rebuild (or delete `daily/v1/<day>`) for days outside the 90-day view range. Tested.
+- **Session dedup without event ids:** a session (anonymous or booking) seen on several days counts once whatever the event ids. A legacy duplicate stored under two days stays one session; event totals follow the stored rows, as on the raw path. Tested.
+- **Flag off:** zero reads, writes or deletes on `revenue-aggregates`, and zero raw writes (tested). Compared with the master implementation on 1,200 events, every field is byte-identical except the new additive `summary.uniqueSessions`. Equal-count breakdown rows keep the raw first-seen order; only the aggregate path orders ties by name.
 - **Reconciliation:** each read checks the key-list digest. `view=aggregate-status&reconcileDay=` recomputes a day fully from raw and lists any differing fields; a test tampers a record and expects `eventCounts` to be reported.
 - **Coverage:** the contract is the same as Phase 1. `complete` only when every day is fresh, delta-complete, empty or raw-complete; otherwise `truncated`/`partial` with `lowerBound` on every figure. The new `coverage.events.aggregates` block reports days from aggregate / delta / raw / empty / stale and writes.
 - **Privacy:** aggregates hold no raw session ids, no contact data and no free text. The store is classified as derived (not backed up) in `scripts/lib/blob-backup-core.js`.

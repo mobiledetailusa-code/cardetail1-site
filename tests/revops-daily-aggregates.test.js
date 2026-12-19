@@ -13,7 +13,7 @@ const dayOf = (back) => new Date(Date.now() - back * DAY_MS).toISOString().slice
 /** In-memory double for both stores. Counts calls and in-flight reads. */
 function installStore({ events = {}, aggregates = {}, latencyMs = 0, failKeys = new Set() } = {}) {
   const original = { ...revenueStore };
-  const stats = { gets: 0, lists: 0, eventSets: 0, aggSets: 0, aggGets: 0, inFlight: 0, maxInFlight: 0 };
+  const stats = { gets: 0, lists: 0, eventSets: 0, aggSets: 0, aggGets: 0, aggDeletes: 0, eventDeletes: 0, inFlight: 0, maxInFlight: 0 };
   const sleep = () => (latencyMs ? new Promise((r) => setTimeout(r, latencyMs)) : Promise.resolve());
   const src = (store) => (store.name === 'aggregates' ? aggregates : events);
   revenueStore.getRevenueStore = async (name) => ({ name });
@@ -45,6 +45,11 @@ function installStore({ events = {}, aggregates = {}, latencyMs = 0, failKeys = 
     if (store.name === 'aggregates') { stats.aggSets++; aggregates[key] = JSON.parse(JSON.stringify(value)); return; }
     stats.eventSets++;
     events[key] = value;
+  };
+  revenueStore.blobDeleteKey = async (store, key) => {
+    await sleep();
+    if (store.name === 'aggregates') { stats.aggDeletes++; delete aggregates[key]; return; }
+    stats.eventDeletes++;
   };
   return { stats, events, aggregates, restore: () => Object.assign(revenueStore, original) };
 }
@@ -97,6 +102,10 @@ function mixedEvents(days = 10) {
 
 function comparable(payload) {
   const { generatedAt, coverage, timings, warnings, range, ...rest } = payload;
+  // Equal-count breakdown rows: raw keeps first-seen order, aggregates order by name.
+  for (const k of ['sources', 'channels', 'categories', 'pages']) {
+    rest[k] = [...rest[k]].sort((x, y) => y.count - x.count || (x.name < y.name ? -1 : 1));
+  }
   return rest;
 }
 
@@ -294,5 +303,77 @@ test('an id that vanished from the raw day makes the aggregate stale and forces 
     const f = await funnel('read');
     assert.deepEqual(f.coverage.events.aggregates.staleDays, [dayOf(1)]);
     assert.deepEqual(comparable(f), comparable(await funnel('off')));
+  } finally { s.restore(); }
+});
+
+test('sessions are deduplicated across days by session id, independent of event ids', async () => {
+  const events = {};
+  // Same anonymous and booking session on three days, every event with its own id.
+  for (const b of [1, 2, 3]) {
+    put(events, dayOf(b), 'page_view', { anonymous_session_id: 'sess_x' });
+    put(events, dayOf(b), 'booking_stage_viewed', { anonymous_session_id: 'sess_x', booking_session_id: 'bks_x', event_definition_version: V2, booking_stage: 'category' });
+  }
+  // A legacy duplicate: the same event id stored under two different days.
+  const dup = { event: 'booking_stage_viewed', properties: { event_id: 'legacy-1', anonymous_session_id: 'sess_x', booking_session_id: 'bks_x', event_definition_version: V2, booking_stage: 'package' } };
+  events[`${dayOf(4)}/legacy-1`] = dup;
+  events[`${dayOf(5)}/legacy-1`] = dup;
+  const s = installStore({ events });
+  try {
+    await funnel('write');
+    for (const f of [await funnel('read'), await funnel('off')]) {
+      assert.equal(f.summary.uniqueSessions, 1);
+      assert.equal(f.summary.stageReaches.category, 1);
+      assert.equal(f.summary.stageReaches.package, 1, 'duplicate across days still one session');
+      // Event totals follow the stored rows on both paths (raw parity).
+      assert.equal(f.summary.eventCounts.booking_stage_viewed, 5);
+    }
+  } finally { s.restore(); }
+});
+
+test('concurrent write-mode requests converge, and an older record written last only causes a delta', async () => {
+  const s = installStore({ events: mixedEvents(4), latencyMs: 2 });
+  try {
+    const [a, b] = await Promise.all([funnel('write'), funnel('write')]);
+    assert.deepEqual(comparable(a), comparable(b));
+    const k = agg.aggKey(dayOf(2));
+    const older = JSON.parse(JSON.stringify(s.aggregates[k]));
+    put(s.events, dayOf(2), 'booking_started', { anonymous_session_id: 'late_c' });
+    await funnel('write');
+    // A slower request that started before the late event writes last.
+    s.aggregates[k] = older;
+    const f = await funnel('read');
+    assert.equal(f.coverage.events.aggregates.daysDelta, 1);
+    assert.deepEqual(comparable(f), comparable(await funnel('off')), 'never wrong, only one extra read');
+  } finally { s.restore(); }
+});
+
+test('retention: purged raw events never survive in aggregates', async () => {
+  const s = installStore({ events: mixedEvents(3) });
+  try {
+    await funnel('write');
+    // Partial purge of day 1: ids vanish → stale → recomputed from what remains.
+    for (const k of Object.keys(s.events).filter((x) => x.startsWith(`${dayOf(1)}/evt-`)).slice(0, 5)) delete s.events[k];
+    const partial = await funnel('write');
+    assert.deepEqual(partial.coverage.events.aggregates.staleDays, [dayOf(1)]);
+    assert.deepEqual(comparable(partial), comparable(await funnel('off')));
+    // Full purge of day 2: the summary is deleted in write mode, ignored in read mode.
+    for (const k of Object.keys(s.events).filter((x) => x.startsWith(`${dayOf(2)}/`))) delete s.events[k];
+    const readOnly = await funnel('read');
+    assert.ok(s.aggregates[agg.aggKey(dayOf(2))], 'read mode never deletes');
+    assert.deepEqual(comparable(readOnly), comparable(await funnel('off')), 'but never uses it');
+    const w = await funnel('write');
+    assert.equal(w.coverage.events.aggregates.deleted, 1);
+    assert.equal(s.aggregates[agg.aggKey(dayOf(2))], undefined);
+    assert.equal(s.stats.eventDeletes, 0, 'raw events are never deleted by aggregates');
+  } finally { s.restore(); }
+});
+
+test('flag off: no aggregate reads, writes or deletes, and no raw writes', async () => {
+  const s = installStore({ events: mixedEvents(3) });
+  try {
+    await funnel('off');
+    await dash.buildRevopsFunnel({});
+    assert.equal(s.stats.aggGets + s.stats.aggSets + s.stats.aggDeletes, 0);
+    assert.equal(s.stats.eventSets + s.stats.eventDeletes, 0);
   } finally { s.restore(); }
 });

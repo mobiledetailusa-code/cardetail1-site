@@ -113,6 +113,10 @@ async function blobSetJson(store, key, value) {
  * The client maps this to `If-None-Match: *`; an existing key returns
  * `{ modified: false }` instead of being overwritten.
  */
+async function blobDeleteKey(store, key) {
+  return store.delete(key);
+}
+
 async function blobCreateJson(store, key, value) {
   const result = await store.set(key, JSON.stringify(value), { onlyIfNew: true });
   return {
@@ -180,6 +184,7 @@ module.exports = {
   blobGetJsonStrict,
   blobSetJson,
   blobCreateJson,
+  blobDeleteKey,
   blobListKeys,
   retentionExpiresAt,
   generateOpaqueId,

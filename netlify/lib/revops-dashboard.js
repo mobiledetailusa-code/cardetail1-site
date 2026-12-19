@@ -575,10 +575,12 @@ function channelFromLegacy(p) {
   return 'direct';
 }
 
-function breakdownsFromReduced(r) {
+function breakdownsFromReduced(r, { tieBreakByName = false } = {}) {
   const toSorted = (map) => Object.entries(map)
     .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    // Raw path keeps first-seen order for ties (unchanged); merged aggregates
+    // have no first-seen order, so ties are ordered by name there.
+    .sort((a, b) => b.count - a.count || (tieBreakByName ? (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) : 0))
     .slice(0, 25);
   return { sources: toSorted(r.sources), channels: toSorted(r.channels), categories: toSorted(r.categories), pages: toSorted(r.pages) };
 }
@@ -707,7 +709,7 @@ function funnelPayload(range, eventResult) {
   const eventCounts = reduced.eventCounts;
   const summary = buildSummaryFromReduced(reduced, []);
   for (const k of OPPORTUNITY_SUMMARY_FIELDS) delete summary[k];
-  const breakdowns = breakdownsFromReduced(reduced);
+  const breakdowns = breakdownsFromReduced(reduced, { tieBreakByName: !!eventResult.reduced });
   // Incomplete coverage: every count is a lower bound and must not be shown,
   // or turned into a rate, as if it were complete.
   const lowerBound = !(eventResult.coverage && eventResult.coverage.complete);

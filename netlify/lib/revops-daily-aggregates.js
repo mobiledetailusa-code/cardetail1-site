@@ -189,6 +189,7 @@ async function loadReducedRange(range, {
   const completeDays = [];
   const unreadDays = [];
   const writes = [];
+  const deletes = [];
   let emptyDays = 0;
   let rawBudget = maxRawEvents;
   let capHit = false;
@@ -197,9 +198,15 @@ async function loadReducedRange(range, {
   for (const [i, day] of days.entries()) {
     const keys = dayKeys.get(day);
     if (!keys || overflowDays.includes(day)) continue;
-    if (!keys.length) { emptyDays++; completeDays.push(day); continue; }
     const aggResult = aggs.results[i];
     const agg = aggResult && aggResult.ok ? aggResult.value : null;
+    if (!keys.length) {
+      // Retention: a day whose raw events are gone must not survive as a summary.
+      emptyDays++;
+      completeDays.push(day);
+      if (agg && mode === 'write') deletes.push(day);
+      continue;
+    }
     const { newKeys } = classifyDay(agg, day, keys);
     if (newKeys.length > rawBudget) { capHit = true; unreadDays.push(day); continue; }
     if (newKeys.length && now() >= deadline) { timeHit = true; unreadDays.push(day); continue; }
@@ -222,6 +229,11 @@ async function loadReducedRange(range, {
     const w = await d.mapLimit(writes, 4, ([day, rec]) => revenueStore.blobSetJson(aggStore, aggKey(day), rec));
     w.results.forEach((r) => { if (r && r.ok) written++; });
     if (written < writes.length) warnings.push(`aggregates_write_failed:${writes.length - written}`);
+  }
+  let deleted = 0;
+  if (deletes.length) {
+    const del = await d.mapLimit(deletes, 4, (day) => revenueStore.blobDeleteKey(aggStore, aggKey(day)));
+    del.results.forEach((r) => { if (r && r.ok) deleted++; });
   }
 
   let coveredFromDay = null;
@@ -265,6 +277,7 @@ async function loadReducedRange(range, {
       staleDays: states.stale.sort(),
       missingDays: states.missing.length,
       written,
+      deleted,
     },
   };
   return { reduced: total, events: null, warnings, coverage, ms: now() - started };
@@ -325,13 +338,17 @@ async function rebuildDays(range, { mode, budgetMs = 20000, now = Date.now, full
   const deadline = now() + budgetMs;
   const [eventStore, aggStore] = await stores();
   const days = d.dayKeysBetween(range.fromDay, range.toDay);
-  const out = { ok: true, rebuilt: [], fresh: [], skipped: [] };
+  const out = { ok: true, rebuilt: [], fresh: [], skipped: [], deleted: [] };
   const builtAt = new Date(now()).toISOString();
   for (const day of days) {
     if (now() >= deadline) { out.skipped.push({ day, reason: 'time_budget' }); continue; }
     const keys = await listDay(eventStore, day);
     if (keys.length >= d.DAY_LIST_CAP) { out.skipped.push({ day, reason: 'day_overflow' }); continue; }
-    if (!keys.length) continue;
+    if (!keys.length) {
+      const stale = await d.readJsonChecked(aggStore, aggKey(day));
+      if (stale) { await revenueStore.blobDeleteKey(aggStore, aggKey(day)); out.deleted.push(day); }
+      continue;
+    }
     const agg = full ? null : await d.readJsonChecked(aggStore, aggKey(day));
     const r = await refreshDay(eventStore, day, keys, agg, { deadline, now, builtAt });
     if (!r.read) { out.fresh.push(day); continue; }
