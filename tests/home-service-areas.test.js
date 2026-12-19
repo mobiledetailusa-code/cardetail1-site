@@ -310,3 +310,23 @@ test('state-hub accordions remain intact', () => {
     assert.match(html, /id="service-areas"/, `${hub} missing service-areas section`);
   }
 });
+
+test('home links every published Hudson County town page and the Hudson hub', () => {
+  const section = extractHomeServiceAreasSection(index);
+  const re = /<a class="service-area-city-link service-area-town-link"\s+href="([^"]+)">([^<]+)<\/a>/g;
+  const hrefs = [];
+  let m;
+  while ((m = re.exec(section))) hrefs.push(m[1]);
+  const expected = ['jersey-city', 'hoboken', 'bayonne', 'union-city', 'secaucus', 'weehawken', 'north-bergen', 'west-new-york', 'kearny']
+    .map((s) => `/${s}-mobile-detailing`).concat('/hudson-county-hub');
+  assert.deepEqual(hrefs, expected);
+  for (const href of hrefs) hrefExists(href);
+  assert.match(section, /<h3 class="home-county-heading">Hudson County towns<\/h3>/);
+});
+
+test('home title and description name the approved North Jersey counties, not Bergen only', () => {
+  assert.match(index, /<title>Mobile Car Detailing in North Jersey \| Cardetail1<\/title>/);
+  const desc = (index.match(/<meta name="description" content="([^"]*)"/) || [])[1] || '';
+  for (const c of ['Bergen', 'Hudson', 'Essex', 'Passaic']) assert.match(desc, new RegExp(c));
+  assert.ok(desc.length <= 160, `description ${desc.length} chars`);
+});

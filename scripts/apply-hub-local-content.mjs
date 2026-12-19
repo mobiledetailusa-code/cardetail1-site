@@ -172,7 +172,7 @@ const HUBS = {
     // Commercial county landing page (final URL of the CD1-P2-Bergen-Search ad, whose
     // headlines are "Mobile Car Detailing Bergen" / "Car Detailing in Bergen County"),
     // with the town directory as a section. Title and description stay as on master.
-    title: 'Bergen County Mobile Car Detailing by Town | Cardetail1',
+    title: 'Mobile Car Detailing in Bergen County, NJ | Cardetail1',
     description: 'Mobile car detailing across Bergen County, NJ, from Fort Lee to Mahwah. Interior from $200, full detail from $250. We bring water and power.',
     // Bergen already has the town directory (#bergen-cities); the guide adds the FAQ only.
     faqOnly: true,
