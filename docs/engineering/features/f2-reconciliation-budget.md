@@ -85,3 +85,29 @@ Rollback triggers: any hard timeout or `noProgress` on 2 consecutive ticks, a co
 | 72 h | close | all rows pass → F2 stays ON; update `state.md` and roadmap |
 
 Immediate rollback (republish the pre-activation deploy, F2 OFF in its env; no data step needed): hard timeout or `noProgress` on 2 consecutive ticks; any `failed`/`conflict` that does not clear on the next tick; a pending marker older than 30 min after seeding; a commercial booking missing from My Garage; any F1 degradation; My Garage p95 > 25 s on 2 checks. After rollback, record the deploy id and the triggering summary in `state.md`.
+
+## Activation window (prepared 2026-12-19; NOT authorized)
+Target: 2026-12-20, start ≥ 18:30Z (after the #492 48 h window closes at 18:16Z), ideally 19:00Z, with the owner reachable for 2 h. F2 is switched only after the owner's final authorization. F4 (`CD1_CONFLICT_SAFE_ACCOUNT_LINK=false`), assisted CRM (`CD1_CRM_ASSISTED_BOOKING=false`) and the auto-confirm live switch stay exactly as they are. No R1, backfill or deletion.
+
+**Deploy freeze.** No other production deploy (including #501, which stays unmerged/undeployed) or env change from T−2 h until the 72 h close. Docs-only merges are fine (no deploy). Rollback is the only exception.
+
+**Go/No-Go gate (all must pass, recorded in `state.md`):**
+1. Backups 2026-12-20: cloud execution `SUMMARY COMPLETE` (scheduler, ~10:30Z) and Windows 03:00 ET `SUMMARY COMPLETE` in `backup.log`. `gcloud` needs an interactive re-login by the owner before the window.
+2. #492 close-out: the 2026-12-20 monitor run passes (deploy unchanged, no `twilio-outbox-worker` DOWN since 2026-12-18 18:16Z, no P2028, no stuck/failed outbox growth).
+3. PostgreSQL: 24 h of sweep/outbox logs without P2028/55P03 or connection errors; a read-only `SELECT 1` answers.
+4. `node scripts/f2-preactivation-check.js --inventory <cd1-private>\audits\f2\inventory-2026-12-20-pre.json` exits 0 (ETags, 0 commercial mirror-only). The inventory holds key, version, ETag, commercial flag and hashed identity, never PII, and never goes in the repo. Baseline from the 2026-12-19 dry run: 302 shaped Blob bookings, 6 commercial; PostgreSQL has the same version for 75, is behind on 4, has no row for 223. Activation does not change those 227: only bookings carrying a marker are reconciled, which is not a backfill.
+5. The last sweep has F1 `occupancy` ok, no open incident, published deploy recorded as **P** (expected `6b26d910`).
+
+**Activation (after authorization):** `netlify env:set CD1_DURABLE_BOOKING_MIRROR true --context production`, then a CLI release of the current master (runbooks §3, guard script, same 88 functions); record deploy **A**. Keep `PRISMA_BOOKING_MIRROR` as is (absent = on).
+
+**Rollback (≤ 5 min):** republish **P** (`netlify api restoreSiteDeploy`, `{"site_id":…,"deploy_id":P}`), so F2 is OFF immediately; then `env:set CD1_DURABLE_BOOKING_MIRROR false` so no later deploy re-enables it. Pending markers: a record written while ON keeps its `mirrorReconciliation` field. It is inert with F2 OFF (not reconciled, and excluded from the mirror payload and digest). The Blob stays the authority, so no booking is lost; its PostgreSQL row may lag until a later activation or an authorized backfill. Record the marker count (`sync.markers` from the check script) at rollback. Do not delete markers or the cursor (`booking-reconciliation-cursor`): after a re-activation, the stored ETag map re-reads every record that changed meanwhile.
+
+**Monitoring:**
+| Phase | How | Pass / rollback |
+|---|---|---|
+| First 4 ticks (:00/:15/:30/:45 after A) | operator reads every `request-expiry-sweep` summary + Healthchecks | pass: `timedOut=0`, `noProgress=0`, `readP95Ms` logged, F1 `occupancy` ok, heartbeat UP; rollback on 2 consecutive timeouts/`noProgress` or any F1 degradation |
+| First full pass (≤ 16 h) | read-only scheduled check every 2 h | only `budgetExhausted` stops; `oldestPendingMs` < 30 min for new markers; retry queue drains; ends when the ETag map covers every key |
+| To 72 h | read-only scheduled check every 12 h + `--compare inventory-2026-12-20-pre.json` | compare passes (no key missing, no version lower, commercial count not lower); new/changed bookings reach PostgreSQL within 2 ticks; 0 failed/conflict/limited |
+| T+1 h, T+24 h, T+72 h | My Garage on the owner account (owner's signed-in session) | criterion 7; p95 ≤ 25 s |
+
+The scheduled checks are created only after authorization and deleted at the 72 h close.
