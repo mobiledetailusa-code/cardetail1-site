@@ -111,3 +111,10 @@ Target: 2026-12-20, start ≥ 18:30Z (after the #492 48 h window closes at 18:16
 | T+1 h, T+24 h, T+72 h | My Garage on the owner account (owner's signed-in session) | criterion 7; p95 ≤ 25 s |
 
 The scheduled checks are created only after authorization and deleted at the 72 h close.
+
+## Activation record (2026-12-20/21, owner-authorized)
+- Gates 1–5 PASS (2026-12-20): cloud + Windows backups `SUMMARY COMPLETE`; #492 48 h closed with 0 exceptions and 3 natural SMS delivered on the first attempt; PostgreSQL read-only queries answer; inventory pass (511 ETags clean, 303 shaped, 7 commercial, 0 commercial mirror-only); P = `6b26d910`, F4/CRM flags off, #501 unmerged.
+- Pre-release inventory `inventory-2026-12-20-release.json` (private) includes the natural booking for 2026-12-22 (Confirmed, PostgreSQL row same version).
+- 2026-12-21 00:17Z `CD1_DURABLE_BOOKING_MIRROR=true` (production); 00:34Z deploy **A** `6b2870218d7df268ef824e05` (master `03a3650f`, CLI release, guard: 88 = 88 functions, 0 link entries, 4 schedules; probes 200). Post-release compare pass (0 missing, 0 version lower, 7 = 7 commercial).
+- First 4 ticks (00:45–01:30Z): `scanned` 40, `timedOut`/`noProgress`/`limited` false, `failed`/`conflict`/`retryQueue` 0, `readP95Ms` 99–120, `elapsedMs` ≤ 1.7 s; `synced` 0 because no booking carries a marker yet (no natural write since A).
+- Limitation until a natural commercial write happens: absence of failures does not by itself prove that new writes are synchronized.
