@@ -45,6 +45,8 @@ const SITE = 'https://cardetail1.com';
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const link = (href, text) => `<a href="${href}">${text}</a>`;
+// Commercial line, outside the FAQ so the FAQPage JSON-LD is unchanged.
+const COMMERCIAL = `Commercial vehicles: ${link('/trucks-detailing', 'semi-truck detailing')} for day cab and sleeper cab tractors at your yard or lot, and ${link('/fleet-services', 'fleet detailing')} for business vehicles.`;
 
 // Distances are quoted from Palisades Park (2020 Census ZCTA 07650 interior point,
 // the same origin the auto-confirm geography uses), with the travel estimator's
@@ -211,6 +213,7 @@ function guideHtml(cfg) {
       `<section class="sp-section hub-local" id="hub-local" style="padding:8px 20px 8px">`,
       `  <div class="hub-local-body" style="max-width:900px;margin:0 auto 24px;color:var(--mu);font-size:15px;line-height:1.6">`,
       faqBlock.replace(`${esc(cfg.county)} questions`, esc(cfg.h2)),
+      `    <p style="margin:16px 0 0">${COMMERCIAL}</p>`,
       '  </div>', '</section>', END].join('\n');
   }
   const groups = cfg.groups.map((g) =>
@@ -227,6 +230,7 @@ function guideHtml(cfg) {
     groups,
     `    <p style="margin:16px 0 0">Packages and starting prices are the same as on the homepage: Interior Detail from $200 and Premium Full Detail from $250 for sedans. <a href="#zip-section">Enter the ZIP where the car will be parked</a> to see your total before you send the request. ${HOURS}.</p>`,
     `    <p style="margin:12px 0 0">Related: ${related}.</p>`,
+    `    <p style="margin:12px 0 0">${COMMERCIAL}</p>`,
     faqBlock,
     '  </div>', '</section>', END].join('\n');
 }
