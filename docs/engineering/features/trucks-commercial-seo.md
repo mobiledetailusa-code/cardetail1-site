@@ -7,12 +7,12 @@ State: implemented (PR #503, draft). Not merged or deployed; release waits for t
 | Entry points | `trucks-detailing.html`; commercial line in the county hub local guide (`scripts/apply-hub-local-content.mjs`: Bergen, Hudson, Essex, Passaic); contextual link in `fleet-services.html` |
 | Dependencies | Prices shown come from `netlify/lib/booking-price-catalog.js` (`PRICING.trucks.tiers`). The page does not read them at runtime. `tests/trucks-commercial-seo.test.js` fails if the copy drifts from the catalog |
 | Data ownership | Static HTML only. No store, function, flag, booking, consent or schema change |
-| Parameters | Title `Mobile Truck Detailing for Semi Trucks \| Bergen County, NJ` (58 chars); meta description 150 chars. H1 `Mobile Truck Detailing for Semi Trucks at Your Yard or Lot`. Canonical, URL, JSON-LD (Service/Offer/BreadcrumbList) and sitemap entry unchanged |
+| Parameters | Title `Mobile Truck Detailing for Semi Trucks \| North Jersey` (52 chars), because commercial yards come from Bergen, Hudson and Essex (the Kenworth booking was in Newark, about 22 mi). The meta description (150 chars) keeps "based in Bergen County, NJ" and the hero names Bergen, Hudson and Essex. H1 `Mobile Truck Detailing for Semi Trucks at Your Yard or Lot`. Canonical, URL, JSON-LD (Service/Offer/BreadcrumbList) and sitemap entry unchanged |
 | Flags | None |
 | Business rules | Public identity: Bergen County, NJ service-area business (#427). No single-town base. Package cards show day cab and sleeper cab prices for each package; the catalog is unchanged |
 | Tests | `tests/trucks-commercial-seo.test.js`, `tests/trucks-page-identity.test.js`, `tests/specialty-service-pages.test.js`, `tests/hub-local-content.test.js` (isolation preload per `AGENTS.md`) |
 | Failure handling | n/a (static) |
-| Known limitations | The search sample is very small (53 impressions in 3 months), so the page overlap is not treated as cannibalization (see below). Bergen hub FAQ still says "We are based in Palisades Park" (distance origin, generated). Out of scope here |
+| Known limitations | The search sample is very small (53 impressions in 3 months), so the page overlap is not treated as cannibalization (see below). Bergen hub FAQ and Hudson intro now say distance estimates start from Palisades Park (the Census 07650 reference point the generator uses) instead of calling it a base. The 46 municipal pages (`scripts/generate-municipal-pages.mjs`) still say "our Palisades Park base"; that change belongs in its own PR. JSON-LD `areaServed` stays "Bergen County" (schema preserved) |
 | Next steps | 1) Release after F2 monitoring. 2) Compare at +30/+60/+90 days after the deploy, using the baseline below and the same GSC filters. 3) Case study only after the real job is done and the customer authorizes it (below) |
 
 ## Search Console baseline (Web, read 2026-12-20, data through 2026-12-19)

@@ -15,7 +15,8 @@ test('title, H1 and description cover truck, semi-truck, day cab and sleeper cab
   const desc = html.match(/<meta name="description" content="([^"]+)"/)[1];
   const h1 = html.match(/<h1>([^<]+)<\/h1>/)[1];
   assert.match(title, /Truck Detailing/);
-  assert.match(title, /Bergen County, NJ/);
+  assert.match(title, /North Jersey/);
+  assert.match(desc, /based in Bergen County, NJ/);
   assert.ok(title.length <= 60, `title ${title.length}`);
   assert.match(h1, /Truck Detailing for Semi Trucks/);
   assert.match(desc, /day cab/i);

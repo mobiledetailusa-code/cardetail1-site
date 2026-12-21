@@ -87,7 +87,7 @@ const HUBS = {
     eyebrow: 'Hudson County, NJ',
     h2: 'Detailing where Hudson County parks',
     intro: [
-      'Hudson County is the closest county to our Palisades Park base after Bergen. Many cars here park on the street, in a building garage or in a shared lot rather than a private driveway, so the useful question is where we can safely set up next to the car.',
+      'After Bergen, Hudson County is the closest county to Palisades Park, where our distance estimates start. Many cars here park on the street, in a building garage or in a shared lot rather than a private driveway, so the useful question is where we can safely set up next to the car.',
       'When you send the request, choose the spot type (street parking, garage or parking deck, apartment or condo lot) and add a note about building rules, clearance height or a loading zone. We bring water and power when the location allows safe staging; if a garage does not allow washing, an Interior Detail is usually the better fit there.',
     ],
     groups: [
@@ -186,7 +186,7 @@ const HUBS = {
       ['My town has no page. Do you still come?',
         'Yes. Every Bergen County town is in our area, including Cresskill, Closter, Demarest, Old Tappan, Wyckoff, Ramsey and Saddle River. The pages above cover the towns we are asked about most; packages and prices are the same everywhere in the county.'],
       ['How far is my Bergen County town from you?',
-        `We are based in Palisades Park. Fort Lee is ${range([town('', '07024')])} estimated road miles away, Hackensack ${range([town('', '07601')])}, Ridgewood ${range([town('', '07450')])} and Mahwah ${range([town('', '07430')])}. A standard job anywhere in the county has no mileage fee.`],
+        `We serve every Bergen County town, and our distance estimates start from Palisades Park. Fort Lee is ${range([town('', '07024')])} estimated road miles away, Hackensack ${range([town('', '07601')])}, Ridgewood ${range([town('', '07450')])} and Mahwah ${range([town('', '07430')])}. A standard job anywhere in the county has no mileage fee.`],
       ['How do I book mobile detailing in Bergen County?',
         `Enter the ZIP where the car will be parked at the top of this page, choose Interior Detail from $200 or Premium Full Detail from $250, and send the request. Nothing is charged when you send it. Hours: ${HOURS}.`],
     ],
