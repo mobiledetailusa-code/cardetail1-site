@@ -3876,6 +3876,12 @@ async function loadTechs(fetchOpts, loadOpts) {
     }
   }
 
+  function payAndFinishAvailable(j) {
+    const cap = drawerControls && drawerControls.recordCash;
+    const closed = /cancel|archived|^completed_paid$|^closed$/.test(String((j && j.jobStatus) || '').toLowerCase())
+      || String((j && j.appointmentStatus) || '').toLowerCase().indexOf('cancel') === 0;
+    return !!(cap && cap.enabled && Number(cap.expectedAmountCents) > 0) && !closed && j.jobStatus !== 'pending_review';
+  }
   function savedCardCompletion(j) {
     var pref = String((j && (j.paymentMethodPreference || j.paymentMethod)) || '');
     return pref === 'online_after_service' && !!(j && (j.cardOnFileSaved || j.cardOnFileStatus === 'saved'));
@@ -3898,6 +3904,12 @@ async function loadTechs(fetchOpts, loadOpts) {
     }
     jobAction(j.id, 'approve_completion', extra);
   }
+  function stillOpenReason(reason) {
+    if (reason === 'future_service') return 'the appointment is on a future date.';
+    if (reason === 'pending_approval') return 'an extra or request is waiting for approval.';
+    if (reason === 'cancelled') return 'the appointment is cancelled.';
+    return 'use Complete service, then Approve completion.';
+  }
   async function jobAction(bookingId, action, extra) {
     try {
       const data = await api('/.netlify/functions/admin-ops-jobs','POST',{action,bookingId,...extra});
@@ -3914,9 +3926,11 @@ async function loadTechs(fetchOpts, loadOpts) {
       } else if (
         paymentMutation && paymentPatched
       ) {
-        toast(action === 'mark_cash_received'
-          ? 'Cash recorded — balance $0'
-          : 'Payment recorded — balance $0');
+        const paidText = action === 'mark_cash_received' ? 'Cash recorded' : 'Payment recorded';
+        const close = (data && data.autoClose) || {};
+        if (close.closed) toast(paidText + '. Job finished.');
+        else if (extra && extra.confirmServicePerformed) toast(paidText + '. The job is still open: ' + stillOpenReason(close.reason));
+        else toast(paidText + ' — balance $0');
       } else if (data && data.charge && data.charge.charged) {
         toast('Saved card charged for the approved balance');
       } else if (data && data.charge && data.charge.recoveryUrl) {
@@ -4606,6 +4620,10 @@ async function loadTechs(fetchOpts, loadOpts) {
       '</div>'+
       (j.paymentWorkflowStatus==='refunded'||j.refundStatus==='refunded'?'<p class="hint">Payment status: refunded</p>':'')+
       '<div class="full actions" style="margin-top:8px">'+
+      (payAndFinishAvailable(j)
+        ? '<button type="button" class="btn sm" id="dCashFinish" style="min-height:44px">Cash received and finish</button>'+
+          '<button type="button" class="btn sm" id="dCardFinish" style="min-height:44px">Card received and finish</button>'
+        : '')+
       '<button type="button" class="btn ghost sm" id="dMarkCash" style="min-height:44px">Record cash payment</button>'+
       '<button type="button" class="btn ghost sm" id="dMarkCardSite" style="min-height:44px">Record card on-site</button>'+
       '<button type="button" class="btn ghost sm" id="dApproveAdj" style="min-height:44px">Approve adjustment</button>'+
@@ -4787,6 +4805,25 @@ async function loadTechs(fetchOpts, loadOpts) {
     const dtp = $('#dTechPause'); if(dtp) dtp.onclick = () => jobAction(j.id,'admin_tech_status',{statusAction:'pause'});
     const dtr = $('#dTechResume'); if(dtr) dtr.onclick = () => jobAction(j.id,'admin_tech_status',{statusAction:'resume'});
     const dtc = $('#dTechComplete'); if(dtc) dtc.onclick = () => jobAction(j.id,'admin_tech_status',{statusAction:'complete_service'});
+    const payAndFinish = (btn, action, label, extra) => {
+      const amount = (Number(drawerControls.recordCash.expectedAmountCents) / 100).toFixed(2);
+      if (!confirm('Record $' + amount + ' ' + label + ' and mark this service finished? The customer gets the usual payment and completion messages.')) return;
+      btn.disabled = true;
+      jobAction(j.id, action, Object.assign({
+        amount,
+        reason: 'Received in person, service finished',
+        confirmServicePerformed: true,
+        expectedBookingVersion: j.bookingVersion,
+      }, extra)).catch(() => { btn.disabled = false; });
+    };
+    const dcf = $('#dCashFinish');
+    if (dcf) dcf.onclick = () => payAndFinish(dcf, 'mark_cash_received', 'cash');
+    const dcaf = $('#dCardFinish');
+    if (dcaf) dcaf.onclick = () => {
+      const reference = (prompt('Card terminal reference (no card number):') || '').trim();
+      if (!reference) return;
+      payAndFinish(dcaf, 'mark_card_on_site', 'card payment', { reference });
+    };
     const dmc = $('#dMarkCash');
     if (dmc) {
       const cashCap = drawerControls && drawerControls.recordCash;
