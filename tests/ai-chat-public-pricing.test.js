@@ -212,6 +212,9 @@ const REVOPS_FUNCTION_ALLOWLIST = new Set([
   // Conversion Attribution V1: read-only admin report/export (default off).
   'netlify/functions/admin-ads-attribution.js',
   'netlify/functions/attribution-retention-purge.js',
+  // SMS owner reply (option B, CD1_SMS_OWNER_REPLY, default off).
+  'netlify/functions/admin-sms-conversations.js',
+  'netlify/lib/sms-conversations.js',
 ]);
 
 function assertOnlyAllowedFunctionDiff(tracked, label) {

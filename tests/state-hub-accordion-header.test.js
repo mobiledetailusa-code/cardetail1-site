@@ -418,6 +418,9 @@ test('no Netlify Function files changed in this UX scope', () => {
     // Conversion Attribution V1: read-only admin report/export (default off).
     'netlify/functions/admin-ads-attribution.js',
     'netlify/functions/attribution-retention-purge.js',
+    // SMS owner reply (option B, CD1_SMS_OWNER_REPLY, default off).
+    'netlify/functions/admin-sms-conversations.js',
+    'netlify/lib/sms-conversations.js',
   ]);
   for (const file of functionChanges) {
     assert.ok(allowed.has(file), `unexpected function change: ${file}`);

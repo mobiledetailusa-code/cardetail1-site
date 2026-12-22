@@ -259,6 +259,9 @@ test('Netlify Function changes since stabilization are limited to ai-chat pricin
     // Conversion Attribution V1: read-only admin report/export (default off).
     'netlify/functions/admin-ads-attribution.js',
     'netlify/functions/attribution-retention-purge.js',
+    // SMS owner reply (option B, CD1_SMS_OWNER_REPLY, default off).
+    'netlify/functions/admin-sms-conversations.js',
+    'netlify/lib/sms-conversations.js',
   ]);
   for (const file of files) {
     assert.ok(allowed.has(file), `unexpected Netlify Function diff: ${file}`);

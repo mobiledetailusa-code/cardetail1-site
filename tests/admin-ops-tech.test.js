@@ -35,8 +35,11 @@ test('admin-ops has sign out and technician portal link with bypass', () => {
 });
 
 test('admin login routes to admin-ops.html with username+password token', () => {
-  assert.match(admin, /location\.href\s*=\s*'admin-ops\.html'/);
-  assert.match(admin, /location\.replace\('admin-ops\.html'\)/);
+  // Default target stays admin-ops.html; the only other target is the SMS
+  // quick-reply page shape (tests/sms-owner-reply.test.js covers the guard).
+  assert.match(admin, /location\.href\s*=\s*postLoginTarget\(\)/);
+  assert.match(admin, /location\.replace\(postLoginTarget\(\)\)/);
+  assert.match(admin, /\? next : 'admin-ops\.html'/);
   assert.match(admin, /id="user"/);
   assert.match(admin, /data\.token/);
 });
