@@ -1,6 +1,6 @@
 # Feature map: technician job links (`/ops/t`)
 
-State: implemented on branch `claude/eloquent-gauss-hea28h` (no PR, not merged, not deployed). No flag: the behaviour starts when it is deployed.
+State: implemented (draft PR #504, branch `claude/eloquent-gauss-hea28h`; not merged, not deployed). No flag: the behaviour starts when it is deployed.
 
 | Section | Content |
 |---|---|
