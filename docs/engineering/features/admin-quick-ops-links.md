@@ -1,6 +1,6 @@
 # Feature map: admin Quick Ops links
 
-State: implemented (branch `fix/admin-quickops-link-recovery`, no PR; not merged, not deployed)
+State: implemented (draft PR #506, branch `fix/admin-quickops-link-recovery`; not merged, not deployed)
 
 | Section | Content |
 |---|---|
@@ -13,4 +13,4 @@ State: implemented (branch `fix/admin-quickops-link-recovery`, no PR; not merged
 | Tests | `tests/admin-quick-ops-link-recovery.test.js`, `tests/admin-quick-ops.test.js` |
 | Failure handling | If a link cannot be created, the alert is sent without one. Simultaneous alerts agree on one link by conditional write |
 | Known limitations | Jobs booked more than 48 h ahead usually outlive the link in the booking alert: use the Jobs Board button. An alert first queued with one link and retried after the link changed is refused as `sms_idempotency_conflict` (never sent twice). One browser holds one Quick Ops session at a time |
-| Next steps | Owner: authorize a PR; merge and deploy only after F2 monitoring ends |
+| Next steps | Owner: approve merge and deploy, only after F2 monitoring ends |
