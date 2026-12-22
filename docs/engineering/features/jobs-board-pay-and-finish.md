@@ -1,6 +1,6 @@
 # Feature map: Jobs Board pay and finish
 
-State: implemented (branch `fix/jobs-board-pay-and-finish`, no PR; not merged, not deployed)
+State: implemented (draft PR #507, branch `fix/jobs-board-pay-and-finish`; not merged, not deployed)
 
 | Section | Content |
 |---|---|
