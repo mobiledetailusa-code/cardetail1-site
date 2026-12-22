@@ -9,7 +9,7 @@ State: implemented on branch `claude/eloquent-gauss-hea28h` (no PR, not merged, 
 | Data ownership | Stores `cd1-tech-quick-ops-tokens` and `cd1-tech-quick-ops-sessions`. `booking.techQuickOpsTokenHash` is authoritative for which link is current. No new booking field |
 | Parameters | Link 48 h from creation; session 12 h from opening; customer details from 12 h before arrival. All unchanged |
 | Flags | None |
-| Tests | `tests/tech-link-lifecycle.test.js`, `tests/tech-quick-ops.test.js`, `tests/quickops-signed-link-privacy.test.js` |
+| Tests | `tests/tech-link-lifecycle.test.js`, `tests/tech-quick-ops.test.js`, `tests/quickops-signed-link-privacy.test.js`; `tests/tech-link-postgres.test.js` (real outbox, needs PostgreSQL) |
 
 ## Business rules
 - A GET (including a messaging-app preview) never spends the link. Only the "Open job" POST does, once. The browser that opened it can tap the same link again while its session lasts.
@@ -25,11 +25,20 @@ State: implemented on branch `claude/eloquent-gauss-hea28h` (no PR, not merged, 
 - Sessions opened before this change carry no link hash. They are accepted only if opened after the current link was issued, and are all expired 12 h after deploy.
 
 ## Known limitations
-- A job assigned more than 60 h before arrival still needs an admin reissue (or the portal, for saved technicians) near the service day, because the limits did not change.
-- Freelancers have no portal, so they always depend on a reissue.
-- The portal has no self-service password reset.
+**Early assignments need a reissue.** The link lasts 48 h and customer details unlock 12 h before arrival, so:
+
+| When | What the technician gets | Office action |
+|---|---|---|
+| Assigned more than 60 h before arrival | The link expires before the details unlock | Send a new job link within 12 h of arrival |
+| Link opened more than 24 h before arrival | The 12 h session ends before the details unlock | Same |
+| Link opened 12 to 24 h before arrival | Details appear, but the session ends before arrival | Same, if the technician still needs the page |
+| Link opened within 12 h of arrival | Works until 12 h after opening | None |
+
+- **Freelancers have no portal access.** A freelance job (assigned by phone, no roster account) is reachable only through its link. Once that link is used on another device, expires or its session ends, only an admin can restore access, with "Send new job link".
+- Saved technicians can always use `/technician.html` with their password. The portal has no self-service password reset, so a forgotten password also needs the office.
+- Nothing reminds the admin to reissue, and no text is sent automatically.
 
 ## Next steps
-1. Owner: approve a PR, then CI, merge and deploy (`runbooks.md`).
+1. Owner: approve merge and deploy (`runbooks.md`), only after F2 has concluded satisfactorily.
 2. Owner decision, separate work: automatic text when customer details unlock.
 3. Draft #394 overlaps this work and still holds unrelated changes; decide whether to close it.
