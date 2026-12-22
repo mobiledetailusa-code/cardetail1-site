@@ -338,6 +338,26 @@ async function handlePost(event) {
       message: result.message || result.error || 'Could not assign',
     });
   }
+  if (action === 'reissue_tech_link') {
+    if (!actions.reissueLink) {
+      return json(409, { ok: false, error: 'locked', message: 'There is no open assignment to send a link for' });
+    }
+    const { reissueQuickOpsTechLink } = require('../lib/quick-ops-assign');
+    const result = await reissueQuickOpsTechLink(booking, {
+      requestId: body.idempotencyKey,
+      expectedBookingVersion: body.bookingVersion,
+    });
+    return json(result.ok ? 200 : (result.statusCode || 409), {
+      ok: !!result.ok,
+      idempotent: !!result.idempotent,
+      bookingVersion: result.bookingVersion || null,
+      techUrl: result.techUrl || null,
+      assignment: result.assignment || null,
+      notification: result.notification || null,
+      error: result.ok ? undefined : result.error,
+      message: result.message || result.error || 'Could not send a new job link',
+    });
+  }
   if (action === 'unassign_tech') {
     if (!actions.unassign) {
       return json(409, { ok: false, error: 'locked', message: 'This job cannot be reassigned' });

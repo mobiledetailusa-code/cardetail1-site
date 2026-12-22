@@ -65,12 +65,29 @@ ${jsonLd}
   };
 }
 
+// Same text for every invalid link, so it reveals nothing about the job.
+const TECH_RECOVERY = `<p class="note">Have a technician account? Your assigned jobs are in the technician portal.</p>
+<div class="actions"><a class="btn" href="/technician.html">Sign in to the portal</a></div>
+<p class="note">No account? Ask the office to send you a new job link.</p>`;
+
 function neutralExpiredPage(kind = 'ops') {
   const title = kind === 'pay' ? 'Payment link expired or invalid' : 'Link expired or invalid';
   return chrome({
     title,
     statusCode: 400,
-    body: `<section class="card"><h1>${escapeHtml(title)}</h1><p class="sub">This secure link is no longer valid.</p></section>`,
+    body: `<section class="card"><h1>${escapeHtml(title)}</h1><p class="sub">This secure link is no longer valid.</p>${kind === 'tech' ? TECH_RECOVERY : ''}</section>`,
+  });
+}
+
+/** Shown before the one-time link is spent. Carries no job data. */
+function techOpenJobPage(token, { failed = false } = {}) {
+  return chrome({
+    title: 'Open job',
+    statusCode: failed ? 503 : 200,
+    body: `<section class="card"><h1>Your Cardetail1 job</h1>
+<p class="sub">This link opens once and works on this phone for 12 hours after you open it. Customer details appear 12 hours before the arrival window.</p>
+${failed ? '<p class="msg">Could not open the job. Your link still works, so try again.</p>' : ''}
+<form class="actions" method="post" action="/ops/t/${encodeURIComponent(token)}" onsubmit="this.querySelector('button').disabled=true"><button type="submit" id="tq-open">Open job</button></form></section>`,
   });
 }
 
@@ -223,6 +240,7 @@ ${a.assign || a.confirmAssign ? `<section class="card">
   <p id="qo-assigned" class="status">${view.assignment && view.assignment.assigned ? `Assigned to ${escapeHtml(view.assignment.label)}` : 'No technician is assigned.'}</p>
   <div class="actions">
     <button type="button" class="secondary" id="qo-unassign" data-action="unassign_tech" data-confirm="Remove this job from the assigned technician? You can assign it to someone else after." ${a.unassign && view.assignment && view.assignment.assigned ? '' : 'hidden'}>Remove assignment</button>
+    ${a.reissueLink ? '<button type="button" class="secondary" id="qo-reissue" data-action="reissue_tech_link" data-confirm="Text the assigned technician a new job link? The previous link and any page opened from it stop working.">Send new job link</button>' : ''}
   </div>
   <p class="sub">Send this job to someone already on the roster, or type a mobile number. Assigning sends a text right away: a saved technician gets the portal link on the phone in their account, and a new number gets a one-time job link. The text does not include the customer address or phone. The job total stays hidden. An extra they add waits for customer approval and is not charged before that.</p>
   <label for="qo-tech">Registered technician</label>
@@ -290,6 +308,7 @@ ${ceramicStaffCard(view)}
   if (typeEl) typeEl.addEventListener('change', previewAdjust);
   previewAdjust();
   var busy = false;
+  var reissueKey = ''; // kept until the server answers, so a lost reply never sends twice
   document.addEventListener('click', async function(ev){
     var btn = ev.target.closest('[data-action]');
     if (!btn) return;
@@ -303,6 +322,10 @@ ${ceramicStaffCard(view)}
       payload.techId = (document.getElementById('qo-tech') || {}).value || '';
       payload.phone = (document.getElementById('qo-phone') || {}).value || '';
       if (!payload.techId && !String(payload.phone).trim()) { setMsg('Choose a technician or enter a phone'); return; }
+    }
+    if (action === 'reissue_tech_link') {
+      reissueKey = reissueKey || (Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12));
+      payload.idempotencyKey = reissueKey;
     }
     if (action === 'set_tech_pay') {
       payload.amountDollars = (document.getElementById('qo-tech-pay') || {}).value || '';
@@ -324,6 +347,7 @@ ${ceramicStaffCard(view)}
         body: JSON.stringify(payload)
       });
       var data = await res.json().catch(function(){ return {}; });
+      if (action === 'reissue_tech_link' && res.status < 500) reissueKey = '';
       if (action === 'copy_pay' && data.payUrl) {
         try { await navigator.clipboard.writeText(data.payUrl); setMsg('Payment link copied', true); }
         catch (e) { setMsg(data.payUrl, true); }
@@ -468,7 +492,7 @@ ${a.increase ? `<section class="card">
         headers: { accept: 'application/json' }
       });
       if (res.status === 401 || res.status === 403) {
-        clearContact('This assignment is no longer available.');
+        clearContact('This page has expired. Open your newest job link, or sign in at cardetail1.com/technician.html.');
         return;
       }
       var data = await res.json().catch(function(){ return {}; });
@@ -670,6 +694,7 @@ module.exports = {
   escapeHtml,
   chrome,
   neutralExpiredPage,
+  techOpenJobPage,
   quickOpsPage,
   techQuickOpsPage,
   paymentPage,

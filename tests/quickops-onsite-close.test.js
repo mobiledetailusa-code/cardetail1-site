@@ -236,7 +236,7 @@ describe('on-site close', () => {
       sessionStore: () => sessionStore,
     });
     setBookingStoreOverride(createCasMemoryStore({ 'CD1-TECHPAY': base }));
-    const session = await createTechQuickOpsSession({ bookingId: base.id, phoneE164: phone });
+    const session = await createTechQuickOpsSession({ bookingId: base.id, phoneE164: phone, linkTokenHash: base.techQuickOpsTokenHash });
     const denied = await techHandler.handler({
       httpMethod: 'POST',
       headers: { cookie: `${COOKIE_NAME}=${session.sessionId}`, 'x-tq-csrf': session.csrfToken },
