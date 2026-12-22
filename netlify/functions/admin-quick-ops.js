@@ -22,6 +22,8 @@ const {
   recordOnSitePayment,
   completeServiceLineQuickOps,
 } = require('../lib/admin-quick-ops-actions');
+const { getBookingRecord } = require('../lib/booking-repository');
+const { verifyAdminKey } = require('../lib/tech-security');
 const { neutralExpiredPage, quickOpsPage } = require('../lib/quick-ops-html');
 
 function json(statusCode, payload, extraHeaders = {}) {
@@ -77,13 +79,13 @@ async function handleGet(event) {
     if (!loaded.ok) {
       return wantsJson(event)
         ? json(loaded.statusCode || 400, { ok: false, error: 'invalid' })
-        : neutralExpiredPage('ops');
+        : neutralExpiredPage('admin');
     }
     const session = await createQuickOpsSession({ bookingId: loaded.bookingId });
     if (!session.ok) {
       return wantsJson(event)
         ? json(503, { ok: false, error: 'session_unavailable' })
-        : neutralExpiredPage('ops');
+        : neutralExpiredPage('admin');
     }
     const cookie = sessionCookieHeader(session.sessionId, { secure: !isLocalDev(event) });
     return {
@@ -102,13 +104,13 @@ async function handleGet(event) {
   if (!session.ok) {
     return wantsJson(event)
       ? json(401, { ok: false, error: 'invalid' })
-      : neutralExpiredPage('ops');
+      : neutralExpiredPage('admin');
   }
   const projected = await loadProjectedBooking(session.bookingId);
   if (!projected.ok) {
     return wantsJson(event)
       ? json(400, { ok: false, error: 'invalid' })
-      : neutralExpiredPage('ops');
+      : neutralExpiredPage('admin');
   }
   if (wantsJson(event)) {
     return json(200, {
@@ -121,13 +123,34 @@ async function handleGet(event) {
   return quickOpsPage(projected.view, session.csrfToken);
 }
 
+/**
+ * Jobs Board entry: a signed-in admin opens Quick Ops for one booking.
+ * Starts the usual 2-hour session. Creates no link and sends nothing.
+ */
+async function openFromAdmin(event, body) {
+  const auth = await verifyAdminKey(event.headers || {});
+  if (!auth.ok) {
+    return json(auth.error === 'missing_admin_password_config' ? 503 : 401, { ok: false, error: auth.error });
+  }
+  const bookingId = String(body.bookingId || '').trim().slice(0, 48);
+  const found = bookingId ? await getBookingRecord(bookingId) : null;
+  if (!found || !found.booking) return json(404, { ok: false, error: 'booking_not_found' });
+  const session = await createQuickOpsSession({ bookingId });
+  if (!session.ok) return json(503, { ok: false, error: 'session_unavailable' });
+  return json(200, { ok: true, url: '/ops/q' }, {
+    'Set-Cookie': sessionCookieHeader(session.sessionId, { secure: !isLocalDev(event) }),
+  });
+}
+
 async function handlePost(event) {
+  const requested = parseBody(event);
+  if (requested.action === 'open_from_admin') return openFromAdmin(event, requested);
   const session = await loadQuickOpsSession(event);
   if (!session.ok) return json(401, { ok: false, error: 'invalid' });
   if (!verifyQuickOpsCsrf(event, session)) {
     return json(403, { ok: false, error: 'csrf' });
   }
-  const body = parseBody(event);
+  const body = requested;
   const action = String(body.action || '').trim();
   const loaded = await loadProjectedBooking(session.bookingId);
   if (!loaded.ok) return json(400, { ok: false, error: 'invalid' });
