@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Cardetail1 Operations: multi-technician prototype</title>
+<style>
+/* Tokens from prototype/ops-command.css (branch cursor/ops-command-mobile-proto-32d4) */
+:root{--bg:#070b12;--bg2:#0e1520;--bg3:#182234;--line:rgba(255,255,255,.1);--fg:#e8edf4;--mu:#9aa9bc;--ac:#4da3ff;--teal:#2dd4bf;--green:#22c55e;--warn:#f59e0b;--red:#f87171}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.45 "DM Sans",system-ui,sans-serif;background:var(--bg);color:var(--fg);padding-bottom:88px;color-scheme:dark}
+button,select{font:inherit;color:inherit}
+button:focus-visible,select:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.banner{background:rgba(245,158,11,.12);border-bottom:1px solid rgba(245,158,11,.35);color:#fcd34d;font-size:12px;font-weight:600;text-align:center;padding:8px 16px}
+.shell{max-width:1100px;margin:0 auto;padding:0 16px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:16px 0}
+h1{font-size:22px;letter-spacing:-.02em}h2{font-size:16px;margin:20px 0 8px}
+.mu{color:var(--mu)}.sm{font-size:12px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{background:var(--bg2);border:0;padding:0 14px;min-height:40px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ac);color:#04101f;font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:12px;background:var(--bg2)}
+.stats div{padding:10px 12px}.stats b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.row{display:flex;gap:10px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;border:1px solid currentColor;white-space:nowrap}
+.ok{color:var(--green)}.fix{color:var(--warn)}.new{color:var(--ac)}.bad{color:var(--red)}
+.btn{background:var(--ac);color:#04101f;font-weight:700;border:0;border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer}
+.btn.alt{background:var(--bg3);color:var(--fg);border:1px solid var(--line);font-weight:600}
+.cand{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)}
+.cand:first-of-type{margin-top:8px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--bg2)}
+.board{min-width:760px}
+.lane{display:grid;grid-template-columns:120px 1fr;border-top:1px solid var(--line)}
+.lane>div:first-child{padding:8px 10px;position:sticky;left:0;background:var(--bg2);z-index:2}
+.track{position:relative;height:56px;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),var(--line) calc(10% - 1px) 10%)}
+.job{position:absolute;top:6px;bottom:6px;border-radius:8px;background:#1d4d80;overflow:hidden;padding:4px 6px;font-size:11px;line-height:1.3;white-space:nowrap}
+.job i{position:absolute;right:0;top:0;bottom:0;background:repeating-linear-gradient(45deg,rgba(0,0,0,.45) 0 4px,transparent 4px 8px)}
+.hours{display:grid;grid-template-columns:120px repeat(10,1fr);font-size:11px;color:var(--mu)}.hours span{padding:6px 0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:8px 10px;text-align:right;border-top:1px solid var(--line);white-space:nowrap}
+th{font-size:12px;color:var(--mu);font-weight:600}th:first-child,td:first-child{text-align:left}
+nav{position:fixed;z-index:10;bottom:0;left:0;right:0;background:var(--bg2);border-top:1px solid var(--line);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;max-width:150px;background:none;border:0;min-height:56px;color:var(--mu);cursor:pointer;font-size:13px}
+nav button[aria-current=page]{color:var(--fg);font-weight:700;box-shadow:inset 0 2px var(--ac)}
+#toast{position:fixed;z-index:11;pointer-events:none;left:16px;right:16px;bottom:72px;max-width:560px;margin:auto;background:var(--bg3);border:1px solid var(--line);border-radius:10px;padding:12px;display:none}
+@media(max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="banner">Prototype with invented data. No connection to production, no messages sent.</div>
+<div class="shell">
+  <header>
+    <div><h1>Operations</h1><div class="mu sm">Tuesday, sample day</div></div>
+    <div><div class="mu sm" id="teamLbl">Technicians</div><div class="seg" id="size" role="group" aria-labelledby="teamLbl"></div></div>
+  </header>
+  <div class="stats" id="stats"></div>
+  <main id="main"></main>
+</div>
+<div id="toast" role="status"></div>
+<nav id="nav" aria-label="Sections"></nav>
+<script>
+(function () {
+  'use strict';
+  // Rules mirror the backend where one exists: occupied time = service + 30 min cleanup + travel.
+  // Travel by zone, skills, areas, pay rates and costs are PROPOSED and use invented numbers.
+  var PKG = {
+    wash: { n: 'Maintenance wash', min: 90, price: 99, skill: 'detail' }, full: { n: 'Full detail', min: 180, price: 239, skill: 'detail' },
+    interior: { n: 'Interior detail', min: 120, price: 149, skill: 'detail' }, boat: { n: 'Boat detail', min: 240, price: 480, skill: 'boat' },
+    coat: { n: 'Ceramic coating', min: 300, price: 890, skill: 'ceramic' }
+  };
+  var ZONES = ['Hudson', 'Bergen', 'Essex', 'Passaic'];
+  var TRAVEL = [[15, 30, 25, 40], [30, 15, 35, 25], [25, 35, 15, 25], [40, 25, 25, 15]];
+  var NAMES = ['Tech A', 'Tech B', 'Tech C', 'Tech D', 'Tech E', 'Tech F', 'Tech G', 'Tech H', 'Tech I', 'Tech J'];
+  var SRC = ['Website', 'Phone', 'Partner', 'Recurring'], KEYS = ['full', 'wash', 'interior', 'boat', 'wash', 'full', 'coat', 'interior', 'wash'], STARTS = [8, 10, 12, 14];
+  var S = { n: 3, tab: 'dispatch', techs: [], jobs: [], tech: 0, unlocked: false, moved: false };
+
+  function reset(n) {
+    S.n = n; S.moved = false; S.tech = 0;
+    S.techs = NAMES.slice(0, n).map(function (name, i) {
+      return { id: i, name: name, kind: i === 0 ? 'Employee' : 'Contractor', zone: i % 4, areas: [i % 4, (i + 1) % 4, (i + 2) % 4].concat(i % 2 ? [] : [(i + 3) % 4]),
+        skills: ['detail'].concat(i % 3 === 0 ? ['boat'] : [], i % 3 !== 1 ? ['ceramic'] : []), off: n > 3 && i === 3 };
+    });
+    var count = n === 1 ? 4 : Math.round(n * 2.4);
+    S.jobs = Array.from({ length: count }, function (_, i) {
+      var k = KEYS[i % KEYS.length], long = PKG[k].min > 200, p = PKG[k];
+      return { id: 'DEMO-' + (101 + i), k: k, zone: (i * 3 + 1) % 4, start: (long ? 8 : STARTS[(i * 3) % 4]) * 60, src: SRC[(i * 5) % 4], tech: null,
+        pref: i % 7 === 3 ? 0 : null, pay: i % 6 === 5 ? null : Math.round(p.price * .45), cash: i % 4 === 1, day: 0 };
+    });
+    S.jobs.forEach(function (j, i) { if (i % 3 === 0) { var c = options(j).filter(function (o) { return !o.why.length; })[0]; if (c) j.tech = c.t.id; } });
+  }
+  function endOf(j) { return j.start + PKG[j.k].min + 30; }
+  function day(j) { return j.day; }
+  function of(t, d) { return S.jobs.filter(function (j) { return j.tech === t.id && day(j) === d; }); }
+  function options(j) {
+    return S.techs.map(function (t) {
+      var why = [], mine = of(t, day(j)).filter(function (o) { return o !== j; }), before = null;
+      if (t.off) why.push('Off that day');
+      if (t.skills.indexOf(PKG[j.k].skill) < 0) why.push('No ' + PKG[j.k].skill + ' skill');
+      if (t.areas.indexOf(j.zone) < 0) why.push('Outside service area');
+      mine.forEach(function (o) {
+        var gap = TRAVEL[o.zone][j.zone], first = o.start <= j.start ? o : j, second = first === o ? j : o;
+        if (endOf(first) + gap > second.start) why.push('Overlaps ' + o.id + ' (travel included)');
+        if (first === o && (!before || o.start > before.start)) before = o;
+      });
+      if (endOf(j) > 18 * 60) why.push('Ends after working hours');
+      var travel = TRAVEL[before ? before.zone : t.zone][j.zone];
+      return { t: t, why: why, travel: travel, load: mine.length, score: travel + mine.length * 20 - (j.pref === t.id ? 40 : 0) };
+    }).sort(function (a, b) { return (a.why.length ? 1 : 0) - (b.why.length ? 1 : 0) || a.score - b.score; });
+  }
+  function clock(m) { var h = Math.floor(m / 60); return ((h + 11) % 12 + 1) + ':' + String(m % 60).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); }
+  function usd(n) { return (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(0); }
+  function tag(kind, text) { return '<span class="tag ' + kind + '">' + text + '</span>'; }
+  function money(j) { var p = PKG[j.k].price, fee = j.cash ? 0 : p * .029 + .3, sup = PKG[j.k].min / 60 * 6; return { p: p, fee: fee, sup: sup, left: j.pay == null ? null : p - j.pay - fee - sup }; }
+  function open() { return S.jobs.filter(function (j) { return j.tech === null; }).sort(function (a, b) { return a.day - b.day || a.start - b.start; }); }
+  function toast(m) { var e = document.getElementById('toast'); e.textContent = m; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(function () { e.style.display = 'none'; }, 3500); }
+
+  var VIEW = {
+    dispatch: function () {
+      var q = open();
+      return '<div class="row"><h2>Needs a technician (' + q.length + ')</h2>' + (q.length ? '<button class="btn alt" data-auto style="margin-top:12px">Simulate automatic</button>' : '') + '</div>' +
+        '<p class="mu sm">The list ranks who can take the job. A person makes the choice. ' + tag('new', 'To build') + ' Manual assignment ' + tag('ok', 'Exists') + ' Overlap check ' + tag('fix', 'Built, off in production') + '</p><br>' +
+        (q.map(function (j) {
+          var o = options(j), yes = o.filter(function (x) { return !x.why.length; }), no = o.filter(function (x) { return x.why.length; });
+          return '<div class="card"><div class="row"><div><b>' + PKG[j.k].n + '</b><div class="mu sm">' + j.id + ' · ' + clock(j.start) + (j.day ? ' next day' : '') + ' · ' + ZONES[j.zone] + '</div></div>' + tag('mu', j.src) + '</div>' +
+            (yes.length ? yes.slice(0, 3).map(function (x, i) {
+              return '<div class="cand"><div><b>' + x.t.name + '</b> <span class="mu sm">' + x.travel + ' min travel · ' + x.load + ' other job' + (x.load === 1 ? '' : 's') + (j.pref === x.t.id ? ' · customer’s usual technician' : '') + '</span></div><button class="btn ' + (i ? 'alt' : '') + '" data-assign="' + j.id + '|' + x.t.id + '">Assign</button></div>';
+            }).join('') : '<p class="bad" style="margin-top:8px">Nobody can take this time. Offer another time or add a technician.</p>') +
+            (no.length ? '<details class="mu sm" style="margin-top:8px"><summary>' + no.length + ' not available</summary>' + no.map(function (x) { return x.t.name + ': ' + x.why.join(', '); }).join('<br>') + '</details>' : '') + '</div>';
+        }).join('') || '<div class="card">Every job has a technician.</div>');
+    },
+    board: function () {
+      var d = S.boardDay || 0, h = '<div class="hours"><span></span>';
+      for (var i = 8; i < 18; i++) h += '<span>' + clock(i * 60).replace(':00', '') + '</span>';
+      return '<div class="row"><h2>Day board</h2><div class="seg" style="margin-top:12px"><button data-day="0" aria-pressed="' + (d === 0) + '">Today</button><button data-day="1" aria-pressed="' + (d === 1) + '">Next day</button></div></div>' +
+        '<div class="scroll"><div class="board">' + h + '</div>' + S.techs.map(function (t) {
+          return '<div class="lane"><div><b>' + t.name + '</b><div class="mu sm">' + (t.off && !d ? 'Off' : t.kind) + '</div></div><div class="track">' + of(t, d).map(function (j) {
+            var e = endOf(j) + 15, w = (e - j.start) / 6;
+            return '<div class="job" style="left:' + (j.start - 480) / 6 + '%;width:' + Math.min(w, 100 - (j.start - 480) / 6) + '%"><b>' + PKG[j.k].n + '</b><br>' + ZONES[j.zone] + '<i style="width:' + 45 / (e - j.start) * 100 + '%"></i></div>';
+          }).join('') + '</div></div>';
+        }).join('') + '</div></div><p class="mu sm" style="margin-top:8px">Striped area: cleanup and travel.</p>' +
+        '<h2>Bad weather</h2><div class="card"><div class="row"><div style="flex:1 1 260px"><b>Move today’s jobs to the next day</b><div class="mu sm">Keeps each technician and time when it fits. Customers would confirm before the move is final.</div></div>' +
+        '<button class="btn" data-weather ' + (S.moved ? 'disabled' : '') + '>' + (S.moved ? 'Moved' : 'Move ' + S.jobs.filter(function (j) { return !j.day; }).length + ' jobs') + '</button></div><p class="sm" style="margin-top:8px">Moving one job ' + tag('ok', 'Exists') + ' Moving several at once ' + tag('fix', 'Needs fix') + ' This screen ' + tag('new', 'To build') + '</p></div>';
+    },
+    money: function () {
+      var rows = S.techs.map(function (t) {
+        var js = S.jobs.filter(function (j) { return j.tech === t.id; }), r = { rev: 0, pay: 0, cash: 0, left: 0, unset: 0 };
+        js.forEach(function (j) { var m = money(j); r.rev += m.p; if (j.cash) r.cash += m.p; if (j.pay == null) r.unset++; else { r.pay += j.pay; r.left += m.left; } });
+        return '<tr><td>' + t.name + (r.unset ? ' ' + tag('fix', r.unset + ' without pay') : '') + '</td><td>' + usd(r.rev) + '</td><td>' + usd(r.pay) + '</td><td>' + usd(r.cash) + '</td><td>' + usd(r.pay - r.cash) + '</td><td>' + usd(r.left) + '</td></tr>';
+      }).join('');
+      return '<h2>Technician statement</h2><p class="mu sm">If every job shown is completed and paid. Statement ' + tag('new', 'To build') + ' Customer payment ledger ' + tag('ok', 'Exists') + ' One pay field per job ' + tag('fix', 'Needs fix') + '</p><br>' +
+        '<div class="scroll"><table><thead><tr><th>Technician</th><th>Job total</th><th>Tech pay</th><th>Cash they hold</th><th>Company owes</th><th>Left for company</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+        '<p class="mu sm" style="margin-top:8px">A negative “Company owes” means the technician returns cash. “Left for company” is after pay, card fees and supplies, and skips jobs without pay set. All rates are invented.</p>';
+    },
+    tech: function () {
+      var t = S.techs[S.tech], js = S.jobs.filter(function (j) { return j.tech === t.id; });
+      return '<div class="row"><h2>What a technician sees</h2><label class="sm mu" style="margin-top:12px">Signed in as <select data-tech style="background:var(--bg3);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 8px">' + S.techs.map(function (x) { return '<option value="' + x.id + '"' + (x === t ? ' selected' : '') + '>' + x.name + '</option>'; }).join('') + '</select></label></div>' +
+        '<p class="mu sm">Only their own jobs, and never the customer total. ' + tag('ok', 'Exists') + '</p><br><button class="btn alt" data-lock>' + (S.unlocked ? 'Show view more than 12 hours before' : 'Show view inside 12 hours') + '</button><br><br>' +
+        (js.map(function (j) {
+          return '<div class="card"><div class="row"><b>' + PKG[j.k].n + '</b><span>' + (j.pay == null ? tag('fix', 'Pay not set') : 'Your pay ' + usd(j.pay)) + '</span></div><div class="mu sm">' + clock(j.start) + (j.day ? ' next day' : '') + ' · ' + ZONES[j.zone] + '</div><p style="margin-top:8px">' +
+            (S.unlocked ? 'Sample Customer · (201) 555-0100 · 1 Example Street' : 'Name, phone and address appear 12 hours before arrival.') + '</p></div>';
+        }).join('') || '<div class="card">No jobs assigned.</div>');
+    }
+  };
+  function draw() {
+    var q = open().length, live = S.jobs.length - q;
+    document.getElementById('size').innerHTML = [1, 3, 5, 10].map(function (n) { return '<button data-size="' + n + '" aria-pressed="' + (n === S.n) + '">' + n + '</button>'; }).join('');
+    document.getElementById('stats').innerHTML = [['Jobs', S.jobs.length], ['Assigned', live], ['Need a technician', q], ['Without pay set', S.jobs.filter(function (j) { return j.pay == null; }).length]].map(function (x) { return '<div><b>' + x[1] + '</b><span class="mu sm">' + x[0] + '</span></div>'; }).join('');
+    document.getElementById('nav').innerHTML = [['dispatch', 'Dispatch'], ['board', 'Board'], ['money', 'Money'], ['tech', 'Technician']].map(function (x) { return '<button data-tab="' + x[0] + '"' + (S.tab === x[0] ? ' aria-current="page"' : '') + '>' + x[1] + '</button>'; }).join('');
+    document.getElementById('main').innerHTML = VIEW[S.tab]();
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return; var d = b.dataset;
+    if (d.size) reset(+d.size); else if (d.tab) { S.tab = d.tab; scrollTo(0, 0); } else if (d.day) S.boardDay = +d.day; else if ('lock' in d) S.unlocked = !S.unlocked;
+    else if (d.assign) { var a = d.assign.split('|'), j = S.jobs.find(function (x) { return x.id === a[0]; }); j.tech = +a[1]; toast(j.id + ' assigned to ' + S.techs[j.tech].name + '. No text was sent.'); }
+    else if ('auto' in d) { var n = 0; open().forEach(function (j) { var c = options(j)[0]; if (!c.why.length) { j.tech = c.t.id; n++; } }); toast(n + ' assigned. ' + open().length + ' still need a person.'); }
+    else if ('weather' in d) {
+      var today = S.jobs.filter(function (j) { return !j.day; }), kept = 0;
+      today.forEach(function (j) { j.day = 1; });
+      today.forEach(function (j) { if (j.tech === null) return; var c = options(j).find(function (o) { return o.t.id === j.tech; }); if (c.why.length) j.tech = null; else kept++; });
+      S.moved = true; S.boardDay = 1; toast(today.length + ' jobs moved. ' + kept + ' kept their technician.');
+    } else return;
+    draw();
+  });
+  document.addEventListener('change', function (e) { if ('tech' in e.target.dataset) { S.tech = +e.target.value; draw(); } });
+  reset(3); draw();
+}());
+</script>
+</body>
+</html>

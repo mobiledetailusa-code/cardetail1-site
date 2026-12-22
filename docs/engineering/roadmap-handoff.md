@@ -32,6 +32,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | CRM assisted writes | NO-GO | F4 active; F5 minimum |
 | Google Ads optimization | NO-GO | #478 live and ≥ 14 days of v2 events reconciled with real bookings |
 | Marketing & Revenue Intelligence | NO-GO | F6 lineage classification; reporting beyond the 500-event window; v2 data |
+| Contractors / several technicians | NO-GO (audit 2026-12-22) | Criteria G1–G9 in [features/multi-tech-operations.md](features/multi-tech-operations.md) |
 | Overall production stability | GO, conditional | Stable for manually reviewed intake; P1 items F7 and F9 open |
 
 ## F1–F12 closure matrix
