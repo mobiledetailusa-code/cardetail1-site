@@ -55,6 +55,8 @@ async function authorizePay(rawToken) {
   if (bookingStatus(rec.booking) === 'cancelled') {
     return { ok: false, error: 'invalid', statusCode: 400 };
   }
+  const { incidentPaymentHold, incidentHoldRefusal } = require('../lib/incident-payment-hold');
+  if (incidentPaymentHold(rec.booking)) return incidentHoldRefusal();
   let shared = null;
   try {
     shared = await getSharedFinancialProjection(rec.booking);

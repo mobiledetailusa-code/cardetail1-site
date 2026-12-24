@@ -203,14 +203,16 @@ async function handlePost(event) {
       });
     }
     const closed = result.autoClose && result.autoClose.closed;
+    const held = !closed && result.autoClose && result.autoClose.reason === 'incident_review_pending';
+    const recorded = action === 'record_cash' ? 'Cash recorded' : 'Card recorded';
     return json(200, {
       ok: true,
       reload: true,
       method: action === 'record_cash' ? 'cash' : 'card',
       autoClose: result.autoClose || null,
       message: closed
-        ? (action === 'record_cash' ? 'Cash recorded. Job finished.' : 'Card recorded. Job finished.')
-        : (action === 'record_cash' ? 'Cash recorded' : 'Card recorded'),
+        ? `${recorded}. Job finished.`
+        : (held ? `${recorded}. The job stays in review because an incident was reported.` : recorded),
     });
   }
   if (action === 'copy_pay') {

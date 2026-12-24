@@ -267,7 +267,9 @@ async function handlePost(event) {
       autoClose: result.autoClose || null,
       message: result.autoClose && result.autoClose.closed
         ? 'Payment recorded. Job finished.'
-        : 'Payment recorded.',
+        : (result.autoClose && result.autoClose.reason === 'incident_review_pending'
+          ? 'Payment recorded. The office will review the reported incident.'
+          : 'Payment recorded.'),
     });
   }
   if (action === 'adjust_price') {
