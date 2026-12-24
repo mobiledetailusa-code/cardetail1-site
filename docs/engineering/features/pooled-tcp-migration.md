@@ -50,6 +50,17 @@ Scheduled workers: `twilio-outbox-worker` (outbox claim, covered), `request-expi
 4. Rollback: restore the previous published deploy while the Accelerate credential is still valid. Before that credential is revoked, build unpublished env-only rollback twins of the previous release targets with the new pooled credential (older code already supports `postgres://` through the adapter).
 5. Scheduled workers and the backup runners are unaffected (backups use their own direct credential).
 
+## Outbox claim fix (LIVE 2026-12-18, #492)
+
+Production logs (2026-12-16/18) show that `twilio-outbox-worker` exceptions were not cold starts. The preceding tick ran on the same warm instance. The pg pool closes idle connections after 10 s, so every 2-minute tick opens a new connection to the pooler, and a slow or failing pooler login exceeded Prisma's default 2 s interactive `maxWait` (P2028; one `08P01 server_login_retry`). The fix is scoped to the outbox claim:
+- `claimNextSms` sets `maxWait`/`timeout` to 5 s, equal to the pool `connectionTimeoutMillis`. Global defaults are unchanged.
+- Transient connection errors raised by the claim (Prisma P1001/P1002/P1008/P1017/P2024/P2028, SQLSTATE class 08, 57P01–03, 53300, socket resets, and the code-less pg messages for a dropped or timed-out connection) return `503 {error: db_unavailable, reason: <code>}` instead of throwing. Nothing was claimed, the platform no longer replays the invocation three times, and the next tick retries. Other errors still throw.
+- A 15 s run budget stops new claims inside the 30 s scheduled-function limit.
+- The failure reason is a sanitized lower-case code, so the 90-day event log keeps it. Previously upper-case codes were dropped.
+- Tests (`tests/sms-outbox-transient-db.test.js`, disposable PostgreSQL behind a delaying proxy): a 3 s connect fails the default but passes the claim; a 7 s connect and a refused connection leave rows untouched; recovery sends exactly once; 4 concurrent workers send 8 messages exactly once. The outbox, STOP, consent and review-lifecycle suites also pass.
+- Released 2026-12-18 18:16Z as deploy `6b257471` (master `62d75dd8`, CI 6/6 on head `d32568d6`); rollback `6b22e587` (same env). Before: 13 exceptions 12-16..12-18 plus Healthchecks DOWN/UP pairs (latest 12-18 11:38Z and 12:32Z).
+- 48 h monitoring (to 2026-12-20 18:16Z): no worker `exception`; isolated `db_unavailable` tolerated, 3+ consecutive investigated; no SmsOutbox `attemptCount>1`, expired lease or duplicate SID; the next natural commercial SMS reaches sent/delivered. No synthetic SMS to real customers. Rollback triggers: new non-connection exception, duplicate SMS, stuck lease, worker DOWN >10 min.
+
 ## Production release and open limitations (2026-12-16)
 - Release audit and smoke: see [state.md](../state.md). Scheduled workers ran cleanly after publish.
 - **Stripe webhooks:** no live events occurred; production webhook handling on pooled TCP is unproven until the first real event (watch it). Idempotency was validated only on isolated infrastructure.

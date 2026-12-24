@@ -229,15 +229,15 @@ function patchIndex(html) {
 
   html = html.replace(
     /<meta name="description" content="[^"]*">/,
-    '<meta name="description" content="Fully mobile car detailing in Bergen County and Northern New Jersey. Interior from $200, full detail from $250 at your driveway. We bring water and power. Book online.">'
+    '<meta name="description" content="Mobile car detailing at your home in Bergen, Hudson, Essex and Passaic County, NJ. Interior from $200, full detail from $250. We bring water and power.">'
   );
   html = html.replace(
     /<meta property="og:description" content="[^"]*">/,
-    '<meta property="og:description" content="Fully mobile car detailing in Bergen County and Northern New Jersey. Interior from $200, full detail from $250 at your driveway. Book online.">'
+    '<meta property="og:description" content="Mobile car detailing at your home in Bergen, Hudson, Essex and Passaic County, NJ. Interior from $200, full detail from $250.">'
   );
   html = html.replace(
     /<meta name="twitter:description" content="[^"]*">/,
-    '<meta name="twitter:description" content="Fully mobile car detailing in Bergen County and Northern New Jersey. Interior from $200, full detail from $250 at your driveway. Book online.">'
+    '<meta name="twitter:description" content="Mobile car detailing at your home in Bergen, Hudson, Essex and Passaic County, NJ. Interior from $200, full detail from $250.">'
   );
 
   const ldStart = html.indexOf('<script type="application/ld+json">');
@@ -311,7 +311,7 @@ function patchIndex(html) {
 
 const HUB_TITLES = {
   'bergen-county-hub.html': {
-    title: 'Bergen County Mobile Car Detailing by Town | Cardetail1',
+    title: 'Mobile Car Detailing in Bergen County, NJ | Cardetail1',
     desc: 'Mobile car detailing across Bergen County, NJ, from Fort Lee to Mahwah. Interior from $200, full detail from $250. We bring water and power.',
     h1: null,
   },

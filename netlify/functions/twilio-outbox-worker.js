@@ -147,6 +147,7 @@ exports.config = { schedule: '*/2 * * * *' };
 exports.isIsoNextRun = isIsoNextRun;
 exports.header = header;
 exports.__test = {
+  runJob,
   setProcessOverride(fn) {
     processOverride = typeof fn === 'function' ? fn : null;
   },

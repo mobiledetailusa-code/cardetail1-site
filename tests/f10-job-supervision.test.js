@@ -51,7 +51,7 @@ test('failure reasons are short tokens, never payload text', () => {
   assert.equal(hb.failureReason({ statusCode: 200, body: JSON.stringify({ ok: true, degraded: ['occupancy', 'reconciliation'] }) }), 'occupancy+reconciliation');
   assert.equal(hb.failureReason({ statusCode: 503, body: JSON.stringify({ ok: false, reason: 'sweep_failed' }) }), 'sweep_failed');
   assert.equal(hb.failureReason({ statusCode: 503, body: JSON.stringify({ ok: false, reason: 'call +1 555 123 4567' }) }), 'ok_false');
-  assert.equal(hb.failureReason(null, Object.assign(new Error('secret text'), { code: 'P2028' })), 'P2028');
+  assert.equal(hb.failureReason(null, Object.assign(new Error('secret text'), { code: 'P2028' })), 'p2028'); // lower-case: the event log accepts only lower-case tokens
 });
 
 test('manual invocations and missing key never ping; ping failures never break the job', async () => {

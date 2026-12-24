@@ -21,7 +21,8 @@ const TYPES = new Set([
   'security.admin_login_failed',
   'security.admin_login_rate_limited',
 ]);
-const TOKEN = /^[a-z0-9][a-z0-9_.:-]{0,63}$/;
+// "+" joins several degraded reasons (job-heartbeat failureReason), e.g. occupancy+reconciliation.
+const TOKEN = /^[a-z0-9][a-z0-9_.:+-]{0,63}$/;
 const NUMERIC = new Set(['statusCode', 'durationMs', 'processed', 'count']);
 const STRING = new Set(['job', 'outcome', 'reason', 'error']);
 

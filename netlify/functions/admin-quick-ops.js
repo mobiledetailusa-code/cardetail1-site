@@ -22,6 +22,8 @@ const {
   recordOnSitePayment,
   completeServiceLineQuickOps,
 } = require('../lib/admin-quick-ops-actions');
+const { getBookingRecord } = require('../lib/booking-repository');
+const { verifyAdminKey } = require('../lib/tech-security');
 const { neutralExpiredPage, quickOpsPage } = require('../lib/quick-ops-html');
 
 function json(statusCode, payload, extraHeaders = {}) {
@@ -77,13 +79,13 @@ async function handleGet(event) {
     if (!loaded.ok) {
       return wantsJson(event)
         ? json(loaded.statusCode || 400, { ok: false, error: 'invalid' })
-        : neutralExpiredPage('ops');
+        : neutralExpiredPage('admin');
     }
     const session = await createQuickOpsSession({ bookingId: loaded.bookingId });
     if (!session.ok) {
       return wantsJson(event)
         ? json(503, { ok: false, error: 'session_unavailable' })
-        : neutralExpiredPage('ops');
+        : neutralExpiredPage('admin');
     }
     const cookie = sessionCookieHeader(session.sessionId, { secure: !isLocalDev(event) });
     return {
@@ -102,13 +104,13 @@ async function handleGet(event) {
   if (!session.ok) {
     return wantsJson(event)
       ? json(401, { ok: false, error: 'invalid' })
-      : neutralExpiredPage('ops');
+      : neutralExpiredPage('admin');
   }
   const projected = await loadProjectedBooking(session.bookingId);
   if (!projected.ok) {
     return wantsJson(event)
       ? json(400, { ok: false, error: 'invalid' })
-      : neutralExpiredPage('ops');
+      : neutralExpiredPage('admin');
   }
   if (wantsJson(event)) {
     return json(200, {
@@ -121,13 +123,34 @@ async function handleGet(event) {
   return quickOpsPage(projected.view, session.csrfToken);
 }
 
+/**
+ * Jobs Board entry: a signed-in admin opens Quick Ops for one booking.
+ * Starts the usual 2-hour session. Creates no link and sends nothing.
+ */
+async function openFromAdmin(event, body) {
+  const auth = await verifyAdminKey(event.headers || {});
+  if (!auth.ok) {
+    return json(auth.error === 'missing_admin_password_config' ? 503 : 401, { ok: false, error: auth.error });
+  }
+  const bookingId = String(body.bookingId || '').trim().slice(0, 48);
+  const found = bookingId ? await getBookingRecord(bookingId) : null;
+  if (!found || !found.booking) return json(404, { ok: false, error: 'booking_not_found' });
+  const session = await createQuickOpsSession({ bookingId });
+  if (!session.ok) return json(503, { ok: false, error: 'session_unavailable' });
+  return json(200, { ok: true, url: '/ops/q' }, {
+    'Set-Cookie': sessionCookieHeader(session.sessionId, { secure: !isLocalDev(event) }),
+  });
+}
+
 async function handlePost(event) {
+  const requested = parseBody(event);
+  if (requested.action === 'open_from_admin') return openFromAdmin(event, requested);
   const session = await loadQuickOpsSession(event);
   if (!session.ok) return json(401, { ok: false, error: 'invalid' });
   if (!verifyQuickOpsCsrf(event, session)) {
     return json(403, { ok: false, error: 'csrf' });
   }
-  const body = parseBody(event);
+  const body = requested;
   const action = String(body.action || '').trim();
   const loaded = await loadProjectedBooking(session.bookingId);
   if (!loaded.ok) return json(400, { ok: false, error: 'invalid' });
@@ -203,14 +226,16 @@ async function handlePost(event) {
       });
     }
     const closed = result.autoClose && result.autoClose.closed;
+    const held = !closed && result.autoClose && result.autoClose.reason === 'incident_review_pending';
+    const recorded = action === 'record_cash' ? 'Cash recorded' : 'Card recorded';
     return json(200, {
       ok: true,
       reload: true,
       method: action === 'record_cash' ? 'cash' : 'card',
       autoClose: result.autoClose || null,
       message: closed
-        ? (action === 'record_cash' ? 'Cash recorded. Job finished.' : 'Card recorded. Job finished.')
-        : (action === 'record_cash' ? 'Cash recorded' : 'Card recorded'),
+        ? `${recorded}. Job finished.`
+        : (held ? `${recorded}. The job stays in review because an incident was reported.` : recorded),
     });
   }
   if (action === 'copy_pay') {
@@ -336,6 +361,26 @@ async function handlePost(event) {
       techUrl: result.techUrl || null,
       assignment: result.assignment || null,
       message: result.message || result.error || 'Could not assign',
+    });
+  }
+  if (action === 'reissue_tech_link') {
+    if (!actions.reissueLink) {
+      return json(409, { ok: false, error: 'locked', message: 'There is no open assignment to send a link for' });
+    }
+    const { reissueQuickOpsTechLink } = require('../lib/quick-ops-assign');
+    const result = await reissueQuickOpsTechLink(booking, {
+      requestId: body.idempotencyKey,
+      expectedBookingVersion: body.bookingVersion,
+    });
+    return json(result.ok ? 200 : (result.statusCode || 409), {
+      ok: !!result.ok,
+      idempotent: !!result.idempotent,
+      bookingVersion: result.bookingVersion || null,
+      techUrl: result.techUrl || null,
+      assignment: result.assignment || null,
+      notification: result.notification || null,
+      error: result.ok ? undefined : result.error,
+      message: result.message || result.error || 'Could not send a new job link',
     });
   }
   if (action === 'unassign_tech') {

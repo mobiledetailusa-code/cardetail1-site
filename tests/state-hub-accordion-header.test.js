@@ -120,9 +120,9 @@ test('homepage uses the new clear H1', () => {
   assert.equal(countH1(html), 1);
 });
 
-test('homepage title matches Bergen County pattern', () => {
+test('homepage title covers the North Jersey service area', () => {
   const html = read('index.html');
-  assert.match(html, /<title>Mobile Car Detailing in Bergen County, NJ \| Cardetail1<\/title>/);
+  assert.match(html, /<title>Mobile Car Detailing in North Jersey \| Cardetail1<\/title>/);
 });
 
 test('fleet-branch city URLs preserved on NJ/NY/CT state hubs', (t) => {

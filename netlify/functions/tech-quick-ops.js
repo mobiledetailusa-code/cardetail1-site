@@ -7,6 +7,8 @@ const {
   consumeTechQuickOpsToken,
   createTechQuickOpsSession,
   loadTechQuickOpsSession,
+  isCurrentTechCredential,
+  hashTechQuickOpsToken,
   sessionCookieHeader,
   isLocalDev,
   verifyTechQuickOpsCsrf,
@@ -21,7 +23,9 @@ const {
   recordOnSitePayment,
 } = require('../lib/admin-quick-ops-actions');
 const { projectTechQuickOpsBooking } = require('../lib/tech-quick-ops-view');
-const { neutralExpiredPage, techQuickOpsPage } = require('../lib/quick-ops-html');
+const { neutralExpiredPage, techOpenJobPage, techQuickOpsPage } = require('../lib/quick-ops-html');
+
+const ACCESS_ENDED = 'This page has expired. Open your newest job link, or sign in at cardetail1.com/technician.html.';
 
 function json(statusCode, payload, extraHeaders = {}) {
   return {
@@ -69,7 +73,12 @@ function wantsJson(event) {
   return accept.includes('application/json') || xhr === 'XMLHttpRequest';
 }
 
-function sessionMatchesBooking(session, booking) {
+/** A link or session works only for the current assignee and the current link. */
+async function sessionMatchesBooking(session, booking) {
+  return assigneeMatches(session, booking) && isCurrentTechCredential(session, booking);
+}
+
+function assigneeMatches(session, booking) {
   if (!booking || !booking.techQuickOpsTokenHash) return false;
   const phone = String(session && session.phoneE164 || '');
   if (!phone) return false;
@@ -98,10 +107,10 @@ async function loadBookingForLink(bookingId) {
 async function present(session, event) {
   const projected = await loadBookingForLink(session.bookingId);
   if (projected.unavailable && wantsJson(event)) return json(503, { ok: false, error: 'temporarily_unavailable' });
-  if (!projected.ok || !sessionMatchesBooking(session, projected.booking)) {
+  if (!projected.ok || !(await sessionMatchesBooking(session, projected.booking))) {
     return wantsJson(event)
       ? json(401, { ok: false, error: 'invalid' })
-      : neutralExpiredPage('ops');
+      : neutralExpiredPage('tech');
   }
   const view = projectTechQuickOpsBooking(projected.booking, projected.shared);
   if (wantsJson(event)) {
@@ -110,62 +119,94 @@ async function present(session, event) {
   return techQuickOpsPage(view, session.csrfToken);
 }
 
+function invalidLink(event, statusCode) {
+  return wantsJson(event)
+    ? json(statusCode, { ok: false, error: 'invalid' })
+    : neutralExpiredPage('tech');
+}
+
+function redirectToJob(statusCode, cookie) {
+  return {
+    statusCode,
+    headers: {
+      Location: '/ops/t',
+      ...(cookie ? { 'Set-Cookie': cookie } : {}),
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+    },
+    body: '',
+  };
+}
+
+/** Read-only check: never spends the link. */
+async function checkLink(event, token) {
+  const link = await loadTechQuickOpsToken(token);
+  if (!link.ok) return { ok: false, response: invalidLink(event, link.statusCode || 400) };
+  const projected = await loadBookingForLink(link.bookingId);
+  if (projected.unavailable && wantsJson(event)) {
+    return { ok: false, response: json(503, { ok: false, error: 'temporarily_unavailable' }) };
+  }
+  if (!projected.ok || !(await sessionMatchesBooking(link, projected.booking))) {
+    return { ok: false, response: invalidLink(event, 401) };
+  }
+  return { ok: true, link };
+}
+
+/** The same browser tapping its own, already opened link goes back to the job. */
+async function hasSessionFromLink(event, token) {
+  const session = await loadTechQuickOpsSession(event);
+  if (!session.ok || !session.linkTokenHash || session.linkTokenHash !== hashTechQuickOpsToken(token)) return false;
+  const projected = await loadBookingForLink(session.bookingId);
+  return !!projected.ok && sessionMatchesBooking(session, projected.booking);
+}
+
+/** The "Open job" tap: the only request that spends the one-time link. */
+async function openLink(event, token) {
+  if (await hasSessionFromLink(event, token)) return redirectToJob(303);
+  const checked = await checkLink(event, token);
+  if (!checked.ok) return checked.response;
+  // The session is stored first: if that fails, the link is still unused.
+  let session;
+  try {
+    session = await createTechQuickOpsSession(checked.link);
+  } catch {
+    session = { ok: false };
+  }
+  if (!session.ok) {
+    return wantsJson(event)
+      ? json(503, { ok: false, error: 'session_unavailable' })
+      : techOpenJobPage(token, { failed: true });
+  }
+  const consumed = await consumeTechQuickOpsToken(token);
+  if (!consumed.ok) return invalidLink(event, 401);
+  return redirectToJob(303, sessionCookieHeader(session.sessionId, { secure: !isLocalDev(event) }));
+}
+
 async function handleGet(event) {
   const token = tokenFromEvent(event);
   if (token) {
-    const loaded = await loadTechQuickOpsToken(token);
-    if (!loaded.ok) {
-      return wantsJson(event)
-        ? json(loaded.statusCode || 400, { ok: false, error: 'invalid' })
-        : neutralExpiredPage('ops');
-    }
-    const projected = await loadBookingForLink(loaded.bookingId);
-    if (projected.unavailable && wantsJson(event)) return json(503, { ok: false, error: 'temporarily_unavailable' });
-    if (!projected.ok || !sessionMatchesBooking(loaded, projected.booking)) {
-      return wantsJson(event)
-        ? json(401, { ok: false, error: 'invalid' })
-        : neutralExpiredPage('ops');
-    }
-    const consumed = await consumeTechQuickOpsToken(token);
-    if (!consumed.ok) {
-      return wantsJson(event)
-        ? json(401, { ok: false, error: 'invalid' })
-        : neutralExpiredPage('ops');
-    }
-    const session = await createTechQuickOpsSession({
-      bookingId: loaded.bookingId,
-      phoneE164: loaded.phoneE164,
-    });
-    if (!session.ok) {
-      return wantsJson(event)
-        ? json(503, { ok: false, error: 'session_unavailable' })
-        : neutralExpiredPage('ops');
-    }
-    const cookie = sessionCookieHeader(session.sessionId, { secure: !isLocalDev(event) });
-    return {
-      statusCode: 302,
-      headers: {
-        Location: '/ops/t',
-        'Set-Cookie': cookie,
-        'Cache-Control': 'no-store',
-        'Referrer-Policy': 'no-referrer',
-      },
-      body: '',
-    };
+    // Messaging apps fetch links to build previews, so a GET must never spend
+    // the one-time link. It shows a button and no job data.
+    if (await hasSessionFromLink(event, token)) return redirectToJob(302);
+    const checked = await checkLink(event, token);
+    if (!checked.ok) return checked.response;
+    return wantsJson(event) ? json(200, { ok: true, openRequired: true }) : techOpenJobPage(token);
   }
 
   const session = await loadTechQuickOpsSession(event);
   if (!session.ok) {
     return wantsJson(event)
       ? json(401, { ok: false, error: 'invalid' })
-      : neutralExpiredPage('ops');
+      : neutralExpiredPage('tech');
   }
   return present(session, event);
 }
 
 async function handlePost(event) {
+  const linkToken = tokenFromEvent(event);
+  if (linkToken) return openLink(event, linkToken);
   const session = await loadTechQuickOpsSession(event);
-  if (!session.ok) return json(401, { ok: false, error: 'invalid' });
+  if (!session.ok) return json(401, { ok: false, error: 'invalid', message: ACCESS_ENDED });
   if (!verifyTechQuickOpsCsrf(event, session)) {
     return json(403, { ok: false, error: 'csrf' });
   }
@@ -173,8 +214,8 @@ async function handlePost(event) {
   const action = String(body.action || '').trim();
   const loaded = await loadBookingForLink(session.bookingId);
   if (loaded.unavailable) return json(503, { ok: false, error: 'temporarily_unavailable' });
-  if (!loaded.ok || !sessionMatchesBooking(session, loaded.booking)) {
-    return json(401, { ok: false, error: 'invalid' });
+  if (!loaded.ok || !(await sessionMatchesBooking(session, loaded.booking))) {
+    return json(401, { ok: false, error: 'invalid', message: ACCESS_ENDED });
   }
   const booking = loaded.booking;
   const view = projectTechQuickOpsBooking(booking, loaded.shared);
@@ -267,7 +308,9 @@ async function handlePost(event) {
       autoClose: result.autoClose || null,
       message: result.autoClose && result.autoClose.closed
         ? 'Payment recorded. Job finished.'
-        : 'Payment recorded.',
+        : (result.autoClose && result.autoClose.reason === 'incident_review_pending'
+          ? 'Payment recorded. The office will review the reported incident.'
+          : 'Payment recorded.'),
     });
   }
   if (action === 'adjust_price') {

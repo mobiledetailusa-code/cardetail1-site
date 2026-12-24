@@ -102,12 +102,12 @@ async function openLink(phone = '2015550123') {
   assert.equal(assigned.ok, true, assigned.message || assigned.error);
   const token = decodeURIComponent(assigned.techUrl.split('/').pop());
   const opened = await techHandler.handler({
-    httpMethod: 'GET',
+    httpMethod: 'POST',
     path: `/ops/t/${token}`,
     rawUrl: `https://cardetail1.com/ops/t/${token}`,
     headers: { host: 'cardetail1.com', accept: 'text/html' },
   });
-  assert.equal(opened.statusCode, 302);
+  assert.equal(opened.statusCode, 303);
   return String(opened.headers['Set-Cookie']).split(';')[0];
 }
 

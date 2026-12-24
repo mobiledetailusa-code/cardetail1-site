@@ -78,6 +78,11 @@ exports.handler = async (event) => {
   if (booking.isDraft) {
     return json(200, { ok: false, error: 'booking_not_ready', message: 'Finalize your booking request first.' });
   }
+  const { incidentPaymentHold, incidentHoldRefusal } = require('../lib/incident-payment-hold');
+  if (incidentPaymentHold(booking)) {
+    const { statusCode, ...refusal } = incidentHoldRefusal();
+    return json(statusCode, { ...refusal, message: 'This balance is under review. We will contact you before any payment.' });
+  }
 
   const { isBlobOnlyFinancialSource, blobOnlyPaymentRefusal } = require('../lib/blob-only-financial-lock');
   const { hasAuthoritativePostgresFinancial } = require('../lib/db/ensure-booking-financial');

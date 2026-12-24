@@ -47,7 +47,9 @@ test('titles and descriptions are unique, sized for the SERP, and match OG/Twitt
 test('Bergen hub stays the commercial county landing page (Ads final URL) with its town directory', () => {
   const hub = read('bergen-county-hub.html');
   const home = read('index.html');
-  assert.match(titleOf(hub), /^Bergen County Mobile Car Detailing/);
+  assert.match(titleOf(hub), /^Mobile Car Detailing in Bergen County, NJ/);
+  // The home now targets North Jersey, so the Bergen query belongs to the hub alone.
+  assert.notEqual(titleOf(hub), titleOf(home));
   assert.match(descOf(hub), /Interior from \$200, full detail from \$250/);
   assert.match(hub, /<h1>Mobile Car Detailing in Bergen County<\/h1>/);
   assert.equal((hub.match(/<h1\b/g) || []).length, 1);

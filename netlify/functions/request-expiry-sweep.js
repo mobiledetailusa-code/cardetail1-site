@@ -39,7 +39,8 @@ async function runReconciliation() {
   if (!summary) return true;
   console.info('[request-expiry-sweep] booking_reconciliation', summary);
   if (summary.failed || summary.conflict || summary.retry || summary.identityPending || summary.retryOverflow || summary.limited || summary.timedOut
-    || summary.oldestPendingMs >= 30 * 60_000) {
+    || summary.noProgress || summary.oldestPendingMs >= 30 * 60_000) {
+    // budgetExhausted alone is a healthy, resumable stop and does not alert.
     const { ALERT_KINDS, reportOpsStabilityAlert } = require('../lib/ops-stability-alerts');
     await reportOpsStabilityAlert({
       kind: ALERT_KINDS.BOOKING_RECONCILIATION, email: false, sms: false,
