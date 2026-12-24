@@ -2466,6 +2466,11 @@ async function handleAdminAction(body, testOpts = {}) {
   }
 
   if (action === 'set_payment_link') {
+    const { incidentPaymentHold, incidentHoldRefusal } = require('../lib/incident-payment-hold');
+    if (incidentPaymentHold(booking)) {
+      const { statusCode, ...refusal } = incidentHoldRefusal();
+      return jsonCors(statusCode, refusal);
+    }
     const payLink = sanitizeText(body.payLink, 500);
     if (!payLink.startsWith('http')) return jsonCors(400, { ok: false, error: 'invalid_pay_link' });
     const { moneyConflict } = require('../lib/payment-service');
@@ -3482,7 +3487,9 @@ async function handleAdminAction(body, testOpts = {}) {
   if (action === 'generate_customer_link') {
     const siteUrl = process.env.DEPLOY_PRIME_URL || process.env.URL || '';
     const result = await generateCustomerLinks(booking, body, siteUrl);
-    if (!result.ok) return jsonCors(400, { ok: false, error: result.error });
+    if (!result.ok) {
+      return jsonCors(result.statusCode || 400, { ok: false, error: result.error, message: result.message || undefined });
+    }
     const patch = {
       ...booking,
       updatedAt: now,

@@ -55,6 +55,8 @@ async function authorizePay(rawToken) {
   if (bookingStatus(rec.booking) === 'cancelled') {
     return { ok: false, error: 'invalid', statusCode: 400 };
   }
+  const { incidentPaymentHold, incidentHoldRefusal } = require('../lib/incident-payment-hold');
+  if (incidentPaymentHold(rec.booking)) return incidentHoldRefusal();
   let shared = null;
   try {
     shared = await getSharedFinancialProjection(rec.booking);
@@ -85,6 +87,13 @@ async function handleGet(event) {
   if (!token) return neutralExpiredPage('pay');
   const auth = await authorizePay(token);
   if (!auth.ok) {
+    if (auth.error === 'incident_review_pending') {
+      return chrome({
+        title: 'Payment unavailable',
+        statusCode: 409,
+        body: '<section class="card"><h1>Balance under review</h1><p class="sub">We are reviewing your service. We will contact you before any payment.</p></section>',
+      });
+    }
     if (auth.error === 'stale_quote_version' || auth.error === 'zero_balance') {
       return chrome({
         title: 'Payment unavailable',

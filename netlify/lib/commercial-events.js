@@ -18,6 +18,8 @@
 
 const COMPLETION_ACTIONS = new Set([
   'complete_service', 'admin_tech_complete_service', 'approve_completion',
+  // Technician portal completion (tech-complete-job): the first one dates the service.
+  'job_completion_submitted',
 ]);
 const CANCEL_ACTIONS = new Set(['booking_cancelled', 'cancellation_approved']);
 const EVENT_LOG_PAYMENT_ACTIONS = new Set(['cash_received', 'card_on_site_recorded']);
