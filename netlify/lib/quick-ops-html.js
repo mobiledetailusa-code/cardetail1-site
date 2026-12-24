@@ -65,12 +65,15 @@ ${jsonLd}
   };
 }
 
+const ADMIN_RECOVERY = `<p class="note">Sign in to Admin Ops, open the job on the Jobs Board and tap Open Quick Ops.</p>
+<div class="actions"><a class="btn" href="/admin-ops.html">Sign in to Admin Ops</a></div>`;
+
 function neutralExpiredPage(kind = 'ops') {
   const title = kind === 'pay' ? 'Payment link expired or invalid' : 'Link expired or invalid';
   return chrome({
     title,
     statusCode: 400,
-    body: `<section class="card"><h1>${escapeHtml(title)}</h1><p class="sub">This secure link is no longer valid.</p></section>`,
+    body: `<section class="card"><h1>${escapeHtml(title)}</h1><p class="sub">This secure link is no longer valid.</p>${kind === 'admin' ? ADMIN_RECOVERY : ''}</section>`,
   });
 }
 

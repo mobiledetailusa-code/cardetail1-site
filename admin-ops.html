@@ -1374,6 +1374,20 @@ label{display:block;font-size:12px;color:var(--mu);margin-bottom:5px}
     root.querySelectorAll('[data-open-requests-panel]').forEach((btn) => {
       btn.onclick = () => setApptPanel('requests');
     });
+    const quickOpsBtn = $('#dOpenQuickOps');
+    if (quickOpsBtn) {
+      quickOpsBtn.onclick = async () => {
+        if (jobDetailDirty && !confirm('You have unsaved edits in this appointment. Leave and discard them?')) return;
+        quickOpsBtn.disabled = true;
+        try {
+          const opened = await api('/.netlify/functions/admin-quick-ops', 'POST', { action: 'open_from_admin', bookingId: j.id });
+          location.assign(opened.url);
+        } catch (e) {
+          toast('Could not open Quick Ops. Try again.');
+        }
+        quickOpsBtn.disabled = false;
+      };
+    }
     const editBtn = $('#dEnableEdit');
     if (editBtn) {
       // Edit toggles local UI only — must not call refreshAll or clear jobs/filters/selection.
@@ -4363,6 +4377,7 @@ async function loadTechs(fetchOpts, loadOpts) {
       '</div>'+
       '<div class="actions" style="margin-top:10px">'+
       '<button type="button" class="btn ghost sm" id="dEnableEdit" style="min-height:44px">Edit details</button>'+
+      '<button type="button" class="btn ghost sm" id="dOpenQuickOps" style="min-height:44px">Open Quick Ops</button>'+
       (j.jobStatus === 'pending_review' ? '<button type="button" class="btn sm" id="dConfirmHeader" style="min-height:44px">Confirm booking</button>' : '')+
       '</div></div>';
     if (pendingCount > 0) {
