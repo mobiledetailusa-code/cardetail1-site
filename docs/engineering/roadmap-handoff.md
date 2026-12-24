@@ -41,7 +41,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | F1 | P1 | Confirmation without verified occupancy | **Closed** (code + production) | Validate the `confirmation_occupancy_unresolved` alert and pending queue before reopening automatic confirmation |
 | F2 | P1 | Durable booking mirror | Implemented, **inactive** (#494 live 2026-12-19) | Owner approval, activation + 72 h monitoring, authorized backfill |
 | F3 | P2 | Request-expiry shadow mode | Open | Make shadow record what enforce would do; policy for old holds before `enforce` |
-| F4 | P2 | Cross-store account ownership | Implemented, **inactive** | Paired dry-run, two-store verification, activation after F2 |
+| F4 | P2 | Cross-store account ownership | Implemented, **inactive** | Paired dry-run, two-store verification, activation after F2. Before activation, validate F4-specific alert routing: a primary route (Healthchecks `/fail`) and a backup route (owner email or SMS), each proven with a synthetic failure that sends no customer message |
 | F5 | P2 | Notification delivery state | Open | Durable ambiguous-submission state, no automatic resend from it, scheduled e-mail retry |
 | F6 | P1 | Historical ledger lineage | Open | Read-only lineage audit and immutable production vs synthetic classification |
 | F7 | P1 | Credential exposure | In progress: backups and production runtime moved to dedicated new credentials (2026-12-15/16, deploy `6b21fa3d`); legacy credential revocation (R1) pending ≥7 stable days | Coordinated rotation in an owner window (plan in owner-private storage) |
