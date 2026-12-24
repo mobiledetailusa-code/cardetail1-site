@@ -69,7 +69,7 @@ describe('Incident payment hold with a PostgreSQL ledger', { skip }, () => {
       paymentStatus: 'due', paymentWorkflowStatus: 'awaiting_customer_payment',
       approvedFinalAmount: 295, totalPrice: 295, amountPaid: 0, paymentMethodPreference: 'card_onsite',
       ledger: { currency: 'usd', approvedCents: 29500, settledCents: 0, creditedCents: 0, entries: [] },
-      transactionalSmsConsent: { granted: true, recordedAt: new Date().toISOString(), textVersion: 'cd1-txn-sms-v3-2026-08-28', source: 'public_booking_checkbox', method: 'checkbox' },
+      transactionalSmsConsent: { granted: true, recordedAt: new Date().toISOString(), textVersion: 'cd1-txn-sms-v3-2026-08-28', source: 'public_booking_checkbox', method: 'booking_checkbox', programName: 'Cardetail1', phoneE164: '+12015550144' },
       transactionalSmsConsentAccepted: true,
       photosBefore: ['/.netlify/functions/job-photo-image?id=jobph_1_ab'], photosAfter: ['/.netlify/functions/job-photo-image?id=jobph_2_cd'],
       paymentAttempts: [], changeRequests: [], eventLog: [], ...over,
@@ -186,6 +186,7 @@ describe('Incident payment hold with a PostgreSQL ledger', { skip }, () => {
     await complete(id, { ...ISSUE, requestId: 'r1', paymentChannel: 'customer_unavailable' });
     const heldState = await read(id);
     assert.equal(Object.keys(heldState.transactionalNotifications || {}).filter((k) => k.includes('customer_action_required')).length, 0);
+    assert.equal(await texts(id, ACTION), 0, 'no SMS while held');
     const version = heldState.bookingVersion;
     const runs = await Promise.all(Array.from({ length: 3 }, () => admin(id, { action: 'approve_completion', expectedBookingVersion: version })));
     assert.equal(runs.filter((r) => r.statusCode === 200).length, 1, JSON.stringify(runs.map((r) => r.error)));
@@ -197,7 +198,10 @@ describe('Incident payment hold with a PostgreSQL ledger', { skip }, () => {
     // with three parallel approvals and a repeat.
     const requests = Object.keys(s.transactionalNotifications || {}).filter((k) => k.includes(':booking.customer_action_required:'));
     assert.deepEqual(requests.map((k) => k.split(':').slice(2).join(':')).sort(), ['payment_due:29500:email', 'payment_due:29500:sms']);
-    assert.ok(await texts(id, ACTION) <= 1);
+    // The SMS outbox holds exactly one balance request (never sent: no provider, network blocked).
+    assert.equal(await texts(id, ACTION), 1);
+    const row = await prisma.smsOutbox.findFirst({ where: { bookingId: id, templateKey: ACTION } });
+    assert.equal(row.providerMessageSid, null);
     assert.equal((await settlements(id)).length, 0, 'approval never settles money');
   });
 
