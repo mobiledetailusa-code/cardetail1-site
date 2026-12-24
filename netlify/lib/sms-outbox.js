@@ -465,6 +465,29 @@ async function claimSmsById(prisma, id, now = new Date()) {
 }
 
 /**
+ * Stop a queued text whose content is obsolete (a replaced job link). Only an
+ * unsent row that no sender holds is closed; a sent row is left as it is.
+ */
+async function cancelUnsentSms(idempotencyKey, opts = {}) {
+  const prisma = prismaClient(opts.prisma);
+  const key = normalizeIdempotencyKey(idempotencyKey);
+  if (!key || !prisma?.smsOutbox) return { ok: true, cancelled: false };
+  const row = await prisma.smsOutbox.findUnique({ where: { idempotencyKey: key } });
+  if (!row) return { ok: true, cancelled: false };
+  const now = new Date();
+  const updated = await prisma.smsOutbox.updateMany({
+    where: {
+      id: row.id,
+      status: 'accepted',
+      providerMessageSid: null,
+      OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
+    },
+    data: { status: 'failed', lastErrorCode: 'superseded', failedAt: now, leaseToken: null, leaseExpiresAt: null },
+  });
+  return { ok: true, cancelled: !!updated && updated.count === 1 };
+}
+
+/**
  * Best-effort drain of specific outbox rows in the same request that enqueued
  * them. Fail-open: booking success never depends on Twilio. The scheduled
  * worker remains the retry authority if this kick is skipped or fails.
@@ -583,6 +606,7 @@ module.exports = {
   CLAIM_TX_MAX_WAIT_MS,
   OUTBOX_RUN_BUDGET_MS,
   claimSmsById,
+  cancelUnsentSms,
   processClaimedSms,
   processSmsOutbox,
   kickSmsOutboxByIds,
