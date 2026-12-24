@@ -1,19 +1,21 @@
 # Roadmap and current hand-off (canonical)
 
-_Updated 2026-12-14 ET after the consolidated independent audit. Master `148ec19f`; production deploy `6b20754d` (#478 released). This file is the single roadmap, release-gate list and F1–F12 closure matrix. Facts about production live in [state.md](state.md); flag meanings in [policies-and-flags.md](policies-and-flags.md)._
+_Updated 2026-12-17 ET after the paired F2/F4 production read. Baseline master `b0bac8d2`; published deploy `6b22e587` (#487 live). This file is the single roadmap, release-gate list and F1–F12 closure matrix. Facts about production live in [state.md](state.md); flag meanings in [policies-and-flags.md](policies-and-flags.md)._
 
 _This repository is public. The full audit, including security detail, credential inventory and host-level findings, is kept in owner-private storage and is not reproduced here. Do not add credential names, locations, identifiers or exploit detail to these files._
 
 ## Immediate state
 
-- F1 is live (since `6b1ec583`). F2 and F4 code is live with both flags OFF. #478 (booking UX + analytics integrity) is live since `6b20754d`.
+- F1 and F10 are live. F2 and F4 code is live with both flags OFF. #478 (booking UX + analytics integrity) remains live.
 - CRM assisted writes are OFF. Capacity guards `atomic` + confirmed enforcement are ON and must stay ON, including during rollback.
 - Automatic confirmation: the deployment flag is `enforce`; the live Owner Studio switch is **paused** (verified 2026-12-14). It stays paused until the gates below are met.
 - Public pending-review intake stays open. No historical cleanup, backfill or financial remediation is authorized.
 
-## Last release
+## Relevant release baselines
 
-#498 `3adbf6b0` → squash `61ba1764` → deploy `6b26213a` (2026-12-19), MRI Phase 1 (RevOps load and coverage). Gates met: exact-head CI 6/6 (`full-test` passed on rerun; the one failure was the unrelated concurrent-checkout test in `booking-preview-isolation`), `SUMMARY COMPLETE` 2026-12-19 01:09, production dry-run clean. Rollback `6b26073d`. Production: p50 3.6 s / p95 3.9 s per tab load (20 samples); 30-day coverage complete (1,037 events; the old code counted 500 silently).
+#494 `0cb5bc89` → squash `896866ea` → deploy `6b26d910` (2026-12-19), F2 reconciliation budget with F2 OFF. Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE` 2026-12-19 01:09, production dry-run clean. Rollback `6b26213a`.
+
+Before: #498 `3adbf6b0` → squash `61ba1764` → deploy `6b26213a` (2026-12-19), MRI Phase 1 (RevOps load and coverage). Gates met: exact-head CI 6/6 (`full-test` passed on rerun; the one failure was the unrelated concurrent-checkout test in `booking-preview-isolation`), `SUMMARY COMPLETE` 2026-12-19 01:09, production dry-run clean. Rollback `6b26073d`. Production: p50 3.6 s / p95 3.9 s per tab load (20 samples); 30-day coverage complete (1,037 events; the old code counted 500 silently).
 
 Before: #495 `53145aca` → squash `f1250e42` → deploy `6b26073d` (2026-12-19), static SEO only. Gates met: exact-head CI 6/6, same-day `SUMMARY COMPLETE` (2026-12-18 03:57), production dry-run clean. Rollback `6b257471`. Both Google Ads campaigns stay paused (owner decision 2026-12-18).
 
@@ -21,15 +23,15 @@ Previous: #478 `2789538b` → squash `148ec19f` → deploy `6b20754d` (2026-12-1
 
 Known #478 limits: the inline hub fallback (used only when the hub bridge script fails) does not emit `vehicle_selected`; availability can change after Review (the server gates still apply); historical v1 funnel events cannot be corrected.
 
-## Readiness decisions (2026-12-14)
+## Readiness decisions (2026-12-17)
 
 | Decision | Verdict | Gate to change it |
 |---|---|---|
 | Release #478 | Done (2026-12-14) | — |
 | Activate F2 (`CD1_DURABLE_BOOKING_MIRROR`) | READY FOR OWNER DECISION | #494 live with F2 OFF (`6b26d910`); ETag + preservation checks passed 2026-12-19 (re-run `scripts/f2-preactivation-check.js` on the day); same-day backup; owner approval; 72 h plan in [features/f2-reconciliation-budget.md](features/f2-reconciliation-budget.md) |
-| Activate F4 (`CD1_CONFLICT_SAFE_ACCOUNT_LINK`) | NO-GO | After F2; paired identity dry-run; two-store disposable verification |
+| Activate F4 (`CD1_CONFLICT_SAFE_ACCOUNT_LINK`) | NO-GO | After safe F2 activation; disposable two-store verification; owner approval (paired active inventory is clean) |
 | Automatic confirmation | NO-GO to run; confirm paused | F1 owner alert and pending queue validated; F5 minimum; owner decision |
-| CRM assisted writes | NO-GO | F4 active; F5 minimum |
+| CRM assisted writes | NO-GO | F4 active; F5 minimum; keep verbal SMS gates OFF; owner approval |
 | Google Ads optimization | NO-GO | #478 live and ≥ 14 days of v2 events reconciled with real bookings |
 | Marketing & Revenue Intelligence | NO-GO | F6 lineage classification; reporting beyond the 500-event window; v2 data |
 | Overall production stability | GO, conditional | Stable for manually reviewed intake; P1 items F7 and F9 open |
@@ -41,13 +43,13 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | F1 | P1 | Confirmation without verified occupancy | **Closed** (code + production) | Validate the `confirmation_occupancy_unresolved` alert and pending queue before reopening automatic confirmation |
 | F2 | P1 | Durable booking mirror | Implemented, **inactive** (#494 live 2026-12-19) | Owner approval, activation + 72 h monitoring, authorized backfill |
 | F3 | P2 | Request-expiry shadow mode | Open | Make shadow record what enforce would do; policy for old holds before `enforce` |
-| F4 | P2 | Cross-store account ownership | Implemented, **inactive** | Paired dry-run, two-store verification, activation after F2 |
+| F4 | P2 | Cross-store account ownership | Implemented, **inactive**; paired active inventory clean | Two-store verification and activation approval after F2 |
 | F5 | P2 | Notification delivery state | Open | Durable ambiguous-submission state, no automatic resend from it, scheduled e-mail retry |
 | F6 | P1 | Historical ledger lineage | Open | Read-only lineage audit and immutable production vs synthetic classification |
 | F7 | P1 | Credential exposure | In progress: backups and production runtime moved to dedicated new credentials (2026-12-15/16, deploy `6b21fa3d`); legacy credential revocation (R1) pending ≥7 stable days | Coordinated rotation in an owner window (plan in owner-private storage) |
 | F8 | P2 | Admin session hardening | Open | Detail in owner-private storage |
 | F9 | P1 | Backup independence | Partial; cloud runner LIVE 2026-12-15 (schedules enabled), both runners synced 2026-12-16 to master `ed910a35` (excludes `cd1-ops-events`, verified by decrypted manifest 2026-12-17); cloud streak 3 consecutive COMPLETE days (12-15..12-17); Windows runner in parallel (missed 12-17, PC standby) | Exit criteria W1–W5 below |
-| F10 | P2 | Job supervision | **Active** (#484/#486/#487, deploy `6b22e587`): 4 scheduled-function heartbeats + backup/verify heartbeats all UP; 90-day event log writing; first natural retention purge 2026-12-17 09:17Z succeeded (0 deleted) with heartbeat and `job.run` event | Gaps in [features/f10-job-supervision.md](features/f10-job-supervision.md) (function logs 7 d; no error-rate/Stripe/saturation alerts; no read UI) |
+| F10 | P2 | Job supervision | **Active** (#484/#486/#487, deploy `6b22e587`): 4 scheduled-function heartbeats + backup/verify heartbeats all UP; 90-day event log writing; first natural retention purge 2026-12-17 09:17Z succeeded (0 deleted) with heartbeat and `job.run` event | Validate F2/F4-specific primary/backup routing before activation; gaps in [features/f10-job-supervision.md](features/f10-job-supervision.md) (function logs 7 d; no error-rate/Stripe/saturation alerts; no read UI) |
 | F11 | P2 | Documentation consistency | Corrected 2026-12-14 (had regressed after #476/#477) | Automated contradiction check in CI (optional) |
 | F12 | P3 | Dependency triage | Open | Lockfile update under freeze with test/bundle rerun |
 
@@ -87,8 +89,8 @@ Mandatory, in order:
 2. Keep the switch paused; Google Ads/MRI evaluation starts only after ≥ 14 days of v2 events.
 3. F9: off-host backup execution with an external heartbeat ([cloud runner](features/cloud-backup-runner.md): Cloud Run Jobs → Google Drive + R2, healthchecks.io; live since 2026-12-15, timed restore done); complete the 7-day cloud streak before retiring the Windows runner (criteria W1–W5).
 4. F7: coordinated rotation. Pooled TCP LIVE 2026-12-16 ([pooled-tcp-migration](features/pooled-tcp-migration.md)). Remaining: 24 h monitoring, minute-level uptime alerting (gap), SSL-mode normalization, then R1 after ≥7 stable days (criteria R1a–R1d), then the remaining secret families.
-5. F2, then F4: dry-runs, activation, authorized backfill.
-6. F5 minimum and F10 before reopening automatic confirmation or CRM writes.
+5. F2: classify the portal visibility bound, measure authenticated latency and prove alert/capacity gates; then seek activation approval. No backfill is currently authorized.
+6. F4 only after F2: disposable two-store verification, then activation approval. F5 minimum and F10 remain required before CRM writes.
 7. F6 before any financial or marketing reporting.
 8. F3 before `CD1_REQUEST_EXPIRY=enforce`; F8.
 
@@ -96,7 +98,7 @@ Optional: `vehicle_selected` in the hub fallback; automatic retry of `409` on ad
 
 ## Rollback
 
-`6b20754d` → `6b1f9ab4` (pre-#478) → `6b1ec583` (F1 only, CRM off). Never restore a pre-F1 deploy (`6b1b4189`, `6b1b3d64`). Capacity enforcement stays on.
+Use the current deploy/rollback chain in `state.md`; do not substitute the older #478 chain or any deploy whose credential set has been retired. F2/F4/CRM remain OFF and capacity enforcement stays on throughout rollback.
 
 ## Evidence index
 
