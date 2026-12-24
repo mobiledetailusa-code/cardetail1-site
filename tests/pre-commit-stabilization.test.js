@@ -543,6 +543,8 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/quick-ops-finish.js',
     // On-site close finishes only a performed service, then one completion text.
     'netlify/lib/onsite-job-close.js',
+    // Payment hold while a reported incident waits for admin review.
+    'netlify/lib/incident-payment-hold.js',
     'netlify/lib/service-completion-notice.js',
     'netlify/lib/orphan-request-dismissal.js',
     // Production customer Stripe payments fail closed unless explicitly enabled.
