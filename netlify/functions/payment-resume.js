@@ -87,6 +87,13 @@ async function handleGet(event) {
   if (!token) return neutralExpiredPage('pay');
   const auth = await authorizePay(token);
   if (!auth.ok) {
+    if (auth.error === 'incident_review_pending') {
+      return chrome({
+        title: 'Payment unavailable',
+        statusCode: 409,
+        body: '<section class="card"><h1>Balance under review</h1><p class="sub">We are reviewing your service. We will contact you before any payment.</p></section>',
+      });
+    }
     if (auth.error === 'stale_quote_version' || auth.error === 'zero_balance') {
       return chrome({
         title: 'Payment unavailable',
