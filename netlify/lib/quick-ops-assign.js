@@ -5,11 +5,13 @@ const { buildNextAggregate } = require('./booking-aggregate');
 const { appendEventLog } = require('./ops-workflow');
 const { normalizeUsPhoneE164 } = require('./phone-auth');
 const { assignmentFromBooking, bookingStatus, jobCompleted } = require('./admin-quick-ops-view');
-const { enqueueSms, kickSmsOutboxByIds, smsSafeIdempotencyKey } = require('./sms-outbox');
+const { enqueueSms, kickSmsOutboxByIds, cancelUnsentSms, smsSafeIdempotencyKey } = require('./sms-outbox');
 const { TEMPLATE_KEYS, smsDateLabel, smsServiceLabel } = require('./sms-templates');
 const {
   createTechQuickOpsToken,
   revokeTechQuickOpsToken,
+  readTechQuickOpsLink,
+  techLinkIsUsable,
 } = require('./tech-quick-ops-token');
 
 let rosterOverride = null;
@@ -160,6 +162,18 @@ async function commitAssignment(booking, patch) {
   });
 }
 
+/**
+ * Clean up after a new assignment, reissue or removal is stored. Access has
+ * already ended, because the booking no longer names the old link; this marks
+ * the link revoked and stops its text if it is still queued. Never call it
+ * before the commit: a failed change must leave the current link working.
+ */
+async function retirePreviousLink(previous, opts = {}) {
+  if (!previous || !previous.techQuickOpsTokenHash) return;
+  try { await revokeTechQuickOpsToken(previous.techQuickOpsTokenHash); } catch { /* the booking already refuses it */ }
+  try { await cancelUnsentSms(previous.techNotifyKey, { prisma: opts.prisma }); } catch { /* a late text carries a dead link */ }
+}
+
 function sameActiveAssignee(booking, tech, phoneE164) {
   if (!booking || !booking.techQuickOpsTokenHash) return false;
   if (tech) {
@@ -275,7 +289,6 @@ async function assignQuickOpsTech(booking, opts = {}) {
 
   const now = new Date().toISOString();
   const bookingId = booking.id || booking.bookingId;
-  await revokeTechQuickOpsToken(booking.techQuickOpsTokenHash);
 
   let minted = null;
   if (assigneePhone) {
@@ -340,6 +353,7 @@ async function assignQuickOpsTech(booking, opts = {}) {
     if (minted) await revokeTechQuickOpsToken(minted.tokenHash);
     return committed;
   }
+  await retirePreviousLink(booking, opts);
   if (!minted) {
     const recorded = await recordNotify(committed.booking, 'failed', null);
     return assignResult(recorded.booking, {
@@ -480,6 +494,109 @@ async function confirmAndAssignQuickOpsTech(booking, opts = {}) {
   };
 }
 
+function reissueReplay(booking) {
+  const notification = booking.techNotifyStatus === 'sent' ? 'sent' : 'failed';
+  return {
+    ...assignResult(booking, {
+      idempotent: true,
+      kind: booking.assignmentKind,
+      notification,
+      sms: { sent: notification === 'sent', reason: 'already_reissued' },
+    }),
+    message: 'This new job link was already created. If the technician did not get the text, send another new link.',
+  };
+}
+
+/**
+ * Admin action: replace the job link of the current assignment and text it
+ * once. Who is assigned, pay and status stay as they are. The booking version
+ * the admin was looking at must still be current, so a stale page cannot text
+ * another assignee; repeating the same requestId never makes a second link.
+ * The old link and its sessions end only when the new one is stored.
+ */
+async function reissueQuickOpsTechLink(booking, opts = {}) {
+  const requestId = String(opts.requestId || '').trim();
+  if (!/^[A-Za-z0-9_.:-]{8,120}$/.test(requestId)) {
+    return { ok: false, error: 'idempotency_key_required', statusCode: 400, message: 'Could not send a new link. Refresh and try again.' };
+  }
+  const blocked = assignmentBlock(booking);
+  if (blocked) return blocked;
+  const assignment = assignmentFromBooking(booking);
+  if (!assignment.assigned) {
+    return { ok: false, error: 'not_assigned', statusCode: 409, message: 'No technician is assigned' };
+  }
+  const isReplay = async (row) => {
+    const link = await readTechQuickOpsLink(row && row.techQuickOpsTokenHash);
+    return !!link && link.reissueRequestId === requestId;
+  };
+  if (await isReplay(booking)) return reissueReplay(booking);
+
+  const conflict = { ok: false, error: 'version_conflict', statusCode: 409, message: 'This job changed. Refresh and try again.' };
+  const expected = opts.expectedBookingVersion;
+  if (expected == null || expected === '' || Number(expected) !== Number(booking.bookingVersion || 0)) return conflict;
+
+  // A saved technician must still be active; their current phone is used.
+  const freelance = assignment.kind === 'freelance';
+  let phoneE164 = freelance ? normalizeUsPhoneE164(booking.freelancePhone || '') : '';
+  if (!freelance) {
+    const resolved = await resolveAssignee({ techId: assignment.techId });
+    if (!resolved.ok) return resolved;
+    phoneE164 = resolved.assigneePhone;
+  }
+  if (!phoneE164) {
+    return { ok: false, error: 'invalid_sms_recipient', statusCode: 409, message: 'The technician has no valid mobile number' };
+  }
+
+  const bookingId = booking.id || booking.bookingId;
+  const minted = await createTechQuickOpsToken({ bookingId, phoneE164, reissueRequestId: requestId });
+  if (!minted.ok) return minted;
+  const notifyKey = notifyKeyFor(bookingId, minted.tokenHash);
+  const committed = await commitAssignment(booking, {
+    techQuickOpsTokenHash: minted.tokenHash,
+    techNotifyKey: notifyKey,
+    techNotifyStatus: 'pending',
+    assignmentKind: assignment.kind,
+    ...(freelance ? {} : { techLinkPhone: phoneE164 }),
+    updatedAt: new Date().toISOString(),
+    eventLog: appendEventLog(booking, {
+      action: 'tech_link_reissued',
+      by: assignmentActor(opts),
+      kind: assignment.kind,
+      techId: assignment.techId,
+    }),
+  });
+  if (!committed.ok) {
+    await revokeTechQuickOpsToken(minted.tokenHash);
+    if (committed.error !== 'version_conflict') return committed;
+    const latest = await reloadBooking(bookingId);
+    return latest && await isReplay(latest) ? reissueReplay(latest) : conflict;
+  }
+  await retirePreviousLink(booking, opts);
+  const sms = await textTech({
+    booking: committed.booking,
+    toE164: phoneE164,
+    url: minted.opsUrl,
+    idempotencyKey: notifyKey,
+    prisma: opts.prisma,
+    env: opts.env,
+    provider: opts.provider,
+  });
+  const notification = sms && sms.sent === true ? 'sent' : 'failed';
+  const recorded = await recordNotify(committed.booking, notification, notifyKey);
+  return {
+    ...assignResult(recorded.booking, {
+      bookingVersion: recorded.bookingVersion,
+      kind: assignment.kind,
+      techUrl: minted.opsUrl,
+      notification,
+      sms,
+    }),
+    message: notification === 'sent'
+      ? 'New job link sent. The previous link no longer works.'
+      : 'New job link created, but the text failed. The previous link no longer works.',
+  };
+}
+
 /**
  * Resend the existing job text. Does not mint a second link or a second outbox row.
  */
@@ -495,6 +612,10 @@ async function retryQuickOpsTechNotification(booking, opts = {}) {
       notification: 'sent',
       sms: { sent: true, reason: null },
     });
+  }
+  // Texting a used or expired link again would only send a dead link.
+  if (!techLinkIsUsable(await readTechQuickOpsLink(booking.techQuickOpsTokenHash))) {
+    return { ok: false, error: 'link_inactive', statusCode: 409, message: 'This job link was already used or has expired. Send a new job link.' };
   }
   const key = smsSafeIdempotencyKey(booking.techNotifyKey || '');
   const prisma = opts.prisma || require('./prisma').tryGetPrisma();
@@ -524,8 +645,9 @@ async function retryQuickOpsTechNotification(booking, opts = {}) {
     });
   }
   if (row.status !== 'accepted' || row.providerMessageSid) {
-    await prisma.smsOutbox.update({
-      where: { id: row.id },
+    // Conditional, so a second simultaneous retry cannot send twice.
+    await prisma.smsOutbox.updateMany({
+      where: { id: row.id, status: row.status },
       data: {
         status: 'accepted',
         providerMessageSid: null,
@@ -582,7 +704,7 @@ function hasAssignment(booking) {
 
 /**
  * Take the job off the current technician so it can be assigned again.
- * Revokes the unused job link. Customer confirmation stays as it is.
+ * Ends the job link and every session opened from it. Customer confirmation stays as it is.
  */
 async function unassignQuickOpsTech(booking, opts = {}) {
   if (!booking) return { ok: false, error: 'not_found', statusCode: 404 };
@@ -601,7 +723,6 @@ async function unassignQuickOpsTech(booking, opts = {}) {
     };
   }
   const previous = assignmentFromBooking(booking);
-  await revokeTechQuickOpsToken(booking.techQuickOpsTokenHash);
   const now = new Date().toISOString();
   const jobStatus = String(booking.jobStatus || '').toLowerCase();
   const committed = await commitAssignment(booking, {
@@ -628,6 +749,7 @@ async function unassignQuickOpsTech(booking, opts = {}) {
     }),
   });
   if (!committed.ok) return committed;
+  await retirePreviousLink(booking, opts);
   const assignment = assignmentFromBooking(committed.booking);
   return {
     ok: true,
@@ -655,5 +777,7 @@ module.exports = {
   ASSIGNMENT_PENDING_MESSAGE,
   unassignQuickOpsTech,
   retryQuickOpsTechNotification,
+  reissueQuickOpsTechLink,
+  retirePreviousLink,
   reloadBooking,
 };

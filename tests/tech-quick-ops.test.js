@@ -447,12 +447,12 @@ describe('tech quick ops access', () => {
     const assigned = await assignQuickOpsTech(booking(), { phone: '2015550123', skipSms: true });
     const token = decodeURIComponent(assigned.techUrl.split('/').pop());
     const opened = await techHandler.handler({
-      httpMethod: 'GET',
+      httpMethod: 'POST',
       path: `/ops/t/${token}`,
       rawUrl: `https://cardetail1.com/ops/t/${token}`,
       headers: { host: 'cardetail1.com', accept: 'text/html' },
     });
-    assert.equal(opened.statusCode, 302);
+    assert.equal(opened.statusCode, 303);
     assert.match(opened.headers['Set-Cookie'], new RegExp(TECH_COOKIE));
     const cookie = String(opened.headers['Set-Cookie']).split(';')[0];
     const page = await techHandler.handler({
@@ -746,11 +746,11 @@ describe('tech quick ops access', () => {
     assert.equal(saved.booking.quickOpsTechClose, false);
     assert.equal(saved.booking.techLinkPhone, '+12015550199');
     const reopened = await techHandler.handler({
-      httpMethod: 'GET',
+      httpMethod: 'POST',
       path: `/ops/t/${decodeURIComponent(next.techUrl.split('/').pop())}`,
       headers: { host: 'cardetail1.com', accept: 'application/json' },
     });
-    assert.equal(reopened.statusCode, 302);
+    assert.equal(reopened.statusCode, 303);
   });
 
   it('renders the technician job text', () => {
@@ -814,11 +814,11 @@ describe('tech quick ops access', () => {
     assert.equal(second.ok, true, second.error);
     const token = decodeURIComponent(first.techUrl.split('/').pop());
     const opened = await techHandler.handler({
-      httpMethod: 'GET',
+      httpMethod: 'POST',
       path: `/ops/t/${token}`,
       headers: { host: 'cardetail1.com', accept: 'application/json' },
     });
-    assert.equal(opened.statusCode, 302);
+    assert.equal(opened.statusCode, 303);
     const cookie = String(opened.headers['Set-Cookie']).split(';')[0];
     const page = await techHandler.handler({
       httpMethod: 'GET',
@@ -1054,12 +1054,12 @@ async function openAssignedTech(row) {
   assert.equal(assigned.ok, true, assigned.error || assigned.message);
   const token = decodeURIComponent(assigned.techUrl.split('/').pop());
   const opened = await techHandler.handler({
-    httpMethod: 'GET',
+    httpMethod: 'POST',
     path: `/ops/t/${token}`,
     rawUrl: `https://cardetail1.com/ops/t/${token}`,
     headers: { host: 'cardetail1.com', accept: 'application/json' },
   });
-  assert.equal(opened.statusCode, 302);
+  assert.equal(opened.statusCode, 303);
   const cookie = String(opened.headers['Set-Cookie']).split(';')[0];
   const page = await techHandler.handler({
     httpMethod: 'GET',

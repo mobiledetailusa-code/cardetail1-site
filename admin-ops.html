@@ -3838,6 +3838,24 @@ async function loadTechs(fetchOpts, loadOpts) {
     } catch(e) { toast(assignFailureText(e)); }
   }
 
+  // Replaces the assigned technician's job link. api() adds the booking version
+  // and an idempotency key, so a repeated click never sends a second link.
+  let reissueInFlight = false;
+  async function onReissueLink(bookingId) {
+    if (reissueInFlight) return;
+    if (!confirm('Text the assigned technician a new job link? The previous link and any page opened from it stop working.')) return;
+    reissueInFlight = true;
+    try {
+      const data = await api('/.netlify/functions/tech-assignment','POST',{action:'reissue_link',bookingId});
+      toast((data && data.message) || 'New job link created');
+    } catch(e) {
+      toast('New link failed: '+assignFailureText(e));
+    } finally {
+      reissueInFlight = false;
+    }
+    await finishAssignment(bookingId);
+  }
+
   // Confirmation is idempotent server-side (CAS on bookingVersion), but a
   // double tap still costs a round trip and can look like two confirmations.
   let confirmInFlight = null;
@@ -4529,12 +4547,13 @@ async function loadTechs(fetchOpts, loadOpts) {
       '<input type="tel" id="dAssignPhone" inputmode="tel" autocomplete="tel" placeholder="Any technician phone" aria-label="Assign phone">'+
       '<button type="button" class="btn ghost sm" id="dAssignPhoneBtn">Assign phone</button></div>'+
       (jobIsAssigned(j) ? '<button type="button" class="btn ghost sm" id="dUnassign" style="margin-top:8px;min-height:44px">Remove assignment</button>' : '')+
+      (jobIsAssigned(j) && !jobNeedsConfirmation(j) ? '<button type="button" class="btn ghost sm" id="dReissueLink" style="margin-top:8px;min-height:44px">Send new job link</button>' : '')+
       (jobIsAssigned(j) && String(j.techNotifyStatus || '') === 'failed'
         ? '<div class="assign-current">Assigned — notification failed</div><button type="button" class="btn ghost sm" id="dRetryNotify" style="margin-top:8px;min-height:44px">Retry notification</button>'
         : (jobIsAssigned(j) && String(j.techNotifyStatus || '') === 'sent'
           ? '<div class="assign-current">Assigned — notification sent</div>'
           : ''))+
-      '<p class="hint">The technician gets one job text with a secure link. If the text fails, retry the notification without assigning the job again.</p>'+
+      '<p class="hint">The technician gets one job text with a secure link. If the text fails, retry the notification without assigning the job again. The link opens once and expires 48 hours after it is created; use Send new job link if it was used or expired.</p>'+
       '<div class="actions" style="margin:10px 0">';
     if (j.jobStatus === 'pending_review') html += '<button type="button" class="btn sm" id="dConfirm" style="min-height:44px">Confirm booking</button>';
     html += '<button type="button" class="btn ghost sm" id="dCancel" style="min-height:44px">Cancel job</button>';
@@ -4737,6 +4756,8 @@ async function loadTechs(fetchOpts, loadOpts) {
     if (dPhoneBtn) dPhoneBtn.onclick = () => onAssignPhone(j.id, ($('#dAssignPhone') || {}).value);
     const dRetry = $('#dRetryNotify');
     if (dRetry) dRetry.onclick = () => onRetryNotification(j.id);
+    const dReissue = $('#dReissueLink');
+    if (dReissue) dReissue.onclick = () => onReissueLink(j.id);
     const dUn = $('#dUnassign');
     if (dUn) dUn.onclick = () => {
       if (!confirm('Remove this job from the assigned technician? You can assign it to someone else after.')) return;

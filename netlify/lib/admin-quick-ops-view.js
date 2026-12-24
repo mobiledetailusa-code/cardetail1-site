@@ -233,6 +233,7 @@ function projectQuickOpsBooking(booking, shared = null) {
         assign: status === 'confirmed' && !done,
         confirmAssign: status === 'pending_review' && !appointmentLocked,
         unassign: status !== 'cancelled' && !done,
+        reissueLink: status === 'confirmed' && !done && assignmentFromBooking(booking).assigned,
         // Finish = Jobs Board complete + approve; it also requests the review.
         finish: status === 'confirmed'
           && !['completed_pending_payment', 'completed_paid', 'closed']
