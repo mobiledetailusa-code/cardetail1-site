@@ -395,6 +395,11 @@ exports.handler = async (event) => {
     if (!bookingId) return jsonCors(400, { ok: false, error: 'validation_error' });
     const booking = await getBooking(bookingId);
     if (!booking) return jsonCors(404, { ok: false, error: 'booking_not_found' });
+    const { incidentPaymentHold, incidentHoldRefusal } = require('../lib/incident-payment-hold');
+    if (incidentPaymentHold(booking)) {
+      const { statusCode, ...refusal } = incidentHoldRefusal();
+      return jsonCors(statusCode, refusal);
+    }
     if (!booking.payLink) {
       return jsonCors(200, {
         ok: false,
