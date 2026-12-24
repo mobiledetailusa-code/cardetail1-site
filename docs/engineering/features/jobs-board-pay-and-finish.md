@@ -13,3 +13,7 @@ State: implemented (draft PR #507, branch `fix/jobs-board-pay-and-finish`; not m
 | Failure handling | The payment commits before the close. If the close cannot run, the payment stands and the page says why the job is still open. Repeated or simultaneous requests record one settlement and one completion text |
 | Known limitations | A job already paid but still open has no one-tap finish: use Complete service, then Approve completion. "Future date" is judged in UTC, as in Quick Ops. A card payment needs a terminal reference |
 | Next steps | Owner: approve merge and deploy, only after F2 monitoring ends |
+
+## Incident hold (from #508)
+
+A job whose reported incident is waiting for review is never finished by "Cash/Card received and finish". The payment is recorded once on the ledger, `autoClose.reason` is `incident_review_pending`, the job stays in `completed_pending_admin_review`, and no completion text is sent. The Jobs Board says the incident must be reviewed first (approve the completion or reopen the job). If the close fails for any other reason after the payment, the toast points to the two-step path: Complete service, then Approve completion.

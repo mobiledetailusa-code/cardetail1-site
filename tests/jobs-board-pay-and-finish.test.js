@@ -122,10 +122,27 @@ describe('Jobs Board pay and finish', { skip }, () => {
     assert.equal(await completionTexts(id), 0);
   });
 
-  it('a job waiting for admin review finishes when the full payment is recorded', async () => {
+  it('a job waiting for admin review (no incident) finishes when the full payment is recorded', async () => {
     const id = await seed({ booking: { jobStatus: 'completed_pending_admin_review', techCompletedAt: new Date().toISOString() } });
     const result = await pay(id, { confirmServicePerformed: undefined });
     assert.equal(result.jobStatus, 'completed_paid', JSON.stringify(result.autoClose));
+  });
+
+  it('a reported incident keeps the job in review: payment recorded once, no completion text', async () => {
+    const id = await seed({ booking: {
+      jobStatus: 'completed_pending_admin_review', adminReviewRequired: true, serviceStatus: 'disputed',
+      techCompletedAt: new Date().toISOString(), completionSubmitted: true,
+      completionChecklist: { service_completed: false, work_documented: false, issue_reported: true },
+    } });
+    const result = await pay(id);
+    assert.equal(result.statusCode, 200, result.error);
+    assert.deepEqual(result.autoClose, { closed: false, reason: 'incident_review_pending' });
+    const stored = await read(id);
+    assert.equal(stored.jobStatus, 'completed_pending_admin_review');
+    assert.equal(stored.adminReviewRequired, true);
+    assert.equal(stored.paymentStatus, 'paid_cash');
+    assert.deepEqual((await settlements(id)).map((r) => r.amountCents), [74000]);
+    assert.equal(await completionTexts(id), 0);
   });
 
   it('keeps the job open for a future date or a pending extra, and says why', async () => {

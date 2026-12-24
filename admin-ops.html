@@ -3908,6 +3908,7 @@ async function loadTechs(fetchOpts, loadOpts) {
     if (reason === 'future_service') return 'the appointment is on a future date.';
     if (reason === 'pending_approval') return 'an extra or request is waiting for approval.';
     if (reason === 'cancelled') return 'the appointment is cancelled.';
+    if (reason === 'incident_review_pending') return 'a reported incident is waiting for review. Approve the completion or reopen the job.';
     return 'use Complete service, then Approve completion.';
   }
   async function jobAction(bookingId, action, extra) {
