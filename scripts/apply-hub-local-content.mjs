@@ -45,6 +45,8 @@ const SITE = 'https://cardetail1.com';
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const link = (href, text) => `<a href="${href}">${text}</a>`;
+// Commercial line, outside the FAQ so the FAQPage JSON-LD is unchanged.
+const COMMERCIAL = `Commercial vehicles: ${link('/trucks-detailing', 'semi-truck detailing')} for day cab and sleeper cab tractors at your yard or lot, and ${link('/fleet-services', 'fleet detailing')} for business vehicles.`;
 
 // Distances are quoted from Palisades Park (2020 Census ZCTA 07650 interior point,
 // the same origin the auto-confirm geography uses), with the travel estimator's
@@ -85,7 +87,7 @@ const HUBS = {
     eyebrow: 'Hudson County, NJ',
     h2: 'Detailing where Hudson County parks',
     intro: [
-      'Hudson County is the closest county to our Palisades Park base after Bergen. Many cars here park on the street, in a building garage or in a shared lot rather than a private driveway, so the useful question is where we can safely set up next to the car.',
+      'After Bergen, Hudson County is the closest county to Palisades Park, where our distance estimates start. Many cars here park on the street, in a building garage or in a shared lot rather than a private driveway, so the useful question is where we can safely set up next to the car.',
       'When you send the request, choose the spot type (street parking, garage or parking deck, apartment or condo lot) and add a note about building rules, clearance height or a loading zone. We bring water and power when the location allows safe staging; if a garage does not allow washing, an Interior Detail is usually the better fit there.',
     ],
     groups: [
@@ -184,7 +186,7 @@ const HUBS = {
       ['My town has no page. Do you still come?',
         'Yes. Every Bergen County town is in our area, including Cresskill, Closter, Demarest, Old Tappan, Wyckoff, Ramsey and Saddle River. The pages above cover the towns we are asked about most; packages and prices are the same everywhere in the county.'],
       ['How far is my Bergen County town from you?',
-        `We are based in Palisades Park. Fort Lee is ${range([town('', '07024')])} estimated road miles away, Hackensack ${range([town('', '07601')])}, Ridgewood ${range([town('', '07450')])} and Mahwah ${range([town('', '07430')])}. A standard job anywhere in the county has no mileage fee.`],
+        `We serve every Bergen County town, and our distance estimates start from Palisades Park. Fort Lee is ${range([town('', '07024')])} estimated road miles away, Hackensack ${range([town('', '07601')])}, Ridgewood ${range([town('', '07450')])} and Mahwah ${range([town('', '07430')])}. A standard job anywhere in the county has no mileage fee.`],
       ['How do I book mobile detailing in Bergen County?',
         `Enter the ZIP where the car will be parked at the top of this page, choose Interior Detail from $200 or Premium Full Detail from $250, and send the request. Nothing is charged when you send it. Hours: ${HOURS}.`],
     ],
@@ -211,6 +213,7 @@ function guideHtml(cfg) {
       `<section class="sp-section hub-local" id="hub-local" style="padding:8px 20px 8px">`,
       `  <div class="hub-local-body" style="max-width:900px;margin:0 auto 24px;color:var(--mu);font-size:15px;line-height:1.6">`,
       faqBlock.replace(`${esc(cfg.county)} questions`, esc(cfg.h2)),
+      `    <p style="margin:16px 0 0">${COMMERCIAL}</p>`,
       '  </div>', '</section>', END].join('\n');
   }
   const groups = cfg.groups.map((g) =>
@@ -227,6 +230,7 @@ function guideHtml(cfg) {
     groups,
     `    <p style="margin:16px 0 0">Packages and starting prices are the same as on the homepage: Interior Detail from $200 and Premium Full Detail from $250 for sedans. <a href="#zip-section">Enter the ZIP where the car will be parked</a> to see your total before you send the request. ${HOURS}.</p>`,
     `    <p style="margin:12px 0 0">Related: ${related}.</p>`,
+    `    <p style="margin:12px 0 0">${COMMERCIAL}</p>`,
     faqBlock,
     '  </div>', '</section>', END].join('\n');
 }
