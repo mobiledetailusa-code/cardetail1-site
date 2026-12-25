@@ -44,6 +44,8 @@ gh pr checks <PR> --repo mobiledetailusa-code/cardetail1-site --watch
 ## 3. Release (production)
 `stop_builds=true`, so production is released by a CLI build. This procedure was repeated successfully more than 15 times (Nov–Dec 2026).
 
+Risk class, required proof, observation, overlap and rollback triggers per release: [release-policy.md](release-policy.md) (PROPOSED).
+
 1. **Prepare.**
    - Merge with owner approval: `gh pr merge <PR> --squash --match-head-commit <sha>`.
    - Fetch, then create a fresh worktree on a **local branch** at the master commit (`git worktree add -b release/<sha8> …/worktrees/release-<sha8> origin/master`).
