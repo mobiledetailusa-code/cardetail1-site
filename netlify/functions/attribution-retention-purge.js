@@ -54,8 +54,17 @@ async function runWithOpsRetention(event, context) {
     opsOk = false;
     console.warn('[ops-event-log] purge failed', String(err && err.name || 'error'));
   }
+  // SMS owner reply: 180-day conversation retention (inert unless CD1_SMS_OWNER_REPLY
+  // or CD1_SMS_CONVERSATION_RETENTION_PURGE is true).
+  const sms = await require('../lib/sms-conversations').runConversationRetention({
+    env: (deps && deps.env) || process.env,
+    prisma: deps && deps.prisma,
+    now: deps && deps.now ? new Date(deps.now) : new Date(),
+    ignorePreview: !!(deps && deps.ignorePreview),
+  });
   const res = await runJob(event, context);
   if (!opsOk && res && res.statusCode < 400) return json(503, { ok: false, reason: 'ops_event_purge_failed' });
+  if (!sms.ok && res && res.statusCode < 400) return json(503, { ok: false, reason: 'sms_conversation_purge_failed' });
   return res;
 }
 

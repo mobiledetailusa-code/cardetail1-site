@@ -3,7 +3,7 @@
 ## Runtime
 - **Hosting:** Netlify site `cardetail1`, with static pages at the repo root plus `assets/`.
 - **Functions:** 88 Netlify Functions in `netlify/functions/`, with shared code in `netlify/lib/`. Some are v2, using `invocationMode: stream`.
-- **Scheduled** (`netlify.toml`): `twilio-outbox-worker` (every 2 min), `confirm-analytics-recovery` (every 15 min), `request-expiry-sweep` (every 15 min; also runs the CRM proposal sweep when the CRM gate is on), `attribution-retention-purge` (daily 09:17 UTC).
+- **Scheduled** (`netlify.toml`): `twilio-outbox-worker` (every 2 min), `confirm-analytics-recovery` (every 15 min), `request-expiry-sweep` (every 15 min; also runs the CRM proposal sweep when the CRM gate is on), `attribution-retention-purge` (daily 09:17 UTC; also runs the 90-day ops-event expiry and the 180-day SMS conversation retention, each behind its own flag).
 - **Storage:**
   - Netlify Blobs: site-wide stores. Every access goes through `netlify/lib/guarded-blobs.js`.
   - Postgres via Prisma: `netlify/lib/prisma.js`, `prisma/schema.prisma`, migrations in `prisma/migrations/`.
@@ -25,6 +25,7 @@
 | Customer identity | Postgres `CustomerAccount`, `CustomerProfile`, `CustomerAddress`, `CustomerConsent` | Never auto-merges. Phone verification only through the portal flows |
 | Money (payments, refunds, ledger) | Postgres `PaymentAttempt`, `RefundRequest`, `LedgerEntry` (append-only), `StripeEvent` | Read through `payment-authority-service.getFinancialProjection` (read-only) |
 | SMS sending | Postgres `SmsOutbox` (idempotency key), STOP list Blob `cd1-sms-suppression` | Consent gate: `sms-consent-service.assertCustomerSmsConsent` |
+| SMS conversations (owner replies, flag off) | Postgres `SmsConversation`, `SmsConversationMessage`, `SmsReplyLink`; delivery status stays in `SmsOutbox` | [sms-owner-reply](features/sms-owner-reply.md) |
 | E-mail / notice dedupe | Booking ledger plus Blob `cd1-notification-claims` | `booking-transactional-notifications.js` (Resend) |
 | Customer portal access | Blobs `cd1-appointment-access-tokens`, `cd1-customer-sessions` | `appointment-access-token.js` |
 | Leads, households, opportunities, CRM | Blobs `revenue-leads` (CRM keys `crm/…`), `revenue-households`, `revenue-opportunities` | CRM: see `features/crm.md` |

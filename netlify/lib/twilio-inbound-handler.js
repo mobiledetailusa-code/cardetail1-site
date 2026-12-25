@@ -98,6 +98,7 @@ async function notifyAdminInboundSms(params = {}, opts = {}) {
     templateData: {
       customerPhone: from,
       message: body,
+      ...(opts.replyUrl ? { opsUrl: opts.replyUrl } : {}),
     },
   }, { env, prisma: opts.prisma });
   return queued;
@@ -140,9 +141,79 @@ async function applyConsentCommand(params, type, opts) {
   return { statusCode: 200, twiml: emptyTwiml(), action: 'start' };
 }
 
+/**
+ * CD1_SMS_OWNER_REPLY: an opt-in event whose text is an ordinary answer
+ * ("Yes") from a number that is NOT opted out is a conversation reply, not a
+ * re-subscription. Explicit START/UNSTOP stay opt-in commands, and STOP is
+ * never reclassified. Returns { conversational } or a 503 result when the
+ * suppression store cannot be read (fail closed, as for STOP).
+ */
+async function classifyOptInEvent(params, type) {
+  if (type !== 'START') return { conversational: false };
+  const { CONVERSATIONAL_OPT_IN_WORDS } = require('./twilio-forwarding');
+  if (!CONVERSATIONAL_OPT_IN_WORDS.has(exactKeyword(params.Body))) return { conversational: false };
+  const { readPhoneSuppression } = require('./sms-suppression');
+  const suppression = await readPhoneSuppression(params.From);
+  if (!suppression.ok) return { unavailable: true };
+  return { conversational: !suppression.suppressed };
+}
+
+function replyOrigin(env = process.env) {
+  return `https://${inboundSiteHost(env)}`;
+}
+
+/**
+ * Store the text, mint its quick-reply link and decide whether the automatic
+ * reply may go (once per quiet period, never during an active conversation).
+ * Any failure falls back to today's behaviour: forward without a link and
+ * send the automatic reply.
+ */
+async function recordConversation(params, opts, env) {
+  const conversations = require('./sms-conversations');
+  const prisma = opts.prisma || require('./prisma').tryGetPrisma();
+  const now = opts.now ? new Date(opts.now) : new Date();
+  try {
+    const rec = await conversations.recordInbound(prisma, {
+      from: params.From,
+      body: params.Body,
+      messageSid: params.MessageSid || params.SmsSid,
+      now,
+    }, env);
+    if (!rec.ok) return { recorded: false, reason: rec.reason };
+    if (rec.duplicate) return { recorded: true, duplicate: true };
+    const link = await conversations.createReplyLink(prisma, {
+      conversationId: rec.conversationId, messageId: rec.messageId, now,
+    });
+    const autoReply = await conversations.claimAutoReply(prisma, rec.conversationId, now);
+    return {
+      recorded: true,
+      duplicate: false,
+      replyUrl: conversations.replyLinkUrl(replyOrigin(env), link.token),
+      autoReply,
+    };
+  } catch (err) {
+    console.warn('[twilio-inbound]', { action: 'conversation_unavailable', error: String(err?.code || err?.name || 'error').slice(0, 32) });
+    return { recorded: false, reason: 'conversation_unavailable' };
+  }
+}
+
 async function handleInboundSms(params = {}, opts = {}) {
   const env = opts.env || process.env;
-  const type = complianceKeyword(params);
+  const { ownerReplyEnabled } = require('./sms-conversations');
+  const ownerReply = ownerReplyEnabled(env);
+  let type = complianceKeyword(params);
+  let conversationalReply = false;
+  if (ownerReply && type === 'START') {
+    const optIn = await classifyOptInEvent(params, type);
+    if (optIn.unavailable) {
+      console.warn('[twilio-inbound] suppression_unavailable');
+      return { statusCode: 503, body: '', action: 'suppression_unavailable' };
+    }
+    if (optIn.conversational) {
+      type = '';
+      conversationalReply = true;
+    }
+  }
   if (type === 'STOP' || type === 'START') {
     return applyConsentCommand(params, type, opts);
   }
@@ -162,12 +233,20 @@ async function handleInboundSms(params = {}, opts = {}) {
     return { statusCode: 200, twiml: emptyTwiml(), action: 'suppressed' };
   }
 
-  const relay = inboundSmsTwiml(params, env);
+  const conversation = ownerReply ? await recordConversation(params, opts, env) : null;
+  if (conversation?.duplicate) {
+    // Twilio retried a delivery we already stored: never forward or reply twice.
+    return { statusCode: 200, twiml: emptyTwiml(), action: 'duplicate_inbound' };
+  }
+  const replyUrl = conversation?.replyUrl || '';
+  const sendAutoReply = !conversation?.recorded || conversation.autoReply !== false;
+
+  const relay = inboundSmsTwiml(params, env, { conversationalReply, replyUrl });
   const autoReply = buildInboundAutoReply(env);
   let adminNotify = null;
 
   if (!relay.forwarded) {
-    adminNotify = notifyAdminInboundSms(params, opts).catch((err) => {
+    adminNotify = notifyAdminInboundSms(params, { ...opts, replyUrl }).catch((err) => {
       console.info('[twilio-inbound]', {
         action: 'admin_notify_failed',
         error: String(err?.message || err).slice(0, 48),
@@ -179,15 +258,24 @@ async function handleInboundSms(params = {}, opts = {}) {
     }
   }
 
-  const twiml = relay.forwarded
-    ? combineForwardAndReply(relay.body, autoReply)
-    : twimlMessage(autoReply);
+  let twiml;
+  let action;
+  if (relay.forwarded) {
+    twiml = sendAutoReply ? combineForwardAndReply(relay.body, autoReply) : relay.body;
+    action = sendAutoReply ? 'forward_and_reply' : 'forward';
+  } else {
+    twiml = sendAutoReply ? twimlMessage(autoReply) : emptyTwiml();
+    action = sendAutoReply ? 'auto_reply' : 'recorded';
+  }
 
   return {
     statusCode: 200,
     twiml,
-    action: relay.forwarded ? 'forward_and_reply' : 'auto_reply',
+    action,
     forwarded: !!relay.forwarded,
+    autoReply: sendAutoReply,
+    conversationRecorded: !!conversation?.recorded,
+    conversationalReply,
     adminNotify,
   };
 }

@@ -12,6 +12,9 @@ const {
 const BRAND = CUSTOMER_SMS_BRAND;
 const TEMPLATE_VERSION = 'sms-v6-2026-09-16';
 const COMPLIANCE = 'Reply STOP or HELP';
+// Owner reply text limit before the brand prefix and compliance suffix. The
+// rendered body (at most 3 segments) is checked by netlify/lib/sms-conversations.js.
+const OWNER_REPLY_MAX_CHARS = 430;
 
 const TEMPLATE_KEYS = Object.freeze({
   // CUSTOMER_BOOKING_SMS_WITH_ACCESS — only when verified phone authorizes /a?t=
@@ -35,6 +38,10 @@ const TEMPLATE_KEYS = Object.freeze({
   TECH_ARRIVED: 'booking.technician_arrived',
   EXTRA_APPROVAL: 'booking.extra_approval',
   OWNER_FOLLOWUP: 'booking.owner_followup',
+  // Free-text owner reply in a conversation (CD1_SMS_OWNER_REPLY). Customer
+  // brand prefix and STOP/HELP suffix like every customer template; the
+  // 3-segment cap is enforced by netlify/lib/sms-conversations.js.
+  OWNER_REPLY: 'conversation.owner_reply',
   // CUSTOMER_BOOKING_SMS_SAFE_CONFIRMATION — consent true, phone mismatch: no private link
   SAFE_CONFIRMATION: 'booking.safe_confirmation',
   // CRM assisted booking: a proposal the customer reviews and accepts. Sent
@@ -447,6 +454,12 @@ function renderSmsTemplate(templateKey, data = {}) {
         + (url ? ` Review: ${url}` : '');
       break;
     }
+    case TEMPLATE_KEYS.OWNER_REPLY: {
+      const message = text(data.message, OWNER_REPLY_MAX_CHARS);
+      if (!message) return { ok: false, error: 'sms_message_required' };
+      body = `${smsPrefix(templateKey)} ${message}`;
+      break;
+    }
     case TEMPLATE_KEYS.OWNER_FOLLOWUP:
       body = `${smsPrefix(templateKey)} We will follow up on your appointment shortly.`;
       break;
@@ -756,6 +769,7 @@ module.exports = {
   BRAND,
   TEMPLATE_VERSION,
   COMPLIANCE,
+  OWNER_REPLY_MAX_CHARS,
   TEMPLATE_KEYS,
   ADMIN_TEMPLATE_KEYS,
   smsBrandForTemplate,

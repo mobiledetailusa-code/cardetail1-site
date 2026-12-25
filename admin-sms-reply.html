@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Reply · Cardetail1 Admin</title>
+<style>
+  :root{--bg:#f6f7f8;--card:#fff;--ink:#111;--mu:#5b656c;--line:#e3e6e8;--brand:#00a86b;--bad:#b3261e;--warn:#8a4b00}
+  *{box-sizing:border-box;min-width:0}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;flex-direction:column}
+  header{background:var(--card);border-bottom:1px solid var(--line);padding:10px 14px}
+  header .t{font-weight:800;font-size:18px}
+  header .s{font-size:14px;color:var(--mu)}
+  .banner{margin:10px 12px 0;padding:10px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:14px}
+  .banner.ok{color:#00593a}
+  .banner.bad{color:var(--bad)}
+  .meta-row{display:flex;flex-wrap:wrap;gap:6px 14px;margin:8px 12px 0;font-size:13px;color:var(--mu)}
+  main{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+  .b{max-width:85%;padding:8px 12px;border-radius:18px;line-height:1.35;word-wrap:break-word;overflow-wrap:anywhere}
+  .b.in{background:#e6e8eb;align-self:flex-start;border-bottom-left-radius:6px}
+  .b.out{background:var(--brand);color:#fff;align-self:flex-end;border-bottom-right-radius:6px}
+  .b .m{display:block;font-size:12px;opacity:.8;margin-top:3px}
+  .b.out.failed{background:#fbe4e2;color:var(--bad)}
+  form{background:var(--card);border-top:1px solid var(--line);padding:10px 12px calc(12px + env(safe-area-inset-bottom,0px))}
+  label{font-size:13px;color:var(--mu)}
+  textarea{width:100%;font:16px/1.35 inherit;font-family:inherit;border:1px solid #c8cfd3;border-radius:12px;padding:9px 11px;resize:none;height:96px;margin-top:4px;background:#fff;color:var(--ink)}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px}
+  #meter{font-size:13px;color:var(--mu)}
+  #meter.over{color:var(--bad);font-weight:700}
+  button{min-height:44px;padding:0 20px;border-radius:22px;border:0;background:var(--brand);color:#fff;font:700 16px inherit;font-family:inherit;cursor:pointer}
+  button[disabled]{background:#9fb3a9;cursor:not-allowed}
+  textarea:focus-visible,button:focus-visible{outline:3px solid #ff8fab;outline-offset:2px}
+  .empty{color:var(--mu);text-align:center;margin-top:30px}
+  #err{color:var(--bad);font-size:14px;margin-top:6px;min-height:1em}
+</style>
+</head>
+<body>
+<header>
+  <div class="t" id="title">Conversation</div>
+  <div class="s" id="sub">Loading…</div>
+</header>
+<div class="banner" id="elig" hidden></div>
+<div class="meta-row" id="usage"></div>
+<main id="thread" aria-live="polite"><p class="empty">Loading…</p></main>
+<form id="form" autocomplete="off">
+  <label for="text">Reply from the Cardetail1 business number</label>
+  <textarea id="text" maxlength="430" placeholder="Type a reply…" disabled></textarea>
+  <div class="row"><span id="meter">0 segments</span><button id="send" type="submit" disabled>Send</button></div>
+  <div id="err" role="alert"></div>
+</form>
+
+<script src="/netlify/lib/admin-session-client.js"></script>
+<script>
+(function () {
+  'use strict';
+  var API = '/.netlify/functions/admin-sms-conversations';
+  var TOKEN_STORE = 'cd1_sms_reply_token';
+  var STATUS = { received: 'Received', not_queued: 'Not queued', accepted: 'Queued', sent: 'Sent', delivered: 'Delivered', failed: 'Failed', unknown: 'Status unknown' };
+  var ERRORS = {
+    sms_suppressed: 'This customer replied STOP. Only they can opt back in.',
+    no_recent_conversation: 'No text from this customer in the last 72 hours and no booking SMS consent for this number.',
+    protected_recipient: 'This number belongs to the business. Replies are not allowed.',
+    suppression_unavailable: 'Opt-out status could not be checked. Nothing was sent. Try again shortly.',
+    conversation_daily_limit: 'Limit reached: 10 replies to this conversation in 24 hours.',
+    daily_reply_limit: 'Limit reached: 40 manual replies in 24 hours.',
+    reply_too_many_segments: 'Too long: the limit is 3 SMS segments.',
+    reply_too_long: 'Too long.',
+    reply_empty: 'Type a reply first.',
+    recipient_mismatch: 'The conversation changed. Reload before sending.',
+    link_expired: 'This reply link expired (72 hours). Open a newer forwarded text.',
+    link_invalid: 'This reply link is not valid.',
+    not_enabled: 'Quick reply is not enabled.',
+    client_request_conflict: 'This reply was already sent with different text. Reload.',
+    unauthorized: 'Your admin session ended. Sign in again.'
+  };
+  var state = { conversationId: '', last4: '', eligible: false, requestId: '', busy: false, poll: 0, pollUntil: 0 };
+
+  function el(id) { return document.getElementById(id); }
+  function money(micros) { return '$' + (Number(micros || 0) / 1e6).toFixed(3); }
+  function newRequestId() {
+    var a = new Uint8Array(16); crypto.getRandomValues(a);
+    return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+  function headers() {
+    var h = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    try { var t = CD1AdminSession.getToken(); if (t) h['x-admin-key'] = t; } catch (_) {}
+    return h;
+  }
+  async function call(method, query, payload) {
+    var res;
+    try {
+      res = await fetch(API + (query || ''), { method: method, credentials: 'same-origin', headers: headers(), body: payload ? JSON.stringify(payload) : undefined });
+    } catch (_) { return { status: 0, data: { ok: false, error: 'network' } }; }
+    var data = {}; try { data = await res.json(); } catch (_) {}
+    return { status: res.status, data: data };
+  }
+  function goLogin(token) {
+    try { sessionStorage.setItem('cd1_admin_return', '/admin-sms-reply.html#' + token); } catch (_) {}
+    location.replace('/admin');
+  }
+  function text(node, value) { node.textContent = value == null ? '' : String(value); }
+
+  function render(data) {
+    var c = data.conversation || {};
+    var b = data.relatedBooking;
+    state.last4 = c.recipientLast4 || '';
+    state.eligible = !!(data.eligibility && data.eligibility.eligible);
+    text(el('title'), (b && b.customerLabel ? b.customerLabel + ' · ' : '') + (c.recipient || ''));
+    text(el('sub'), b
+      ? ['Booking ' + b.bookingId, b.service, b.date, b.status].filter(Boolean).join(' · ') + (b.otherBookings ? ' (+' + b.otherBookings + ' more)' : '')
+      : 'No related booking found');
+    var e = el('elig'); e.hidden = false;
+    e.className = 'banner ' + (state.eligible ? 'ok' : 'bad');
+    var reason = data.eligibility ? data.eligibility.reason : '';
+    text(e, state.eligible
+      ? (reason === 'booking_consent' ? 'Can reply: booking SMS consent on file.' : 'Can reply: customer texted in the last 72 hours.')
+      : (ERRORS[reason] || 'Replies are blocked.'));
+    var u = data.usage || {};
+    var conv = u.conversation || {}; var day = u.daily || {};
+    el('usage').innerHTML = '';
+    [conv.used + '/' + conv.limit + ' replies here (24 h)', day.used + '/' + day.limit + ' replies today (24 h)', 'Cost is an estimate']
+      .forEach(function (s) { var span = document.createElement('span'); text(span, s); el('usage').appendChild(span); });
+
+    var t = el('thread'); t.innerHTML = '';
+    var pending = false;
+    (data.messages || []).forEach(function (m) {
+      var d = document.createElement('div');
+      d.className = 'b ' + (m.direction === 'outbound' ? 'out' : 'in') + (m.status === 'failed' ? ' failed' : '');
+      text(d, m.body || '(deleted after retention)');
+      var meta = document.createElement('span'); meta.className = 'm';
+      var when = new Date(m.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      var bits = [when, (STATUS[m.status] || m.status) + (m.errorCode ? ' (' + m.errorCode + ')' : ''), m.segments + ' seg', '≈ ' + money(m.estimatedCostMicros)];
+      text(meta, bits.join(' · '));
+      d.appendChild(meta); t.appendChild(d);
+      if (m.direction === 'outbound' && (m.status === 'accepted' || m.status === 'sent' || m.status === 'not_queued')) pending = true;
+    });
+    if (!(data.messages || []).length) { var p = document.createElement('p'); p.className = 'empty'; text(p, 'No messages yet.'); t.appendChild(p); }
+    t.scrollTop = t.scrollHeight;
+    el('text').disabled = !state.eligible;
+    updateSend();
+    schedulePoll(pending);
+  }
+
+  async function load() {
+    var r = await call('GET', '?view=thread&conversationId=' + encodeURIComponent(state.conversationId));
+    if (r.status === 401) return goLogin(sessionStorage.getItem(TOKEN_STORE) || '');
+    if (!r.data.ok) { text(el('sub'), ERRORS[r.data.error] || 'Could not load the conversation.'); return; }
+    render(r.data);
+  }
+
+  function schedulePoll(pending) {
+    clearTimeout(state.poll);
+    if (pending && Date.now() < state.pollUntil) state.poll = setTimeout(load, 4000);
+  }
+
+  var measureTimer = 0, lastMeasure = { valid: false, segments: 0 };
+  function updateSend() {
+    el('send').disabled = state.busy || !state.eligible || !lastMeasure.valid;
+  }
+  function measureSoon() {
+    clearTimeout(measureTimer);
+    var value = el('text').value;
+    if (!value.trim()) { lastMeasure = { valid: false, segments: 0 }; text(el('meter'), '0 segments'); el('meter').className = ''; updateSend(); return; }
+    measureTimer = setTimeout(async function () {
+      var r = await call('POST', '', { action: 'measure', text: value });
+      if (value !== el('text').value) return;
+      var d = r.data || {};
+      lastMeasure = { valid: !!d.valid, segments: d.segments || 0 };
+      text(el('meter'), (d.characters || 0) + ' chars · ' + (d.segments || 0) + '/' + (d.maxSegments || 3) + ' segments · ≈ ' + money(d.estimatedCostMicros) + (d.encoding === 'UCS-2' ? ' · special characters' : ''));
+      el('meter').className = d.valid ? '' : 'over';
+      updateSend();
+    }, 250);
+  }
+  el('text').addEventListener('input', function () { text(el('err'), ''); measureSoon(); });
+
+  el('form').addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    if (state.busy || !state.eligible || !lastMeasure.valid) return;
+    state.busy = true; updateSend(); text(el('err'), '');
+    if (!state.requestId) state.requestId = newRequestId();
+    var r = await call('POST', '', {
+      action: 'reply',
+      conversationId: state.conversationId,
+      text: el('text').value,
+      clientRequestId: state.requestId,
+      expectedRecipientLast4: state.last4
+    });
+    state.busy = false;
+    if (r.status === 401) return goLogin(sessionStorage.getItem(TOKEN_STORE) || '');
+    if (r.data && r.data.ok) {
+      el('text').value = ''; state.requestId = ''; lastMeasure = { valid: false, segments: 0 }; text(el('meter'), '0 segments');
+      state.pollUntil = Date.now() + 3 * 60 * 1000;
+    } else {
+      // Network or retryable failure: keep the same request id so a retry can never send twice.
+      var code = r.data && r.data.error;
+      if (r.status && r.status !== 503 && r.status !== 0) state.requestId = '';
+      text(el('err'), ERRORS[code] || (r.status === 0 ? 'Network error. Tap Send again; it will not send twice.' : 'Not sent (' + (code || r.status) + ').'));
+    }
+    updateSend();
+    load();
+  });
+
+  async function boot() {
+    var token = (location.hash || '').replace(/^#/, '');
+    if (token) {
+      try { sessionStorage.setItem(TOKEN_STORE, token); } catch (_) {}
+      history.replaceState(null, '', location.pathname);
+    } else {
+      try { token = sessionStorage.getItem(TOKEN_STORE) || ''; } catch (_) {}
+    }
+    if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) { text(el('sub'), 'Open this page from a forwarded text.'); return; }
+    var r = await call('POST', '', { action: 'resolve', token: token });
+    if (r.status === 401) return goLogin(token);
+    if (!r.data.ok) { text(el('sub'), ERRORS[r.data.error] || 'This link cannot be opened.'); el('thread').innerHTML = ''; return; }
+    state.conversationId = r.data.conversationId;
+    load();
+  }
+  boot();
+})();
+</script>
+</body>
+</html>
