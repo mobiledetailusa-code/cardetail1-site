@@ -1,6 +1,14 @@
 # Release risk and observation policy
 
-**Status: PROPOSED (2026-12-25), not approved by the owner.** Until it is approved, the existing per-release monitors stay as decided. The procedure for building, deploying and rolling back is still `runbooks.md` §3–§4; this file only decides **how much proof a release needs and what may overlap**.
+**Status: APPROVED by the owner 2026-12-25 (#510).** The procedure for building, deploying and rolling back is still `runbooks.md` §3–§4; this file decides **how much proof a release needs and what may overlap**.
+
+## 0. Principles (owner, 2026-12-25)
+1. Observation length is proportional to the change's risk.
+2. The end of a period, on its own, never proves that a change works.
+3. Every release has objective acceptance criteria, evidence and a rollback.
+4. Independent changes may advance in parallel only if they do not impair the observation of earlier ones.
+5. Financial, identity, security and persistence changes need specific validation of that path.
+6. No approval or safety condition established earlier is removed automatically by this policy. Existing monitors, gates and prerequisites (e.g. the `6b2d0171` monitor until 2026-12-26 11:47Z, the `e58a604d` deploy gate, F4 prerequisites, F7 R1a–d, the Prisma downgrade gate, flags and consent gates) stay until the owner explicitly changes them.
 
 ## 1. Why there are no default 24/48/72 h windows
 - A fixed window measures time, not exposure. At current volume a window can close without the changed path running once. Example: the `6b2d0171` monitor (#508 + #507) logged 14 clean runs with 0 completions, 0 settlements and 0 held jobs.
@@ -39,7 +47,9 @@ The class is the **worst** dimension:
    | Backups | 03:00 ET (Windows), 05:30 ET (cloud) |
    | Dispatch day | 08–17 ET |
 
-**Cap.** If the event criterion is not met by the cap (**7 days T3, 14 days T4**), active observation closes as **"not exercised"** and the critical invariant becomes a permanent daily check (e.g. duplicate settlement / duplicate SMS query) instead of extending the freeze.
+**Cap.** If the event criterion is not met by the cap (**7 days T3, 14 days T4**), active observation closes as **"not exercised"** and the critical invariant becomes a permanent daily check (e.g. duplicate settlement / duplicate SMS query) instead of extending the freeze. "Not exercised" is **not** acceptance (principle 2): the path stays unproven, its first real run is reviewed against the release's criteria, and its rollback stays documented until then.
+
+**Specific validation (principle 5).** Any change with Fin, Sec or Data rated M/H needs tests of that exact path (Postgres for money and locks, synthetic tokens for identity, migration + isolated restore for persistence) before merge, plus its own event criterion after deploy.
 
 **Permanent signals** are always on and are not part of any window: Healthchecks/heartbeats (F10), uptime check, backup `SUMMARY COMPLETE`.
 
@@ -121,7 +131,7 @@ T3/T4 never overlap another T3/T4 on the same surface (money, SMS outbox, tokens
 ### Forward 5668→3986 (external config)
 - **Test:** a call to 5668 rings 3986 and SMS on 5668 still works. **Observation:** immediate. **Rollback:** remove the forward. Independent of everything else.
 
-## 7. Suggested order (proposal)
+## 7. Suggested order (each merge, deploy or activation still needs its own owner authorization)
 1. After 2026-12-26 11:47Z: close the `6b2d0171` monitor (expected "not exercised" for completion/payment); the duplicate query becomes a permanent daily check.
 2. Deploy `e58a604d` with event-based observation.
 3. #503 right after, or in the same train.
