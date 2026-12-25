@@ -15,10 +15,13 @@ const REVENUE_STORES = Object.freeze({
   welcomeLeads: 'revenue-welcome-leads',
   aiIndex: 'revenue-ai-index',
   inquiries: 'revenue-inquiries',
+  // MRI Phase 2: derived daily summaries, rebuildable from revenue-events.
+  aggregates: 'revenue-aggregates',
 });
 
 const RETENTION_DAYS = {
   events: 400,
+  aggregates: 92, // derived; see revops-daily-aggregates AGG_RETENTION_DAYS
   households: 730,
   leads: 730,
   opportunities: 730,
@@ -110,6 +113,10 @@ async function blobSetJson(store, key, value) {
  * The client maps this to `If-None-Match: *`; an existing key returns
  * `{ modified: false }` instead of being overwritten.
  */
+async function blobDeleteKey(store, key) {
+  return store.delete(key);
+}
+
 async function blobCreateJson(store, key, value) {
   const result = await store.set(key, JSON.stringify(value), { onlyIfNew: true });
   return {
@@ -177,6 +184,7 @@ module.exports = {
   blobGetJsonStrict,
   blobSetJson,
   blobCreateJson,
+  blobDeleteKey,
   blobListKeys,
   retentionExpiresAt,
   generateOpaqueId,

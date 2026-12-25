@@ -407,34 +407,152 @@ function isServerConfirmation(ev) {
 }
 
 function countEventsByName(events) {
-  const counts = {};
-  for (const ev of events) {
+  return reduceEvents(events).eventCounts;
+}
+
+/** Pseudonymous, fixed-length session key. Raw session ids never leave the reducer. */
+function sessionKey(id) {
+  return crypto.createHash('sha256').update(String(id)).digest('hex').slice(0, 16);
+}
+
+function emptyReduced() {
+  return {
+    eventCounts: {},
+    sources: {},
+    channels: {},
+    categories: {},
+    pages: {},
+    approvedCents: 0,
+    approvedMissing: 0,
+    sessions: new Set(),
+    v2: {
+      stages: Object.fromEntries(CORRECTED_BOOKING_STAGES.map((s) => [s.key, new Set()])),
+      vehicleSelections: 0,
+      contactSubmissions: 0,
+      validationFailures: 0,
+      vehicleSessions: new Set(),
+      contactSessions: new Set(),
+      submittedSessions: new Set(),
+    },
+  };
+}
+
+const inc = (map, k, n = 1) => { map[k] = (map[k] || 0) + n; };
+
+/**
+ * One pass over normalized, non-QA events. Everything the funnel view shows is
+ * derived from this structure, so the raw path and the daily-aggregate path
+ * cannot drift: counts are additive and unique sessions are sets (union).
+ */
+function reduceEvents(events, acc = emptyReduced()) {
+  for (const ev of events || []) {
+    if (!ev || !ev.event) continue;
+    const p = ev.properties && typeof ev.properties === 'object' ? ev.properties : {};
     // Rows stored before the server marker, including any anonymous POST,
     // stay in the store. They are counted separately and are not confirmations.
-    if (ev.event === 'booking_confirmed' && !isServerConfirmation(ev)) {
-      counts.booking_confirmed_unverified = (counts.booking_confirmed_unverified || 0) + 1;
-      continue;
+    if (ev.event === 'booking_confirmed' && !isServerConfirmation(ev)) inc(acc.eventCounts, 'booking_confirmed_unverified');
+    else inc(acc.eventCounts, ev.event);
+
+    inc(acc.sources, p.source || p.utm_source || 'direct');
+    inc(acc.channels, p.traffic_type || channelFromLegacy(p));
+    inc(acc.categories, p.category || p.vehicle_category || 'unknown');
+    inc(acc.pages, p.page_type || p.page || 'unknown');
+
+    if (isServerConfirmation(ev)) {
+      // Approved amount captured on server confirmation; not cash received.
+      const value = p.estimated_value;
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) acc.approvedCents += Math.round(value * 100);
+      else acc.approvedMissing += 1;
     }
-    counts[ev.event] = (counts[ev.event] || 0) + 1;
+
+    const anon = String(p.anonymous_session_id || '').trim();
+    if (anon) acc.sessions.add(sessionKey(anon));
+
+    if (p.event_definition_version !== BOOKING_EVENT_DEFINITION_VERSION) continue;
+    const raw = String(p.booking_session_id || p.anonymous_session_id || '').trim();
+    if (!raw) continue;
+    const session = sessionKey(raw);
+    const v2 = acc.v2;
+    if (ev.event === 'booking_stage_viewed' && v2.stages[p.booking_stage]) {
+      v2.stages[p.booking_stage].add(session);
+    } else if (ev.event === 'booking_vehicle_selected') {
+      v2.vehicleSelections += 1;
+      v2.vehicleSessions.add(session);
+    } else if (ev.event === 'booking_contact_submitted') {
+      v2.contactSubmissions += 1;
+      v2.contactSessions.add(session);
+    } else if (ev.event === 'booking_validation_failed') {
+      v2.validationFailures += 1;
+    } else if (ev.event === 'booking_submitted') {
+      v2.submittedSessions.add(session);
+    }
   }
-  return counts;
+  return acc;
+}
+
+function mergeReduced(acc, other) {
+  if (!other) return acc;
+  for (const field of ['eventCounts', 'sources', 'channels', 'categories', 'pages']) {
+    for (const [k, n] of Object.entries(other[field] || {})) inc(acc[field], k, n);
+  }
+  acc.approvedCents += other.approvedCents || 0;
+  acc.approvedMissing += other.approvedMissing || 0;
+  for (const s of other.sessions || []) acc.sessions.add(s);
+  const a = acc.v2;
+  const b = other.v2 || {};
+  for (const stage of Object.keys(a.stages)) for (const s of (b.stages && b.stages[stage]) || []) a.stages[stage].add(s);
+  a.vehicleSelections += b.vehicleSelections || 0;
+  a.contactSubmissions += b.contactSubmissions || 0;
+  a.validationFailures += b.validationFailures || 0;
+  for (const f of ['vehicleSessions', 'contactSessions', 'submittedSessions']) for (const s of b[f] || []) a[f].add(s);
+  return acc;
+}
+
+/** JSON form (sets → sorted arrays). Deterministic: same events → byte-identical output. */
+function serializeReduced(r) {
+  const sortMap = (m) => Object.fromEntries(Object.entries(m).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+  const arr = (s) => [...s].sort();
+  return {
+    eventCounts: sortMap(r.eventCounts),
+    sources: sortMap(r.sources),
+    channels: sortMap(r.channels),
+    categories: sortMap(r.categories),
+    pages: sortMap(r.pages),
+    approvedCents: r.approvedCents,
+    approvedMissing: r.approvedMissing,
+    sessions: arr(r.sessions),
+    v2: {
+      stages: Object.fromEntries(Object.entries(r.v2.stages).map(([k, s]) => [k, arr(s)])),
+      vehicleSelections: r.v2.vehicleSelections,
+      contactSubmissions: r.v2.contactSubmissions,
+      validationFailures: r.v2.validationFailures,
+      vehicleSessions: arr(r.v2.vehicleSessions),
+      contactSessions: arr(r.v2.contactSessions),
+      submittedSessions: arr(r.v2.submittedSessions),
+    },
+  };
+}
+
+function correctedFromReduced(v2) {
+  const stageReaches = Object.fromEntries(CORRECTED_BOOKING_STAGES.map((stage) => [stage.key, v2.stages[stage.key].size]));
+  return {
+    version: BOOKING_EVENT_DEFINITION_VERSION,
+    stageReaches,
+    // Stage reach is unique per booking session. Action totals intentionally
+    // retain legitimate reselections and corrected contact retries.
+    vehicleSelections: v2.vehicleSelections,
+    vehicleSelectionSessions: v2.vehicleSessions.size,
+    contactSubmissions: v2.contactSubmissions,
+    contactSubmissionSessions: v2.contactSessions.size,
+    validationFailures: v2.validationFailures,
+    bookingSubmissions: v2.submittedSessions.size,
+    steps: CORRECTED_BOOKING_STAGES.map((stage) => ({ step: stage.key, label: stage.label, count: stageReaches[stage.key] })),
+  };
 }
 
 function approvedRevenueAtConfirmation(events) {
-  // Sum of approved amounts captured on server confirmation events.
-  // This is not cash received, and public estimated_value is not included.
-  let cents = 0;
-  let missingAmount = 0;
-  for (const ev of events) {
-    if (!isServerConfirmation(ev)) continue;
-    const value = ev.properties.estimated_value;
-    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-      cents += Math.round(value * 100);
-    } else {
-      missingAmount += 1;
-    }
-  }
-  return { amount: cents / 100, missingAmount };
+  const r = reduceEvents(events);
+  return { amount: r.approvedCents / 100, missingAmount: r.approvedMissing };
 }
 
 function buildFunnel(eventCounts) {
@@ -446,56 +564,7 @@ function buildFunnel(eventCounts) {
 }
 
 function buildCorrectedBookingFunnel(events = []) {
-  const stageSessions = new Map(CORRECTED_BOOKING_STAGES.map((stage) => [stage.key, new Set()]));
-  const actionSessions = {
-    vehicleSelected: new Set(),
-    contactSubmitted: new Set(),
-    bookingSubmitted: new Set(),
-  };
-  let vehicleSelections = 0;
-  let contactSubmissions = 0;
-  let validationFailures = 0;
-
-  for (const ev of events) {
-    const p = ev && ev.properties && typeof ev.properties === 'object' ? ev.properties : {};
-    if (p.event_definition_version !== BOOKING_EVENT_DEFINITION_VERSION) continue;
-    const session = String(p.booking_session_id || p.anonymous_session_id || '').trim();
-    if (!session) continue;
-    if (ev.event === 'booking_stage_viewed' && stageSessions.has(p.booking_stage)) {
-      stageSessions.get(p.booking_stage).add(session);
-    } else if (ev.event === 'booking_vehicle_selected') {
-      vehicleSelections += 1;
-      actionSessions.vehicleSelected.add(session);
-    } else if (ev.event === 'booking_contact_submitted') {
-      contactSubmissions += 1;
-      actionSessions.contactSubmitted.add(session);
-    } else if (ev.event === 'booking_validation_failed') {
-      validationFailures += 1;
-    } else if (ev.event === 'booking_submitted') {
-      actionSessions.bookingSubmitted.add(session);
-    }
-  }
-
-  const stageReaches = Object.fromEntries(
-    CORRECTED_BOOKING_STAGES.map((stage) => [stage.key, stageSessions.get(stage.key).size])
-  );
-  return {
-    version: BOOKING_EVENT_DEFINITION_VERSION,
-    stageReaches,
-    // Stage reach is unique per booking session. Action totals intentionally
-    // retain legitimate reselections and corrected contact retries.
-    vehicleSelections,
-    vehicleSelectionSessions: actionSessions.vehicleSelected.size,
-    contactSubmissions,
-    contactSubmissionSessions: actionSessions.contactSubmitted.size,
-    validationFailures,
-    bookingSubmissions: actionSessions.bookingSubmitted.size,
-    steps: CORRECTED_BOOKING_STAGES.map((stage) => ({
-      step: stage.key,
-      label: stage.label,
-      count: stageReaches[stage.key],
-    })),
-  };
+  return correctedFromReduced(reduceEvents(events).v2);
 }
 
 function channelFromLegacy(p) {
@@ -506,46 +575,32 @@ function channelFromLegacy(p) {
   return 'direct';
 }
 
-function buildBreakdowns(events) {
-  const sources = {};
-  const channels = {};
-  const categories = {};
-  const pages = {};
-
-  for (const ev of events) {
-    const p = ev.properties || {};
-    const src = p.source || p.utm_source || 'direct';
-    sources[src] = (sources[src] || 0) + 1;
-    const channel = p.traffic_type || channelFromLegacy(p);
-    channels[channel] = (channels[channel] || 0) + 1;
-    const cat = p.category || p.vehicle_category || 'unknown';
-    categories[cat] = (categories[cat] || 0) + 1;
-    const page = p.page_type || p.page || 'unknown';
-    pages[page] = (pages[page] || 0) + 1;
-  }
-
+function breakdownsFromReduced(r, { tieBreakByName = false } = {}) {
   const toSorted = (map) => Object.entries(map)
     .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count)
+    // Raw path keeps first-seen order for ties (unchanged); merged aggregates
+    // have no first-seen order, so ties are ordered by name there.
+    .sort((a, b) => b.count - a.count || (tieBreakByName ? (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) : 0))
     .slice(0, 25);
-
-  return {
-    sources: toSorted(sources),
-    channels: toSorted(channels),
-    categories: toSorted(categories),
-    pages: toSorted(pages),
-  };
+  return { sources: toSorted(r.sources), channels: toSorted(r.channels), categories: toSorted(r.categories), pages: toSorted(r.pages) };
 }
 
-function buildSummary(eventCounts, opportunities, events = []) {
+function buildBreakdowns(events) {
+  return breakdownsFromReduced(reduceEvents(events));
+}
+
+function buildSummaryFromReduced(r, opportunities = []) {
+  const eventCounts = r.eventCounts;
   const pipelineValue = opportunities.reduce((s, o) => s + (Number(o.estimatedValue) || 0), 0);
   const ticketCount = opportunities.filter((o) => o.estimatedValue > 0).length;
   const avgTicket = ticketCount ? Math.round((pipelineValue / ticketCount) * 100) / 100 : 0;
-  const approved = approvedRevenueAtConfirmation(events);
-  const corrected = buildCorrectedBookingFunnel(events);
+  const corrected = correctedFromReduced(r.v2);
 
   return {
     sessions: eventCounts.session_started || eventCounts.page_view || 0,
+    // Distinct anonymous sessions across the whole range (a session seen on
+    // two days counts once).
+    uniqueSessions: r.sessions.size,
     servicePageViews: eventCounts.service_page_view || eventCounts.page_view || 0,
     packageSelections: (eventCounts.package_selected || 0) + (eventCounts.package_viewed || 0),
     bookingStarts: eventCounts.booking_started || 0,
@@ -569,8 +624,8 @@ function buildSummary(eventCounts, opportunities, events = []) {
     },
     garagePlanRequests: (eventCounts.garage_plan_completed || 0) + (eventCounts.garage_plan_started || 0),
     confirmedBookings: eventCounts.booking_confirmed || 0,
-    approvedRevenueAtConfirmation: approved.amount,
-    approvedRevenueMissingAmount: approved.missingAmount,
+    approvedRevenueAtConfirmation: r.approvedCents / 100,
+    approvedRevenueMissingAmount: r.approvedMissing,
     completedServices: eventCounts.service_completed || 0,
     estimatedPipelineValue: pipelineValue,
     averageEstimatedTicket: avgTicket,
@@ -580,6 +635,12 @@ function buildSummary(eventCounts, opportunities, events = []) {
     lostReasons: LOST_REASONS,
     eventCounts,
   };
+}
+
+function buildSummary(eventCounts, opportunities, events = []) {
+  const r = reduceEvents(events);
+  r.eventCounts = eventCounts;
+  return buildSummaryFromReduced(r, opportunities);
 }
 
 function buildPriorityQueue(opportunities) {
@@ -642,11 +703,13 @@ async function loadOpportunitiesSafe(query) {
 }
 
 function funnelPayload(range, eventResult) {
-  const events = eventResult.events;
-  const eventCounts = countEventsByName(events);
-  const summary = buildSummary(eventCounts, [], events);
+  // eventResult carries either raw events or an already-reduced structure
+  // (daily aggregates); both go through the same builders.
+  const reduced = eventResult.reduced || reduceEvents(eventResult.events);
+  const eventCounts = reduced.eventCounts;
+  const summary = buildSummaryFromReduced(reduced, []);
   for (const k of OPPORTUNITY_SUMMARY_FIELDS) delete summary[k];
-  const breakdowns = buildBreakdowns(events);
+  const breakdowns = breakdownsFromReduced(reduced, { tieBreakByName: !!eventResult.reduced });
   // Incomplete coverage: every count is a lower bound and must not be shown,
   // or turned into a rate, as if it were complete.
   const lowerBound = !(eventResult.coverage && eventResult.coverage.complete);
@@ -659,7 +722,7 @@ function funnelPayload(range, eventResult) {
     // Operational lifecycle funnel stays stable; the corrected booking-stage
     // funnel is separate and versioned.
     funnel: mark(buildFunnel(eventCounts)),
-    bookingFunnelV2: mark(buildCorrectedBookingFunnel(events).steps),
+    bookingFunnelV2: mark(correctedFromReduced(reduced.v2).steps),
     analyticsDefinition: {
       version: BOOKING_EVENT_DEFINITION_VERSION,
       corrected: true,
@@ -695,9 +758,11 @@ function queuePayload(query, oppResult) {
 }
 
 /** Commercial funnel only (events). No opportunity records, no customer PII. */
-async function buildRevopsFunnel(query = {}) {
+async function buildRevopsFunnel(query = {}, deps = {}) {
   const range = parseDateRange(query);
-  const eventResult = await loadEventsSafe(range);
+  const aggregates = deps.aggregates || require('./revops-daily-aggregates');
+  const mode = aggregates.aggregateMode(deps.env || process.env);
+  const eventResult = mode === 'off' ? await loadEventsSafe(range) : await aggregates.loadReducedRangeSafe(range, { mode });
   return safeRecord({
     ok: true, view: 'funnel', generatedAt: new Date().toISOString(),
     ...funnelPayload(range, eventResult),
@@ -886,7 +951,20 @@ module.exports = {
   buildRevopsFunnel,
   buildRevopsQueue,
   isQaTrafficEvent,
+  isQaFixtureRecord,
+  normalizeEvent,
+  readJsonChecked,
+  dayKeysBetween,
+  reduceEvents,
+  mergeReduced,
+  emptyReduced,
+  serializeReduced,
+  sessionKey,
+  funnelPayload,
   mapLimit,
+  LIST_CONCURRENCY,
+  EVENT_READ_CONCURRENCY,
+  DAY_LIST_CAP,
   MAX_EVENTS,
   buildCorrectedBookingFunnel,
   sanitizeOpportunityForAdmin,
