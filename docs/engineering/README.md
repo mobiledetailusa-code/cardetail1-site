@@ -8,6 +8,7 @@ Repository-owned and shared by every agent and human. Rules: `/AGENTS.md`.
 | [architecture.md](architecture.md) | How the system is built; which store is authoritative for what |
 | [policies-and-flags.md](policies-and-flags.md) | Approved business policies; every feature flag and its production state |
 | [runbooks.md](runbooks.md) | Local tests, CI, release, rollback, security incidents, backup/recovery |
+| [release-policy.md](release-policy.md) | Risk class, required proof, observation and overlap rules per release |
 | [roadmap-handoff.md](roadmap-handoff.md) | Priorities and the current hand-off (start here when resuming) |
 | [review-pr-476.md](review-pr-476.md) | Exact independent-review boundary, invariants, commands and release limits for F1 |
 | [features/](features/) | One feature map per implementation ([template](features/_template.md)) |
