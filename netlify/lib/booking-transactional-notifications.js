@@ -1197,6 +1197,15 @@ async function emitBookingNotification(booking, eventType, opts = {}) {
       };
     }
 
+    // Nothing asks the customer to pay while a reported incident waits for
+    // admin review (e-mail and SMS both go through here).
+    if (eventType === EVENT_ACTION_REQUIRED) {
+      const { incidentPaymentHold } = require('./incident-payment-hold');
+      if (incidentPaymentHold(booking)) {
+        return { ok: true, skipped: true, reason: 'incident_pending_review', sent: false, correlationId, booking };
+      }
+    }
+
     if (eventType === EVENT_ACTION_REQUIRED && !isActionRequiredState(booking)) {
       return { ok: true, skipped: true, reason: 'not_actionable', correlationId, booking };
     }

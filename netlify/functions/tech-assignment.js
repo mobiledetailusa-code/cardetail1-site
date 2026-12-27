@@ -9,6 +9,7 @@ const {
   confirmAndAssignQuickOpsTech,
   unassignQuickOpsTech,
   retryQuickOpsTechNotification,
+  reissueQuickOpsTechLink,
 } = require('../lib/quick-ops-assign');
 
 exports.handler = async (event) => {
@@ -80,6 +81,31 @@ exports.handler = async (event) => {
       bookingId,
       jobStatus: result.booking && result.booking.jobStatus,
       assignment: result.assignment || null,
+      message: result.message,
+    });
+  }
+
+  if (action === 'reissue_link') {
+    const result = await reissueQuickOpsTechLink(booking, {
+      by: 'admin',
+      requestId: body.idempotencyKey,
+      expectedBookingVersion: body.expectedBookingVersion,
+    });
+    if (!result.ok) {
+      return jsonCors(result.statusCode || 409, {
+        ok: false,
+        error: result.error || 'reissue_failed',
+        message: result.message || 'Could not send a new job link',
+      });
+    }
+    return jsonCors(200, {
+      ok: true,
+      bookingId,
+      idempotent: !!result.idempotent,
+      bookingVersion: result.bookingVersion,
+      assignment: result.assignment || null,
+      techUrl: result.techUrl || null,
+      notification: result.notification || 'failed',
       message: result.message,
     });
   }

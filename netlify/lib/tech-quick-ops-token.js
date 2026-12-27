@@ -3,7 +3,13 @@
 /**
  * Booking-scoped technician Quick Ops tokens.
  * Purpose is tech_quick_ops only — never interchangeable with admin /ops/q, /a?t=, or /pay.
- * Raw tokens are never stored. A new assignment revokes the previous link.
+ * Raw tokens are never stored.
+ *
+ * The booking decides which link is current: a link, and every session opened
+ * from it, works only while booking.techQuickOpsTokenHash is that link's hash.
+ * Unassigning, reassigning (the same technician included) or reissuing changes
+ * the hash, so older credentials can never come back. revokedAt on the token
+ * record marks a used or replaced link and is a second barrier.
  */
 
 const crypto = require('crypto');
@@ -99,13 +105,17 @@ function resetTechQuickOpsStoreFactories() {
   sessionStoreFactoryOverride = null;
 }
 
-async function readJson(store, key) {
+async function readEntry(store, key) {
   if (typeof store.getWithMetadata === 'function') {
     const result = await store.getWithMetadata(key, { type: 'json', consistency: 'strong' }).catch(() => null);
-    if (!result || !result.data) return null;
-    return result.data;
+    if (!result || !result.data) return { data: null, etag: null };
+    return { data: result.data, etag: result.etag || null };
   }
-  return store.get(key, { type: 'json' }).catch(() => null);
+  return { data: await store.get(key, { type: 'json' }).catch(() => null), etag: null };
+}
+
+async function readJson(store, key) {
+  return (await readEntry(store, key)).data;
 }
 
 function looksLikeTechToken(raw) {
@@ -113,7 +123,7 @@ function looksLikeTechToken(raw) {
   return token.startsWith(TOKEN_PREFIX) && token.length >= 20;
 }
 
-async function createTechQuickOpsToken({ bookingId, phoneE164, ttlMs = TOKEN_TTL_MS } = {}) {
+async function createTechQuickOpsToken({ bookingId, phoneE164, ttlMs = TOKEN_TTL_MS, reissueRequestId = null } = {}) {
   const id = String(bookingId || '').trim();
   const phone = String(phoneE164 || '').trim();
   if (!id) return { ok: false, error: 'booking_required' };
@@ -135,6 +145,7 @@ async function createTechQuickOpsToken({ bookingId, phoneE164, ttlMs = TOKEN_TTL
     createdAt: now.toISOString(),
     expiresAt,
     revokedAt: null,
+    ...(reissueRequestId ? { reissueRequestId: String(reissueRequestId) } : {}),
   };
   const ttlSec = Math.max(1, Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000));
   await store.setJSON(tokenKey(tokenHash), record, { ttl: ttlSec });
@@ -149,6 +160,7 @@ async function createTechQuickOpsToken({ bookingId, phoneE164, ttlMs = TOKEN_TTL
   };
 }
 
+/** Spend the one-time link. Of two concurrent opens only one wins (etag CAS). */
 async function consumeTechQuickOpsToken(rawToken) {
   const token = String(rawToken || '').trim();
   if (!looksLikeTechToken(token)) return { ok: false, error: 'invalid' };
@@ -156,14 +168,19 @@ async function consumeTechQuickOpsToken(rawToken) {
   try { hash = hashToken(token); }
   catch { return { ok: false, error: 'invalid' }; }
   const store = await resolveTokenStore();
-  const record = await readJson(store, tokenKey(hash));
+  const { data: record, etag } = await readEntry(store, tokenKey(hash));
   if (!record || record.purpose !== PURPOSE_TECH_QUICK_OPS || record.revokedAt) {
     return { ok: false, error: 'invalid' };
   }
   if (!envBindingMatches(record) || Date.parse(record.expiresAt) <= Date.now()) {
     return { ok: false, error: 'invalid' };
   }
-  await store.setJSON(tokenKey(hash), { ...record, revokedAt: new Date().toISOString() });
+  const written = await store.setJSON(
+    tokenKey(hash),
+    { ...record, revokedAt: new Date().toISOString() },
+    etag ? { onlyIfMatch: etag } : undefined,
+  );
+  if (written && written.modified === false) return { ok: false, error: 'invalid' };
   return { ok: true, consumed: true };
 }
 
@@ -179,6 +196,34 @@ async function revokeTechQuickOpsToken(tokenHash) {
     revokedAt: new Date().toISOString(),
   });
   return { ok: true, revoked: true };
+}
+
+/** The stored record of a link, by hash. Never contains the raw token. */
+async function readTechQuickOpsLink(tokenHash) {
+  const hash = String(tokenHash || '').trim();
+  if (!hash) return null;
+  const record = await readJson(await resolveTokenStore(), tokenKey(hash));
+  return record && record.tokenHash === hash && record.purpose === PURPOSE_TECH_QUICK_OPS ? record : null;
+}
+
+/** Still unopened, unexpired and not replaced. */
+function techLinkIsUsable(record) {
+  return !!record && !record.revokedAt && envBindingMatches(record) && Date.parse(record.expiresAt) > Date.now();
+}
+
+/**
+ * True when a loaded link or session belongs to the booking's current link.
+ * Sessions opened before sessions stored their link hash are accepted only if
+ * they started after the current link was issued; they expire within 12 hours.
+ */
+async function isCurrentTechCredential(credential, booking) {
+  const current = String(booking && booking.techQuickOpsTokenHash || '');
+  if (!credential || !current) return false;
+  if (credential.linkTokenHash) return credential.linkTokenHash === current;
+  const opened = Date.parse(credential.createdAt || '');
+  if (!Number.isFinite(opened)) return false;
+  const link = await readTechQuickOpsLink(current);
+  return !!link && opened >= Date.parse(link.createdAt);
 }
 
 async function loadTechQuickOpsToken(rawToken) {
@@ -205,13 +250,15 @@ async function loadTechQuickOpsToken(rawToken) {
     phoneE164: record.phoneE164,
     expiresAt: record.expiresAt,
     purpose: record.purpose,
+    linkTokenHash: record.tokenHash,
   };
 }
 
-async function createTechQuickOpsSession({ bookingId, phoneE164 }) {
+async function createTechQuickOpsSession({ bookingId, phoneE164, linkTokenHash }) {
   const id = String(bookingId || '').trim();
   const phone = String(phoneE164 || '').trim();
   if (!id || !phone) return { ok: false, error: 'booking_required' };
+  if (!linkTokenHash) return { ok: false, error: 'link_required' };
   const sessionId = generateSessionId();
   const csrfToken = crypto.randomBytes(18).toString('base64url');
   const now = new Date();
@@ -221,6 +268,7 @@ async function createTechQuickOpsSession({ bookingId, phoneE164 }) {
     purpose: PURPOSE_TECH_QUICK_OPS,
     bookingId: id,
     phoneE164: phone,
+    linkTokenHash: String(linkTokenHash),
     csrfToken,
     envBinding: currentEnvBinding(),
     createdAt: now.toISOString(),
@@ -282,6 +330,8 @@ async function loadTechQuickOpsSession(event) {
     bookingId: record.bookingId,
     phoneE164: record.phoneE164,
     csrfToken: record.csrfToken,
+    createdAt: record.createdAt,
+    linkTokenHash: record.linkTokenHash || '',
     expiresAt: record.expiresAt,
   };
 }
@@ -315,6 +365,10 @@ module.exports = {
   consumeTechQuickOpsToken,
   revokeTechQuickOpsToken,
   loadTechQuickOpsToken,
+  readTechQuickOpsLink,
+  techLinkIsUsable,
+  isCurrentTechCredential,
+  hashTechQuickOpsToken: hashToken,
   createTechQuickOpsSession,
   loadTechQuickOpsSession,
   sessionCookieHeader,

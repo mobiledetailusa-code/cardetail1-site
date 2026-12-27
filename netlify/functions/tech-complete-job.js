@@ -22,6 +22,15 @@ const { commitBooking, getBookingRecord, setBookingStoreOverride } = require('..
 const { buildNextAggregate, normalizeAggregate } = require('../lib/booking-aggregate');
 
 const PAYMENT_CHANNELS = new Set(['online', 'cash', 'card_on_site', 'customer_unavailable']);
+const CHECKLIST_KEYS = ['service_completed', 'work_documented', 'issue_reported'];
+
+/** Only the three known items, each a strict boolean. Anything else is dropped. */
+function normalizeChecklist(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = {};
+  for (const key of CHECKLIST_KEYS) out[key] = src[key] === true;
+  return out;
+}
 const AUTH_TEXT_VERSION = 'completion-auth-v1';
 
 exports.handler = async (event) => {
@@ -71,11 +80,11 @@ exports.handler = async (event) => {
       return jsonCors(403, { ok: false, error: 'not_confirmed_eligible' });
     }
 
-    const alreadyDone = booking.completionSubmitted &&
-      ['service_completed', 'awaiting_customer_action', 'closed'].includes(
-        syncLegacyFields(booking).serviceStatus
-      );
-    if (alreadyDone && body.idempotent !== true) {
+    // A submitted completion is final until the admin reopens the job or asks
+    // for a correction (both clear completionSubmitted). Any status counts,
+    // including 'disputed'. body.idempotent is accepted and ignored: it used to
+    // re-run the whole completion.
+    if (booking.completionSubmitted === true) {
       return jsonCors(200, {
         ok: true,
         idempotent: true,
@@ -85,8 +94,8 @@ exports.handler = async (event) => {
       });
     }
 
-    const checklist = body.checklist || {};
-    const issueReported = !!checklist.issue_reported || booking.jobStatus === 'issue_reported';
+    const checklist = normalizeChecklist(body.checklist);
+    const issueReported = checklist.issue_reported || booking.jobStatus === 'issue_reported';
     const paymentChannel = sanitizeText(body.paymentChannel, 40).toLowerCase() || 'customer_unavailable';
     if (!PAYMENT_CHANNELS.has(paymentChannel)) {
       return jsonCors(400, { ok: false, error: 'invalid_payment_channel' });
@@ -175,6 +184,13 @@ exports.handler = async (event) => {
       paymentStatus = 'paid_card_on_site';
       customerApprovalStatus = 'approved';
       serviceStatus = 'closed';
+    } else if (issueReported) {
+      // Incident with no money collected: nothing is requested from the
+      // customer until the admin reviews it (approve_completion sends the
+      // notice once, and only with a balance due).
+      serviceStatus = 'disputed';
+      paymentStatus = 'pending';
+      customerApprovalStatus = 'pending';
     } else if (paymentChannel === 'online' || paymentChannel === 'customer_unavailable') {
       serviceStatus = adjustmentStatus === 'pending_admin' ? 'service_completed' : 'awaiting_customer_action';
       paymentStatus = adjustmentStatus === 'pending_admin' ? 'pending' : 'link_pending';
@@ -182,7 +198,7 @@ exports.handler = async (event) => {
     }
 
     let completionActionUrl = booking.completionActionUrl || '';
-    if (['link_pending', 'pending'].includes(paymentStatus) && adjustmentStatus !== 'pending_admin') {
+    if (['link_pending', 'pending'].includes(paymentStatus) && adjustmentStatus !== 'pending_admin' && !issueReported) {
       try {
         const link = await createCompletionLink(bookingId, 'completion_review');
         completionActionUrl = buildCompletionUrl(process.env.DEPLOY_PRIME_URL || process.env.URL, link.token);

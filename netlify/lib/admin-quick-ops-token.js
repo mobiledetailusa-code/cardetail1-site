@@ -15,6 +15,8 @@ const SESSION_PREFIX = 'qos_';
 const PURPOSE_ADMIN_QUICK_OPS = 'admin_quick_ops';
 const TOKEN_TTL_MS = 48 * 60 * 60 * 1000;
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
+/** An alert never carries a link with less than this left; it opens a new window instead. */
+const REUSE_MIN_REMAINING_MS = 24 * 60 * 60 * 1000;
 const COOKIE_NAME = 'cd1_qo_session';
 
 let tokenStoreFactoryOverride = null;
@@ -35,9 +37,9 @@ function hashToken(value) {
   return crypto.createHmac('sha256', tokenSecret()).update(String(value)).digest('hex');
 }
 
-function deriveOpaqueToken(bookingId) {
+function deriveOpaqueToken(bookingId, generation = '') {
   const digest = crypto.createHmac('sha256', tokenSecret())
-    .update(`${PURPOSE_ADMIN_QUICK_OPS}|${String(bookingId || '').trim()}|${currentEnvBinding()}`)
+    .update(`${PURPOSE_ADMIN_QUICK_OPS}|${String(bookingId || '').trim()}|${currentEnvBinding()}${generation ? `|${generation}` : ''}`)
     .digest();
   return TOKEN_PREFIX + digest.toString('base64url');
 }
@@ -114,61 +116,68 @@ async function readJson(store, key) {
   return store.get(key, { type: 'json' }).catch(() => null);
 }
 
+async function readEntry(store, key) {
+  if (typeof store.getWithMetadata !== 'function') return { data: await store.get(key, { type: 'json' }), etag: null };
+  const result = await store.getWithMetadata(key, { type: 'json', consistency: 'strong' });
+  return { data: (result && result.data) || null, etag: (result && result.etag) || null };
+}
+
 function looksLikeToken(raw) {
   const token = String(raw || '').trim();
   return token.startsWith(TOKEN_PREFIX) && token.length >= 20;
 }
 
+/**
+ * The current link of a booking. Every alert inside its window carries the same
+ * URL: the SMS outbox fingerprints the text, so a retried alert must not change.
+ * Each window has its own random generation, so a link that expired is never
+ * valid again. An index without a generation was written by the previous
+ * release; its link is honoured until its original expiry.
+ */
 async function createQuickOpsToken({ bookingId, ttlMs = TOKEN_TTL_MS } = {}) {
   const id = String(bookingId || '').trim();
   if (!id) return { ok: false, error: 'booking_required' };
-  const token = deriveOpaqueToken(id);
-  const tokenHash = hashToken(token);
+  const lifeMs = Math.max(60_000, Number(ttlMs) || TOKEN_TTL_MS);
   const store = await resolveTokenStore();
-  const existing = await readJson(store, tokenKey(tokenHash));
-  const now = new Date();
-  if (
-    existing
-    && existing.purpose === PURPOSE_ADMIN_QUICK_OPS
-    && existing.bookingId === id
-    && envBindingMatches(existing)
-    && Date.parse(existing.expiresAt) > Date.now()
-  ) {
-    return {
-      ok: true,
-      token,
-      opsUrl: buildOpsUrl(token),
-      expiresAt: existing.expiresAt,
-      reused: true,
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const { data: index, etag } = await readEntry(store, bookingIndexKey(id));
+    if (index && Date.parse(index.expiresAt) - Date.now() >= Math.min(REUSE_MIN_REMAINING_MS, lifeMs / 2)) {
+      const current = deriveOpaqueToken(id, index.generation);
+      const loaded = await loadQuickOpsToken(current);
+      if (loaded.ok && loaded.bookingId === id) {
+        return {
+          ok: true, token: current, opsUrl: buildOpsUrl(current), expiresAt: loaded.expiresAt, reused: true, bookingId: id,
+        };
+      }
+      if (loaded.error === 'store_unavailable') return { ok: false, error: 'store_unavailable' };
+    }
+    const generation = crypto.randomBytes(16).toString('base64url');
+    const token = deriveOpaqueToken(id, generation);
+    const tokenHash = hashToken(token);
+    const now = Date.now();
+    const createdAt = new Date(now).toISOString();
+    const expiresAt = new Date(now + lifeMs).toISOString();
+    const ttl = Math.ceil(lifeMs / 1000);
+    await store.setJSON(tokenKey(tokenHash), {
+      tokenHash,
+      purpose: PURPOSE_ADMIN_QUICK_OPS,
+      audience: PURPOSE_ADMIN_QUICK_OPS,
       bookingId: id,
-    };
+      envBinding: currentEnvBinding(),
+      createdAt,
+      expiresAt,
+    }, { ttl });
+    const claimed = await store.setJSON(bookingIndexKey(id), {
+      bookingId: id, generation, tokenHash, expiresAt, updatedAt: createdAt,
+    }, { ttl, ...(etag ? { onlyIfMatch: etag } : { onlyIfNew: true }) });
+    if (!claimed || claimed.modified !== false) {
+      return {
+        ok: true, token, opsUrl: buildOpsUrl(token), expiresAt, reused: false, bookingId: id,
+      };
+    }
+    // Another alert opened the window first: use its link. Ours was never shown to anyone.
   }
-  const expiresAt = new Date(now.getTime() + Math.max(60_000, Number(ttlMs) || TOKEN_TTL_MS)).toISOString();
-  const record = {
-    tokenHash,
-    purpose: PURPOSE_ADMIN_QUICK_OPS,
-    audience: PURPOSE_ADMIN_QUICK_OPS,
-    bookingId: id,
-    envBinding: currentEnvBinding(),
-    createdAt: existing?.createdAt || now.toISOString(),
-    expiresAt,
-  };
-  const ttlSec = Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000);
-  await store.setJSON(tokenKey(tokenHash), record, { ttl: ttlSec });
-  await store.setJSON(bookingIndexKey(id), {
-    bookingId: id,
-    tokenHash,
-    expiresAt,
-    updatedAt: now.toISOString(),
-  }, { ttl: ttlSec });
-  return {
-    ok: true,
-    token,
-    opsUrl: buildOpsUrl(token),
-    expiresAt,
-    reused: false,
-    bookingId: id,
-  };
+  return { ok: false, error: 'link_contention' };
 }
 
 async function loadQuickOpsToken(rawToken) {

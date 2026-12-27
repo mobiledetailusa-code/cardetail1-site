@@ -17,6 +17,7 @@
 
 const { finishJobQuickOps } = require('./quick-ops-finish');
 const { financialProjection } = require('./payment-service');
+const { incidentPaymentHold, INCIDENT_HOLD_ERROR } = require('./incident-payment-hold');
 
 const PROVEN_JOB = new Set([
   'completed_pending_admin_review',
@@ -102,6 +103,9 @@ function serviceReadyToAutoClose(booking, opts = {}) {
   if (!booking) return { ok: false, reason: 'booking_required' };
   if (cancelled(booking)) return { ok: false, reason: 'cancelled' };
   if (pendingApproval(booking)) return { ok: false, reason: 'pending_approval' };
+  // A reported incident is resolved only by an admin review, never by a
+  // payment. The payment itself stays recorded on the ledger.
+  if (incidentPaymentHold(booking)) return { ok: false, reason: INCIDENT_HOLD_ERROR };
   const explicit = opts.confirmServicePerformed === true;
   if (depositStillOpen(booking) && !explicit) return { ok: false, reason: 'deposit' };
 

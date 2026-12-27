@@ -1541,6 +1541,36 @@ async function reviewRequestStatusBatch(body, testOpts = {}) {
   });
 }
 
+/**
+ * Same close rule as Quick Ops, after the money is committed: the job finishes
+ * when the operator confirmed the service was performed, or it was already
+ * marked complete. A close that cannot run never undoes the payment.
+ */
+async function closeAfterOnSitePayment(bookingId, payment, body, testOpts = {}) {
+  let autoClose = { closed: false, reason: 'auto_close_failed' };
+  let latest = payment.booking || null;
+  try {
+    const { maybeAutoCloseAfterOnSitePayment } = require('../lib/onsite-job-close');
+    // The payment notice may have advanced the record since settlement.
+    latest = (await getBookingRecord(bookingId)).booking || latest;
+    const result = await maybeAutoCloseAfterOnSitePayment(latest, {
+      event: testOpts.event,
+      env: testOpts.env,
+      prisma: testOpts.prisma,
+      confirmServicePerformed: body.confirmServicePerformed === true,
+    });
+    autoClose = { closed: result.closed === true, reason: result.reason || null };
+    latest = (await getBookingRecord(bookingId)).booking || latest;
+  } catch (err) {
+    console.warn('[admin-ops-jobs] auto-close failed', String(err && err.message || err).slice(0, 80));
+  }
+  return {
+    autoClose,
+    jobStatus: (latest && latest.jobStatus) || payment.jobStatus,
+    bookingVersion: latest && latest.bookingVersion != null ? latest.bookingVersion : payment.bookingVersion,
+  };
+}
+
 async function handleAdminAction(body, testOpts = {}) {
   const action = sanitizeText(body.action, 40);
 
@@ -2436,6 +2466,11 @@ async function handleAdminAction(body, testOpts = {}) {
   }
 
   if (action === 'set_payment_link') {
+    const { incidentPaymentHold, incidentHoldRefusal } = require('../lib/incident-payment-hold');
+    if (incidentPaymentHold(booking)) {
+      const { statusCode, ...refusal } = incidentHoldRefusal();
+      return jsonCors(statusCode, refusal);
+    }
     const payLink = sanitizeText(body.payLink, 500);
     if (!payLink.startsWith('http')) return jsonCors(400, { ok: false, error: 'invalid_pay_link' });
     const { moneyConflict } = require('../lib/payment-service');
@@ -3397,11 +3432,14 @@ async function handleAdminAction(body, testOpts = {}) {
         syncError: result.syncError || undefined,
       });
     }
+    const close = await closeAfterOnSitePayment(bookingId, result, body, testOpts);
     return jsonCors(200, {
       ok: true,
       bookingId,
       paymentStatus: result.paymentStatus,
-      bookingVersion: result.bookingVersion,
+      jobStatus: close.jobStatus,
+      bookingVersion: close.bookingVersion,
+      autoClose: close.autoClose,
       projection: result.projection,
       authority: result.authority || undefined,
       postgresProjection: result.postgresProjection || undefined,
@@ -3430,11 +3468,14 @@ async function handleAdminAction(body, testOpts = {}) {
         authority: result.authority || undefined,
       });
     }
+    const close = await closeAfterOnSitePayment(bookingId, result, body, testOpts);
     return jsonCors(200, {
       ok: true,
       bookingId,
       paymentStatus: result.paymentStatus,
-      bookingVersion: result.bookingVersion,
+      jobStatus: close.jobStatus,
+      bookingVersion: close.bookingVersion,
+      autoClose: close.autoClose,
       projection: result.projection,
       authority: result.authority,
       settledAmountCents: result.settledAmountCents,
@@ -3446,7 +3487,9 @@ async function handleAdminAction(body, testOpts = {}) {
   if (action === 'generate_customer_link') {
     const siteUrl = process.env.DEPLOY_PRIME_URL || process.env.URL || '';
     const result = await generateCustomerLinks(booking, body, siteUrl);
-    if (!result.ok) return jsonCors(400, { ok: false, error: result.error });
+    if (!result.ok) {
+      return jsonCors(result.statusCode || 400, { ok: false, error: result.error, message: result.message || undefined });
+    }
     const patch = {
       ...booking,
       updatedAt: now,

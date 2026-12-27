@@ -196,6 +196,14 @@ async function assignAuctionWinnerToBooking(jobId, adminNote) {
     assignedTech: auction.winner.techId,
     assignedTechName: techName,
     assignedAt: now,
+    // A new assignment: no link or session of an earlier one may survive it.
+    assignmentKind: 'registered',
+    freelancePhone: null,
+    techLinkPhone: null,
+    techQuickOpsTokenHash: null,
+    techNotifyKey: null,
+    techNotifyStatus: null,
+    quickOpsTechClose: false,
     techPayoutAmount: auction.winner.amount,
     jobStatus: 'assigned',
     status: 'Scheduled',
@@ -214,6 +222,7 @@ async function assignAuctionWinnerToBooking(jobId, adminNote) {
     return require('./booking-repository').writeBookingSnapshot(bookStore, jobId, snapshot, patchedBooking);
   });
   if (!written || !written.ok) return written || { ok: false, error: 'assignment_failed' };
+  await require('./quick-ops-assign').retirePreviousLink(booking);
 
   auction.status = 'assigned';
   auction.assignedAt = now;

@@ -588,6 +588,8 @@ async function generateCustomerLinks(booking, body, siteUrl) {
   const linkType = sanitizeText(body.linkType, 32);
   const base = siteUrl || process.env.DEPLOY_PRIME_URL || process.env.URL || 'https://cardetail1.com';
   if (linkType === 'completion') {
+    const { incidentPaymentHold, incidentHoldRefusal } = require('./incident-payment-hold');
+    if (incidentPaymentHold(booking)) return incidentHoldRefusal();
     const link = await createCompletionLink(booking.id, 'completion_review');
     const url = buildCompletionUrl(base, link.token);
     return { ok: true, url, expiresAt: link.expiresAt, linkType: 'completion' };

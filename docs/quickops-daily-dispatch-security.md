@@ -72,7 +72,7 @@ All three must hold:
 | `tech-job-photos` GET/POST | `resolveTechAssignment` | `technicianAccess.piiAllowed` |
 | `tech-complete-job` | `resolveTechAssignment` | cancelled in any field → 403 (completion retries unchanged) |
 | `job-photo-image`, every photo (legacy and new) | admin session (header or cookie), or tech session + ownership check + `technicianAccess`, per request; no credentials → 401 before any lookup | `private, no-store` |
-| `tech-quick-ops` signed SMS link | link session = booking id + assignee phone + live token hash (unassign/reassign revokes) | `quickOpsPiiDecision` on every GET and every POST response view |
+| `tech-quick-ops` signed SMS link | link session = booking id + assignee phone + the hash of the booking's current link (unassign, reassign, auction award and reissue end it; see `engineering/features/tech-job-links.md`) | `quickOpsPiiDecision` on every GET and every POST response view |
 | `tech-auctions` | any onboarded tech (unchanged) | customer notes never sent |
 
 ### Read consistency for authorization

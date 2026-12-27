@@ -1374,6 +1374,20 @@ label{display:block;font-size:12px;color:var(--mu);margin-bottom:5px}
     root.querySelectorAll('[data-open-requests-panel]').forEach((btn) => {
       btn.onclick = () => setApptPanel('requests');
     });
+    const quickOpsBtn = $('#dOpenQuickOps');
+    if (quickOpsBtn) {
+      quickOpsBtn.onclick = async () => {
+        if (jobDetailDirty && !confirm('You have unsaved edits in this appointment. Leave and discard them?')) return;
+        quickOpsBtn.disabled = true;
+        try {
+          const opened = await api('/.netlify/functions/admin-quick-ops', 'POST', { action: 'open_from_admin', bookingId: j.id });
+          location.assign(opened.url);
+        } catch (e) {
+          toast('Could not open Quick Ops. Try again.');
+        }
+        quickOpsBtn.disabled = false;
+      };
+    }
     const editBtn = $('#dEnableEdit');
     if (editBtn) {
       // Edit toggles local UI only — must not call refreshAll or clear jobs/filters/selection.
@@ -3824,6 +3838,24 @@ async function loadTechs(fetchOpts, loadOpts) {
     } catch(e) { toast(assignFailureText(e)); }
   }
 
+  // Replaces the assigned technician's job link. api() adds the booking version
+  // and an idempotency key, so a repeated click never sends a second link.
+  let reissueInFlight = false;
+  async function onReissueLink(bookingId) {
+    if (reissueInFlight) return;
+    if (!confirm('Text the assigned technician a new job link? The previous link and any page opened from it stop working.')) return;
+    reissueInFlight = true;
+    try {
+      const data = await api('/.netlify/functions/tech-assignment','POST',{action:'reissue_link',bookingId});
+      toast((data && data.message) || 'New job link created');
+    } catch(e) {
+      toast('New link failed: '+assignFailureText(e));
+    } finally {
+      reissueInFlight = false;
+    }
+    await finishAssignment(bookingId);
+  }
+
   // Confirmation is idempotent server-side (CAS on bookingVersion), but a
   // double tap still costs a round trip and can look like two confirmations.
   let confirmInFlight = null;
@@ -3876,6 +3908,12 @@ async function loadTechs(fetchOpts, loadOpts) {
     }
   }
 
+  function payAndFinishAvailable(j) {
+    const cap = drawerControls && drawerControls.recordCash;
+    const closed = /cancel|archived|^completed_paid$|^closed$/.test(String((j && j.jobStatus) || '').toLowerCase())
+      || String((j && j.appointmentStatus) || '').toLowerCase().indexOf('cancel') === 0;
+    return !!(cap && cap.enabled && Number(cap.expectedAmountCents) > 0) && !closed && j.jobStatus !== 'pending_review';
+  }
   function savedCardCompletion(j) {
     var pref = String((j && (j.paymentMethodPreference || j.paymentMethod)) || '');
     return pref === 'online_after_service' && !!(j && (j.cardOnFileSaved || j.cardOnFileStatus === 'saved'));
@@ -3898,6 +3936,13 @@ async function loadTechs(fetchOpts, loadOpts) {
     }
     jobAction(j.id, 'approve_completion', extra);
   }
+  function stillOpenReason(reason) {
+    if (reason === 'future_service') return 'the appointment is on a future date.';
+    if (reason === 'pending_approval') return 'an extra or request is waiting for approval.';
+    if (reason === 'cancelled') return 'the appointment is cancelled.';
+    if (reason === 'incident_review_pending') return 'a reported incident is waiting for review. Approve the completion or reopen the job.';
+    return 'use Complete service, then Approve completion.';
+  }
   async function jobAction(bookingId, action, extra) {
     try {
       const data = await api('/.netlify/functions/admin-ops-jobs','POST',{action,bookingId,...extra});
@@ -3914,9 +3959,11 @@ async function loadTechs(fetchOpts, loadOpts) {
       } else if (
         paymentMutation && paymentPatched
       ) {
-        toast(action === 'mark_cash_received'
-          ? 'Cash recorded — balance $0'
-          : 'Payment recorded — balance $0');
+        const paidText = action === 'mark_cash_received' ? 'Cash recorded' : 'Payment recorded';
+        const close = (data && data.autoClose) || {};
+        if (close.closed) toast(paidText + '. Job finished.');
+        else if (extra && extra.confirmServicePerformed) toast(paidText + '. The job is still open: ' + stillOpenReason(close.reason));
+        else toast(paidText + ' — balance $0');
       } else if (data && data.charge && data.charge.charged) {
         toast('Saved card charged for the approved balance');
       } else if (data && data.charge && data.charge.recoveryUrl) {
@@ -4348,6 +4395,7 @@ async function loadTechs(fetchOpts, loadOpts) {
       '</div>'+
       '<div class="actions" style="margin-top:10px">'+
       '<button type="button" class="btn ghost sm" id="dEnableEdit" style="min-height:44px">Edit details</button>'+
+      '<button type="button" class="btn ghost sm" id="dOpenQuickOps" style="min-height:44px">Open Quick Ops</button>'+
       (j.jobStatus === 'pending_review' ? '<button type="button" class="btn sm" id="dConfirmHeader" style="min-height:44px">Confirm booking</button>' : '')+
       '</div></div>';
     if (pendingCount > 0) {
@@ -4499,12 +4547,13 @@ async function loadTechs(fetchOpts, loadOpts) {
       '<input type="tel" id="dAssignPhone" inputmode="tel" autocomplete="tel" placeholder="Any technician phone" aria-label="Assign phone">'+
       '<button type="button" class="btn ghost sm" id="dAssignPhoneBtn">Assign phone</button></div>'+
       (jobIsAssigned(j) ? '<button type="button" class="btn ghost sm" id="dUnassign" style="margin-top:8px;min-height:44px">Remove assignment</button>' : '')+
+      (jobIsAssigned(j) && !jobNeedsConfirmation(j) ? '<button type="button" class="btn ghost sm" id="dReissueLink" style="margin-top:8px;min-height:44px">Send new job link</button>' : '')+
       (jobIsAssigned(j) && String(j.techNotifyStatus || '') === 'failed'
         ? '<div class="assign-current">Assigned — notification failed</div><button type="button" class="btn ghost sm" id="dRetryNotify" style="margin-top:8px;min-height:44px">Retry notification</button>'
         : (jobIsAssigned(j) && String(j.techNotifyStatus || '') === 'sent'
           ? '<div class="assign-current">Assigned — notification sent</div>'
           : ''))+
-      '<p class="hint">The technician gets one job text with a secure link. If the text fails, retry the notification without assigning the job again.</p>'+
+      '<p class="hint">The technician gets one job text with a secure link. If the text fails, retry the notification without assigning the job again. The link opens once and expires 48 hours after it is created; use Send new job link if it was used or expired.</p>'+
       '<div class="actions" style="margin:10px 0">';
     if (j.jobStatus === 'pending_review') html += '<button type="button" class="btn sm" id="dConfirm" style="min-height:44px">Confirm booking</button>';
     html += '<button type="button" class="btn ghost sm" id="dCancel" style="min-height:44px">Cancel job</button>';
@@ -4606,6 +4655,10 @@ async function loadTechs(fetchOpts, loadOpts) {
       '</div>'+
       (j.paymentWorkflowStatus==='refunded'||j.refundStatus==='refunded'?'<p class="hint">Payment status: refunded</p>':'')+
       '<div class="full actions" style="margin-top:8px">'+
+      (payAndFinishAvailable(j)
+        ? '<button type="button" class="btn sm" id="dCashFinish" style="min-height:44px">Cash received and finish</button>'+
+          '<button type="button" class="btn sm" id="dCardFinish" style="min-height:44px">Card received and finish</button>'
+        : '')+
       '<button type="button" class="btn ghost sm" id="dMarkCash" style="min-height:44px">Record cash payment</button>'+
       '<button type="button" class="btn ghost sm" id="dMarkCardSite" style="min-height:44px">Record card on-site</button>'+
       '<button type="button" class="btn ghost sm" id="dApproveAdj" style="min-height:44px">Approve adjustment</button>'+
@@ -4703,6 +4756,8 @@ async function loadTechs(fetchOpts, loadOpts) {
     if (dPhoneBtn) dPhoneBtn.onclick = () => onAssignPhone(j.id, ($('#dAssignPhone') || {}).value);
     const dRetry = $('#dRetryNotify');
     if (dRetry) dRetry.onclick = () => onRetryNotification(j.id);
+    const dReissue = $('#dReissueLink');
+    if (dReissue) dReissue.onclick = () => onReissueLink(j.id);
     const dUn = $('#dUnassign');
     if (dUn) dUn.onclick = () => {
       if (!confirm('Remove this job from the assigned technician? You can assign it to someone else after.')) return;
@@ -4787,6 +4842,25 @@ async function loadTechs(fetchOpts, loadOpts) {
     const dtp = $('#dTechPause'); if(dtp) dtp.onclick = () => jobAction(j.id,'admin_tech_status',{statusAction:'pause'});
     const dtr = $('#dTechResume'); if(dtr) dtr.onclick = () => jobAction(j.id,'admin_tech_status',{statusAction:'resume'});
     const dtc = $('#dTechComplete'); if(dtc) dtc.onclick = () => jobAction(j.id,'admin_tech_status',{statusAction:'complete_service'});
+    const payAndFinish = (btn, action, label, extra) => {
+      const amount = (Number(drawerControls.recordCash.expectedAmountCents) / 100).toFixed(2);
+      if (!confirm('Record $' + amount + ' ' + label + ' and mark this service finished? The customer gets the usual payment and completion messages.')) return;
+      btn.disabled = true;
+      jobAction(j.id, action, Object.assign({
+        amount,
+        reason: 'Received in person, service finished',
+        confirmServicePerformed: true,
+        expectedBookingVersion: j.bookingVersion,
+      }, extra)).catch(() => { btn.disabled = false; });
+    };
+    const dcf = $('#dCashFinish');
+    if (dcf) dcf.onclick = () => payAndFinish(dcf, 'mark_cash_received', 'cash');
+    const dcaf = $('#dCardFinish');
+    if (dcaf) dcaf.onclick = () => {
+      const reference = (prompt('Card terminal reference (no card number):') || '').trim();
+      if (!reference) return;
+      payAndFinish(dcaf, 'mark_card_on_site', 'card payment', { reference });
+    };
     const dmc = $('#dMarkCash');
     if (dmc) {
       const cashCap = drawerControls && drawerControls.recordCash;

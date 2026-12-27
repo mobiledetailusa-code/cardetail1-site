@@ -287,6 +287,8 @@ async function recordOnSitePayment(booking, opts = {}) {
 }
 
 async function mintPaymentLink(booking, opts = {}) {
+  const { incidentPaymentHold, incidentHoldRefusal } = require('./incident-payment-hold');
+  if (incidentPaymentHold(booking)) return incidentHoldRefusal();
   let shared = null;
   try {
     const { getSharedFinancialProjection } = require('./db/operational-payment');
@@ -528,6 +530,8 @@ async function offerExtraToCustomer(booking, adjustment) {
   if (!booking || !adjustment || !adjustment.adjustmentId) {
     return { ok: false, delivery: 'failed', reason: 'missing_adjustment' };
   }
+  const { incidentPaymentHold, INCIDENT_HOLD_ERROR } = require('./incident-payment-hold');
+  if (incidentPaymentHold(booking)) return { ok: false, delivery: 'failed', reason: INCIDENT_HOLD_ERROR };
   const bookingId = booking.id || booking.bookingId;
   const adjustmentId = String(adjustment.adjustmentId);
   let current = booking;
