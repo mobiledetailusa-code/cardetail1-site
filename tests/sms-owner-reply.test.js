@@ -120,9 +120,11 @@ describe('flag on: conversational "Yes" vs opt-in/opt-out events', () => {
     assert.equal(r.conversationRecorded, false);
   });
 
-  it('the forwarding layer relays YES only when told it is conversational, and never STOP words', () => {
+  it('the forwarding layer relays a plain YES and never STOP words (tagged YES is START upstream)', () => {
+    // A YES tagged OptOutType=START never reaches the relay: the inbound handler
+    // treats it as START first (see twilio-opt-in-yes-keyword.test.js).
     const params = { From: CUSTOMER, Body: 'YES' };
-    assert.equal(inboundSmsTwiml(params, BASE_ENV).forwarded, false);
+    assert.equal(inboundSmsTwiml(params, BASE_ENV).forwarded, true);
     assert.equal(inboundSmsTwiml(params, BASE_ENV, { conversationalReply: true }).forwarded, true);
     for (const body of ['STOP', 'HELP', 'START', 'UNSTOP', 'CANCEL']) {
       assert.equal(inboundSmsTwiml({ From: CUSTOMER, Body: body }, BASE_ENV, { conversationalReply: true }).forwarded, false, body);

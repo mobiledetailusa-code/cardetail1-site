@@ -26,10 +26,14 @@ function normalizeE164(value) {
 // STOP/HELP/START and their aliases are compliance-managed opt-out keywords.
 // They are handled by the consent webhook and must never be relayed to a
 // personal phone (relaying them would also break the empty-reply contract).
+// YES is not one of them: while Twilio still lists YES as an opt-in keyword it
+// arrives tagged OptOutType=START and the inbound handler treats it as START
+// before any relay; once the owner removes YES in the console (C1) a plain
+// "Yes" is an ordinary answer and is relayed like any other text.
 const CONTROL_KEYWORDS = new Set([
   'STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT',
   'HELP', 'INFO',
-  'START', 'YES', 'UNSTOP',
+  'START', 'UNSTOP',
 ]);
 
 // Opt-in keywords that are also ordinary answers. Twilio Advanced Opt-Out lists
