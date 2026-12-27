@@ -1,34 +1,59 @@
-# A2P campaign update for owner replies: prepared, not submitted
+# A2P campaign and owner replies: no campaign update, the code is aligned with it
 
-Status: **draft for the owner**. Nothing has been submitted to Twilio. Submit only after reviewing it; keep the approval date with the activation record (`docs/engineering/features/sms-owner-reply.md`).
+Status: **owner decision 2026-12-27 (A1, B1, B2, B3, D1).** The approved A2P
+campaign stays exactly as registered. Nothing is submitted to Twilio. The
+owner-reply feature is restricted so that it stays inside what the campaign
+already says.
 
-## Current registration (read 2026-12-22, Twilio console)
+## Why the campaign is not changed
+- Twilio's documentation ("Troubleshooting and rectifying A2P Campaigns")
+  allows edits only for campaigns in FAILED status. Approved (VERIFIED)
+  campaigns cannot be edited.
+- Changing the text would mean deleting the approved campaign and registering
+  a new one. That costs a new vetting fee and a manual review of up to 5
+  business days.
+- A Messaging Service links to one campaign at a time, so all transactional
+  SMS (confirmations, technician links, alerts) would be at risk until the new
+  campaign is approved.
+- The registered description already covers the use: "...customer support
+  responses to clients who request services on cardetail1.com."
 
-- Campaign: Low Volume Mixed, approved 2026-08-23, brand Cardetail1 (Detailing Zone L.L.C.), Messaging Service with one 10DLC sender.
-- Description already covers support: "appointment confirmations, service reminders, and customer support responses to clients who request services on cardetail1.com".
-- Message flow describes only the booking checkbox.
-- The four sample messages are booking templates. None is a free-text support reply.
-- "Messages contain phone numbers" is not set.
-- Advanced Opt-Out: opt-in keywords START, YES, UNSTOP.
+## Registration read in the console (read-only, 2026-12-27)
+- Campaign: Approved, LOW_VOLUME (Mixed), created and last updated
+  2026-08-23. Brand Cardetail1, approved. One Messaging Service with one 10DLC
+  sender.
+- Message flow: only the optional booking checkbox on cardetail1.com, with
+  STOP/HELP, Terms and Privacy.
+- Four booking samples, all starting "Cardetail1 :".
+- Content flags:
+  - messages contain phone numbers: **No**;
+  - embedded links: Yes;
+  - direct lending: No;
+  - age-gated: No.
+- No opt-in keywords on the campaign record. The Messaging Service opt-in
+  keywords are Start, Yes and Unstop (Advanced Opt-Out).
 
-## Why update
+## How the code stays inside the registration
 
-Owner replies are one-to-one answers to customers who texted the business number first, or who opted in at booking. That is customer care and fits the current description. The message flow and samples should still say so explicitly, so the registration matches the traffic.
+| Registration says | Owner-reply behaviour |
+|---|---|
+| Clients who request services on cardetail1.com, opted in via the booking checkbox | Reply only if the customer's most recent booking is a website booking whose SMS checkbox consent names this exact phone. A recent text alone, CRM-assisted bookings and legacy consent without a recorded phone do not qualify. |
+| Customer support responses | One-to-one replies in an existing conversation. No lists, no bulk sends, 10 per conversation and 40 per day. |
+| Phone numbers: No | The server refuses a reply containing a phone number. |
+| No marketing (Mixed transactional use) | The server refuses promotional wording and links other than cardetail1.com. The reply page says so. |
+| Opt-out with STOP, help with HELP | Unchanged. STOP is checked four times and fails closed. Every reply ends "Reply STOP or HELP". |
+| Sample format "Cardetail1 : ..." | Every reply starts "Cardetail1:". |
 
-## Proposed changes (copy into the campaign edit form)
+Texts that are not eligible keep today's path: they are forwarded to the
+owner's phone (with the automatic reply when due), and the owner answers from
+the phone as before.
 
-**Message flow / opt-in description: append**
+## Optional, separate: YES opt-in keyword (C1)
+Prepared, not applied: see `docs/twilio-opt-in-yes-removal.md`. It changes
+only the Messaging Service, not the campaign.
 
-> Customers may also text our business number first with a question. We reply one-to-one to that conversation only (customer care). We do not add these numbers to any list and do not send marketing. Each reply identifies Cardetail1 and includes "Reply STOP or HELP". Customers may reply STOP at any time to opt out.
-
-**Sample message 5 (new)**
-
-> Cardetail1: Yes, 9am tomorrow works. We will check the pet hair on site and confirm any extra before starting. Reply STOP or HELP
-
-**Messages contain phone numbers:** Yes. Owner replies are free text and may include the business number.
-
-**Optional Messaging Service change (Opt-out tab):** remove `YES` from the opt-in keywords and keep `START` and `UNSTOP`. Otherwise Twilio sends its re-subscription confirmation to a customer who simply answers "Yes". The code already treats that "Yes" as a conversation reply when the number never opted out; STOP handling is unchanged either way.
-
-## Not part of this update
-
-Marketing or promotional texts, automated campaigns, review requests and verbal opt-in (`docs/crm-verbal-sms-consent.md`) each need their own consent and review.
+## Not part of this
+Marketing texts, automated campaigns, review requests, replies to customers
+without website booking consent, and verbal opt-in
+(`docs/crm-verbal-sms-consent.md`). Each needs its own consent and, if the use
+changes, a new campaign.
