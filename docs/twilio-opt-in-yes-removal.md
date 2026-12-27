@@ -1,4 +1,4 @@
-# C1: remove YES from the Messaging Service opt-in keywords (prepared, not applied)
+# C1: remove YES from the Messaging Service opt-in keywords (tried 2026-12-27: not effective, reverted)
 
 Status: prepared 2026-12-27. **Approved by the owner as C1. The console step is
 not done.** Nobody changes the Twilio console except the owner.
@@ -49,3 +49,37 @@ opted-out "Yes" is still ignored.
 ## Rollback
 In the same console tab, add **Yes** back to the opt-in keywords. No code
 change is needed: a tagged YES is handled as START again.
+
+## Result of the controlled test (2026-12-27, owner's test phone, #505 flags absent)
+Production deploy `6b307e94` (code above live). Evidence: Twilio message logs,
+the application suppression store, and the owner's observation of the test
+phone.
+
+**Finding: Advanced Opt-Out is off on this Messaging Service.** The console's
+Opt-out page offers "Enable advanced opt-out", and the keyword lists are
+Twilio's defaults. The earlier note that it was on was wrong. The logs confirm
+it: with the flags absent, a "Yes" tagged `OptOutType=START` would have been
+handled as START and not relayed, but it was relayed, so Twilio sent no
+`OptOutType`. The "Why" section above therefore describes the Advanced Opt-Out
+case, not this service.
+
+| Step | Console | Result |
+|---|---|---|
+| Ordinary text from a subscribed number | YES present | Relayed once, one automatic reply |
+| "Yes" from a subscribed number | YES present | Relayed once as an ordinary text, one automatic reply, **no** Twilio confirmation |
+| STOP, then "Yes" | YES present | Application suppression written and kept; nothing relayed or sent by the application; **Twilio sent "re-subscribed"** |
+| STOP, then "Yes" | YES removed by the owner (opt-in = Start, Unstop) | Same as the row above: suppression kept, **Twilio still sent "re-subscribed"** |
+
+The keyword editor saves without enabling Advanced Opt-Out, but the edit did
+not change Twilio's behaviour (probably the default lists keep applying while
+Advanced Opt-Out is off; a propagation delay was not ruled out, because the
+test ran seconds after saving). YES was restored at 16:22Z (opt-in = Start,
+Unstop, Yes; every other setting identical to the snapshot taken before the
+test).
+
+**Remaining effect, unchanged since before #505:** a customer who sends STOP
+and then "Yes" is re-subscribed at Twilio and receives the re-subscribe
+confirmation, while the application keeps the suppression and sends nothing.
+START/UNSTOP and HELP were not exercised. Next step: ask Twilio support how
+YES is handled with Advanced Opt-Out off, and whether removing it requires
+enabling Advanced Opt-Out. No A2P campaign change.
