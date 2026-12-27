@@ -52,6 +52,7 @@ Risk class, required proof, observation, overlap and rollback triggers per relea
 2. **Install.** Run a **real** `npm ci`, never a junctioned or symlinked `node_modules`. Assert `fs.lstatSync('node_modules').isSymbolicLink() === false`. Then `npm ci --ignore-scripts --prefix .github/netlify-build`, which pins Netlify CLI 27.1.0.
 3. Write `.netlify/state.json` as `{"siteId":"d7e5f77c-1f0b-4209-a9df-3d6aae380dd0"}`.
 4. **Concurrency check.** List the site deploys. Stop if another deploy started in the last 30 minutes.
+4a. **Migration drift gate (read-only, every release).** With the production `DIRECT_URL` in the environment, run `node scripts/migration-drift-check.js --expect-pending <comma-separated names or nothing>`. The script forces a read-only session and prints no URL. It must print `PASS`. It fails on: a failed or unfinished row in `_prisma_migrations`, an applied migration missing from the repository, a checksum mismatch, a pending list different from the one the release declares, or any live-schema difference not explained by the pending migrations. A release that declares "0 migrations" runs it with no `--expect-pending`. Added 2026-12-27 after two Owner Studio migrations (`20260726120000`, `20260729120000`) stayed unapplied from 2026-08-11 to 2026-12-27 because releases never compared history with the repository (see [migrations.md](migrations.md)).
 5. **Dry run.**
    ```bash
    BRANCH=master HEAD=master .github/netlify-build/node_modules/.bin/netlify build --context production
