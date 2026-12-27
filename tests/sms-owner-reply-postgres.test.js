@@ -77,7 +77,34 @@ function reply(conv, text, opts = {}) {
   }, { env: ENV, now: opts.now || new Date(T0.getTime() + 60_000), actor: 'admin', kick: false });
 }
 
+const BOOKING_PREFIX = `CD1-SMSREPLY-${RUN}-`;
+
+// A website booking whose SMS checkbox consent names this phone: the only
+// path that allows a free-form reply in the initial scope.
+async function consented(from, { overrides = {}, consent = {}, updatedAt } = {}) {
+  seq += 1;
+  const id = `${BOOKING_PREFIX}${seq}`;
+  await prisma.bookingRecord.create({
+    data: {
+      id,
+      phone: `(201) 555-${last4(from)}`,
+      ...(updatedAt ? { updatedAt } : {}),
+      payload: {
+        id, firstName: 'Test', lastName: 'Customer', phone: from, package: 'Full Detail', preferredDate: '2026-12-23',
+        transactionalSmsConsentAccepted: true,
+        transactionalSmsConsent: {
+          granted: true, recordedAt: '2026-12-20T10:00:00Z', textVersion: 'cd1-txn-sms-v3-2026-08-28',
+          source: 'public_booking_checkbox', method: 'booking_checkbox', programName: 'Cardetail1', phoneE164: from, ...consent,
+        },
+        ...overrides,
+      },
+    },
+  });
+  return id;
+}
+
 async function wipe() {
+  await prisma.bookingRecord.deleteMany({ where: { id: { startsWith: BOOKING_PREFIX } } });
   await prisma.smsReplyLink.deleteMany({});
   await prisma.smsConversationMessage.deleteMany({});
   await prisma.smsConversation.deleteMany({});
@@ -116,6 +143,7 @@ describe('SMS owner reply on PostgreSQL', { skip }, () => {
 
   it('suppresses the automatic reply while the owner is replying', async () => {
     const from = phone();
+    await consented(from);
     await inbound(from, 'hi', new Date(T0.getTime() - 30 * HOUR));
     const conv = await conversationFor(from);
     await prisma.smsConversation.update({ where: { id: conv.id }, data: { lastInboundAt: T0, lastAutoReplyAt: new Date(T0.getTime() - 30 * HOUR) } });
@@ -165,6 +193,7 @@ describe('SMS owner reply on PostgreSQL', { skip }, () => {
 
   it('allows 10 replies per conversation per 24 h even under 14 concurrent sends', async () => {
     const from = phone();
+    await consented(from);
     await inbound(from);
     const conv = await conversationFor(from);
     const settled = await Promise.allSettled(Array.from({ length: 14 }, (_, i) => reply(conv, `Reply ${i}`)));
@@ -181,6 +210,7 @@ describe('SMS owner reply on PostgreSQL', { skip }, () => {
     const convs = [];
     for (let i = 0; i < 5; i += 1) {
       const from = phone();
+      await consented(from);
       await inbound(from);
       convs.push(await conversationFor(from));
     }
@@ -193,6 +223,7 @@ describe('SMS owner reply on PostgreSQL', { skip }, () => {
 
   it('a double tap or retry with the same request id sends once; changed text is refused', async () => {
     const from = phone();
+    await consented(from);
     await inbound(from);
     const conv = await conversationFor(from);
     const id = requestId('dup');
@@ -213,46 +244,61 @@ describe('SMS owner reply on PostgreSQL', { skip }, () => {
     assert.equal(await prisma.smsOutbox.count({ where: { toE164: from } }), 0);
   });
 
-  it('refuses free-form replies after 72 h without booking consent, allows them with it', async () => {
+  it('a text alone is forwarded as today but cannot be answered from the page', async () => {
     const from = phone();
-    await inbound(from, 'old', new Date(T0.getTime() - 80 * HOUR));
+    const r = await inbound(from, 'Do you do boats?');
+    assert.equal(r.action, 'forward_and_reply', 'forwarding to the owner phone is unchanged');
+    assert.match(r.twiml, /<Message to="\+12015550199">/);
     const conv = await conversationFor(from);
-    await assert.rejects(reply(conv, 'late reply'), { code: 'no_recent_conversation', status: 403 });
-    const bookingId = `CD1-SMSREPLY-${RUN}-${seq}`;
-    await prisma.bookingRecord.create({
-      data: {
-        id: bookingId,
-        phone: `(201) 555-${last4(from)}`,
-        payload: {
-          id: bookingId,
-          firstName: 'Test',
-          lastName: 'Customer',
-          phone: from,
-          package: 'Full Detail',
-          preferredDate: '2026-12-23',
-          transactionalSmsConsentAccepted: true,
-          transactionalSmsConsent: {
-            granted: true, recordedAt: '2026-12-20T10:00:00Z', textVersion: 'cd1-txn-sms-v3-2026-08-28',
-            source: 'public_booking_checkbox', method: 'booking_checkbox', programName: 'Cardetail1', phoneE164: from,
-          },
-        },
-      },
+    await assert.rejects(reply(conv, 'Sorry, cars only.'), { code: 'no_verified_consent', status: 403 });
+    const thread = await conversations.loadThread(prisma, conv.id, { now: T0, env: ENV });
+    assert.deepEqual(thread.eligibility, { eligible: false, reason: 'no_verified_consent' });
+    assert.equal(await prisma.smsOutbox.count({ where: { toE164: from, templateKey: 'conversation.owner_reply' } }), 0);
+  });
+
+  it('refuses consent that cannot be verified for this phone, allows verified website consent', async () => {
+    const legacy = phone();
+    await consented(legacy, { consent: { phoneE164: undefined } });
+    const crm = phone();
+    await consented(crm, { overrides: { bookingChannel: 'crm_assisted' } });
+    const newer = phone();
+    await consented(newer, { updatedAt: new Date('2026-12-01T00:00:00Z') });
+    await consented(newer, {
+      overrides: { transactionalSmsConsentAccepted: false }, consent: { granted: false }, updatedAt: new Date('2026-12-21T00:00:00Z'),
     });
-    try {
-      const sent = await reply(conv, 'Following up on your booking');
-      assert.equal(sent.ok, true);
-      const thread = await conversations.loadThread(prisma, conv.id, { now: T0, env: ENV });
-      assert.equal(thread.relatedBooking.bookingId, bookingId);
-      assert.equal(thread.relatedBooking.customerLabel, 'Test C.');
-      assert.equal(thread.eligibility.reason, 'booking_consent');
-      assert.equal(thread.relatedBooking.payload, undefined, 'raw booking payload never leaves the server');
-    } finally {
-      await prisma.bookingRecord.delete({ where: { id: bookingId } });
+    for (const from of [legacy, crm, newer]) {
+      await inbound(from);
+      const conv = await conversationFor(from);
+      await assert.rejects(reply(conv, 'Hello'), { code: 'no_verified_consent' }, from.slice(-4));
     }
+    const good = phone();
+    const bookingId = await consented(good);
+    await inbound(good, 'old', new Date(T0.getTime() - 80 * HOUR));
+    const conv = await conversationFor(good);
+    const sent = await reply(conv, 'Following up on your booking');
+    assert.equal(sent.ok, true, 'consent does not depend on how recently the customer texted');
+    const thread = await conversations.loadThread(prisma, conv.id, { now: T0, env: ENV });
+    assert.equal(thread.relatedBooking.bookingId, bookingId);
+    assert.equal(thread.relatedBooking.customerLabel, 'Test C.');
+    assert.equal(thread.eligibility.reason, 'booking_consent');
+    assert.equal(thread.relatedBooking.payload, undefined, 'raw booking payload never leaves the server');
+  });
+
+  it('refuses phone numbers, outside links and promotional text before anything is stored', async () => {
+    const from = phone();
+    await consented(from);
+    await inbound(from);
+    const conv = await conversationFor(from);
+    await assert.rejects(reply(conv, 'Call me at 201-555-0199'), { code: 'reply_contains_phone', status: 400 });
+    await assert.rejects(reply(conv, 'Book at example.com'), { code: 'reply_contains_link', status: 400 });
+    await assert.rejects(reply(conv, '20% off this week'), { code: 'reply_marketing', status: 400 });
+    assert.equal(await prisma.smsConversationMessage.count({ where: { conversationId: conv.id, direction: 'outbound' } }), 0);
+    assert.equal(await prisma.smsOutbox.count({ where: { toE164: from } }), 0);
   });
 
   it('STOP blocks a new reply, and a STOP after enqueue stops the send before the provider', async () => {
     const from = phone();
+    await consented(from);
     await inbound(from);
     const conv = await conversationFor(from);
     const queued = await reply(conv, 'Queued before STOP');
@@ -274,6 +320,7 @@ describe('SMS owner reply on PostgreSQL', { skip }, () => {
 
   it('shows the real delivery status, including a carrier failure', async () => {
     const from = phone();
+    await consented(from);
     await inbound(from);
     const conv = await conversationFor(from);
     const sent = await reply(conv, 'See you at 9');
@@ -302,6 +349,7 @@ describe('SMS owner reply on PostgreSQL', { skip }, () => {
 
   it('end to end through the admin endpoint: resolve, thread, reply', async () => {
     const from = phone();
+    await consented(from);
     const r = await inbound(from, 'Can you come at 10?');
     const token = r.twiml.match(/admin-sms-reply\.html#([A-Za-z0-9_-]+)/)[1];
     endpoint.__setDependenciesForTests({
@@ -333,6 +381,7 @@ describe('SMS owner reply on PostgreSQL', { skip }, () => {
   it('purges conversation content after 180 days and keeps recent rows', async () => {
     const oldPhone = phone();
     const newPhone = phone();
+    await consented(oldPhone);
     await inbound(oldPhone, 'old text', new Date(T0.getTime() - 200 * 24 * HOUR));
     const oldConv = await conversationFor(oldPhone);
     await prisma.smsConversation.update({ where: { id: oldConv.id }, data: { lastInboundAt: T0 } });

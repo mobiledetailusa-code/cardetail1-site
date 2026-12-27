@@ -175,6 +175,87 @@ describe('reply size, template and cost', () => {
   });
 });
 
+function websiteBooking(overrides = {}, consent = {}) {
+  return {
+    phone: '(201) 555-0142',
+    transactionalSmsConsentAccepted: true,
+    transactionalSmsConsent: {
+      granted: true, recordedAt: '2026-12-20T10:00:00Z', textVersion: 'cd1-txn-sms-v3-2026-08-28',
+      source: 'public_booking_checkbox', method: 'booking_checkbox', programName: 'Cardetail1',
+      phoneE164: CUSTOMER, ...consent,
+    },
+    ...overrides,
+  };
+}
+
+describe('initial scope: only verified website booking consent (owner decision 2026-12-27)', () => {
+  const conv = (lastInboundAt = new Date()) => ({ phoneE164: CUSTOMER, lastInboundAt });
+
+  it('a recent text alone does not allow a reply', async () => {
+    const e = await conversations.replyEligibility(conv(), { env: ON, relatedBooking: null });
+    assert.deepEqual(e, { eligible: false, reason: 'no_verified_consent' });
+  });
+
+  it('website checkbox consent recorded for this exact phone allows a reply', async () => {
+    const e = await conversations.replyEligibility(conv(), { env: ON, relatedBooking: { payload: websiteBooking() } });
+    assert.deepEqual(e, { eligible: true, reason: 'booking_consent' });
+  });
+
+  it('refuses consent that cannot be verified for this phone', () => {
+    const cases = {
+      'checkbox not ticked': websiteBooking({ transactionalSmsConsentAccepted: false }, { granted: false }),
+      'legacy record without phone': websiteBooking({}, { phoneE164: undefined }),
+      'consent for another phone': websiteBooking({}, { phoneE164: '+12015550143' }),
+      'booking phone differs': websiteBooking({ phone: '(201) 555-0143' }, { phoneE164: '+12015550143' }),
+      'CRM-assisted booking': websiteBooking({ bookingChannel: 'crm_assisted' }),
+      'CRM direct booking': websiteBooking({ bookingChannel: 'crm_assisted_direct' }),
+      'unknown consent source': websiteBooking({}, { source: 'imported' }),
+      'unknown text version': websiteBooking({}, { textVersion: 'v0' }),
+    };
+    for (const [label, payload] of Object.entries(cases)) {
+      assert.equal(conversations.verifiedWebsiteConsent(payload, CUSTOMER), false, label);
+    }
+    assert.equal(conversations.verifiedWebsiteConsent(websiteBooking(), CUSTOMER), true);
+    assert.equal(conversations.verifiedWebsiteConsent(null, CUSTOMER), false);
+  });
+
+  it('STOP still wins over valid consent', async () => {
+    await suppressPhone(CUSTOMER);
+    const e = await conversations.replyEligibility(conv(), { env: ON, relatedBooking: { payload: websiteBooking() } });
+    assert.deepEqual(e, { eligible: false, reason: 'sms_suppressed' });
+  });
+});
+
+describe('reply content: customer care only (A2P "phone numbers: No", no marketing)', () => {
+  it('refuses phone numbers in any common US format', () => {
+    for (const t of ['Call 201-555-0199', 'text (551) 389-3986', '+1 201 555 0199', '2015550199', 'or 555-0199', '201.555.0199']) {
+      assert.equal(conversations.measureOwnerReply(t).error, 'reply_contains_phone', t);
+    }
+  });
+
+  it('refuses links to other sites and allows cardetail1.com', () => {
+    for (const t of ['see yelp.com/biz/x', 'https://bit.ly/abc', 'www.example.org']) {
+      assert.equal(conversations.measureOwnerReply(t).error, 'reply_contains_link', t);
+    }
+    assert.equal(conversations.measureOwnerReply('Details: https://cardetail1.com/terms-conditions.').ok, true);
+  });
+
+  it('refuses promotional wording', () => {
+    for (const t of ['20% off this week', 'Use promo code WINTER', 'Holiday sale today', '$10 off your next detail', 'Get a gift card']) {
+      assert.equal(conversations.measureOwnerReply(t).error, 'reply_marketing', t);
+    }
+  });
+
+  it('allows ordinary customer-care replies, times, dates and prices', () => {
+    for (const t of [
+      'Yes, 9am tomorrow works. We will check the pet hair on site and confirm any extra before starting.',
+      'Total is $185 including the extra.', 'See you 12/28 between 10:30 and 12:30.', 'Feel free to reply here.',
+    ]) {
+      assert.equal(conversations.measureOwnerReply(t).ok, true, t);
+    }
+  });
+});
+
 describe('endpoint guards', () => {
   function call(event, depsOverride = {}) {
     endpoint.__setDependenciesForTests({

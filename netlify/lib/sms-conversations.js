@@ -20,8 +20,12 @@
  * conversation's phone, never typed by the client, and the client must echo
  * its last four digits; 10 replies per conversation and 40 manual replies in
  * any rolling 24 hours, enforced under one PostgreSQL advisory lock; at most
- * 3 segments per reply; free-form replies only to a customer who texted in the
- * last 72 hours or whose booking carries SMS consent for that phone.
+ * 3 segments per reply; free-form replies only when the customer's most recent
+ * website booking carries the SMS consent checkbox bound to that same phone
+ * (verifiable consent; a text alone, CRM-assisted or legacy consent without a
+ * recorded phone is not enough). Replies may not contain phone numbers, links
+ * to other sites or promotional wording (campaign registered as
+ * "Messages contain phone numbers: No", customer care only).
  * Logs never contain message bodies or full phone numbers.
  */
 
@@ -35,7 +39,6 @@ const RETENTION_FLAG_ENV = 'CD1_SMS_CONVERSATION_RETENTION_PURGE';
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const LINK_TTL_MS = 72 * HOUR_MS;
-const REPLY_WINDOW_MS = 72 * HOUR_MS;
 const AUTO_REPLY_QUIET_MS = 24 * HOUR_MS;
 const LIMIT_WINDOW_MS = DAY_MS;
 const PER_CONVERSATION_DAILY_LIMIT = 10;
@@ -118,9 +121,27 @@ function costMicros(segments, direction) {
  * Render exactly what the customer would receive and measure it. The client
  * shows the same numbers; this server result is the authority.
  */
+// Owner replies are customer care only. The A2P campaign is registered with
+// "Messages contain phone numbers: No" and no marketing, so the server refuses
+// text that would contradict it. The owner rephrases; nothing is rewritten.
+const PHONE_PATTERN = /(?:\+?1[\s.()-]*)?\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}\b|\b\d{3}[\s.-]\d{4}\b/;
+const LINK_PATTERN = /\b(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|net|org|io|co|us|info|biz|app|ly|me)\b\S*/gi;
+const ALLOWED_LINK = /^(?:https?:\/\/)?(?:www\.)?cardetail1\.com(?:[/?#]\S*)?$/i;
+const MARKETING_PATTERN = /\b(?:promo(?:tion|tions|s)?|promo\s*code|coupons?|discounts?|sale|special\s+offer|limited[\s-]+time|gift\s*cards?|referral|subscribe)\b|\d+\s*%\s*off\b|\$\s*\d+\s*off\b/i;
+
+function replyContentViolation(textValue) {
+  if (PHONE_PATTERN.test(textValue)) return 'reply_contains_phone';
+  const links = textValue.match(LINK_PATTERN) || [];
+  if (links.some((l) => !ALLOWED_LINK.test(l.replace(/[.,;:!?)]+$/, '')))) return 'reply_contains_link';
+  if (MARKETING_PATTERN.test(textValue)) return 'reply_marketing';
+  return null;
+}
+
 function measureOwnerReply(rawText) {
   const textValue = cleanReplyText(rawText);
   if (!textValue) return { ok: false, error: 'reply_empty' };
+  const violation = replyContentViolation(textValue);
+  if (violation) return { ok: false, error: violation };
   if (textValue.length > OWNER_REPLY_MAX_CHARS) {
     return { ok: false, error: 'reply_too_long', maxChars: OWNER_REPLY_MAX_CHARS };
   }
@@ -307,6 +328,22 @@ async function findRelatedBooking(prisma, phoneE164) {
 }
 
 /**
+ * Website checkbox consent that can be verified for this phone: the booking
+ * came from the public site (not CRM-assisted), the canonical consent record
+ * is valid, and it carries phoneE164 equal to both the booking phone and the
+ * conversation phone. Legacy records without a phone do not qualify.
+ */
+function verifiedWebsiteConsent(payload, phoneE164) {
+  if (!payload || typeof payload !== 'object' || !phoneE164) return false;
+  if (/^crm_/i.test(String(payload.bookingChannel || ''))) return false;
+  const { bookingSmsConsentGranted } = require('./sms-program');
+  if (!bookingSmsConsentGranted(payload)) return false;
+  const recorded = normalizeUsPhoneE164(payload.transactionalSmsConsent?.phoneE164 || '');
+  const bookingPhone = normalizeUsPhoneE164(payload.phone || payload.customerPhone || '');
+  return !!recorded && recorded === phoneE164 && bookingPhone === phoneE164;
+}
+
+/**
  * May the owner send a free-form reply to this conversation right now?
  * STOP and unreadable suppression always block.
  */
@@ -317,17 +354,14 @@ async function replyEligibility(conversation, { now = new Date(), env = process.
   const suppression = await readPhoneSuppression(phone);
   if (!suppression.ok) return { eligible: false, reason: 'suppression_unavailable' };
   if (suppression.suppressed) return { eligible: false, reason: 'sms_suppressed' };
-  const lastInbound = conversation.lastInboundAt ? new Date(conversation.lastInboundAt).getTime() : 0;
-  if (lastInbound && now.getTime() - lastInbound <= REPLY_WINDOW_MS) {
-    return { eligible: true, reason: 'customer_initiated', windowEndsAt: new Date(lastInbound + REPLY_WINDOW_MS).toISOString() };
-  }
-  const { bookingSmsConsentGranted } = require('./sms-program');
-  const payload = relatedBooking?.payload;
-  if (payload && bookingSmsConsentGranted(payload)
-    && normalizeUsPhoneE164(payload.phone || payload.customerPhone || '') === phone) {
+  // Initial scope (owner decision 2026-12-27): only customers whose most recent
+  // booking was made on the website with the SMS checkbox, and whose consent
+  // record names this exact phone. A recent text alone does not qualify; those
+  // messages keep today's forwarding to the owner's phone.
+  if (verifiedWebsiteConsent(relatedBooking?.payload, phone)) {
     return { eligible: true, reason: 'booking_consent' };
   }
-  return { eligible: false, reason: 'no_recent_conversation' };
+  return { eligible: false, reason: 'no_verified_consent' };
 }
 
 // ── thread view ──────────────────────────────────────────────────────────────
@@ -436,8 +470,8 @@ async function enqueueReply(prisma, message, conversation, text, opts) {
   const { enqueueSms, smsSafeIdempotencyKey } = require('./sms-outbox');
   const queued = await enqueueSms({
     idempotencyKey: smsSafeIdempotencyKey(`owner.reply:${message.clientRequestId}`),
-    // Not the booking-consent path: eligibility (STOP, 72 h customer-initiated
-    // window or booking consent) was checked under the reply lock.
+    // Eligibility (STOP, verified website booking consent for this phone) was
+    // checked under the reply lock just before this call.
     audience: 'conversation',
     consentGranted: true,
     toE164: conversation.phoneE164,
@@ -630,7 +664,6 @@ module.exports = {
   FLAG_ENV,
   RETENTION_FLAG_ENV,
   LINK_TTL_MS,
-  REPLY_WINDOW_MS,
   AUTO_REPLY_QUIET_MS,
   PER_CONVERSATION_DAILY_LIMIT,
   GLOBAL_DAILY_LIMIT,
@@ -646,6 +679,8 @@ module.exports = {
   maskPhone,
   hashToken,
   measureOwnerReply,
+  replyContentViolation,
+  verifiedWebsiteConsent,
   recordInbound,
   claimAutoReply,
   createReplyLink,

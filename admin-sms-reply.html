@@ -34,6 +34,7 @@
   button[disabled]{background:#9fb3a9;cursor:not-allowed}
   textarea:focus-visible,button:focus-visible{outline:3px solid #ff8fab;outline-offset:2px}
   .empty{color:var(--mu);text-align:center;margin-top:30px}
+  .note{font-size:13px;color:var(--mu);margin:4px 0 6px}
   #err{color:var(--bad);font-size:14px;margin-top:6px;min-height:1em}
 </style>
 </head>
@@ -47,6 +48,7 @@
 <main id="thread" aria-live="polite"><p class="empty">Loading…</p></main>
 <form id="form" autocomplete="off">
   <label for="text">Reply from the Cardetail1 business number</label>
+  <p class="note" id="policy">Customer care only, about this customer's website booking. No marketing, no phone numbers, no links to other sites. Replies with them are refused.</p>
   <textarea id="text" maxlength="430" placeholder="Type a reply…" disabled></textarea>
   <div class="row"><span id="meter">0 segments</span><button id="send" type="submit" disabled>Send</button></div>
   <div id="err" role="alert"></div>
@@ -61,7 +63,10 @@
   var STATUS = { received: 'Received', not_queued: 'Not queued', accepted: 'Queued', sent: 'Sent', delivered: 'Delivered', failed: 'Failed', unknown: 'Status unknown' };
   var ERRORS = {
     sms_suppressed: 'This customer replied STOP. Only they can opt back in.',
-    no_recent_conversation: 'No text from this customer in the last 72 hours and no booking SMS consent for this number.',
+    no_verified_consent: 'Reply not available: no website booking with SMS consent for this exact number. The text was still forwarded to your phone.',
+    reply_contains_phone: 'Remove the phone number. Replies cannot include phone numbers.',
+    reply_contains_link: 'Remove the link. Only cardetail1.com links are allowed.',
+    reply_marketing: 'Promotional wording is not allowed. Customer care only.',
     protected_recipient: 'This number belongs to the business. Replies are not allowed.',
     suppression_unavailable: 'Opt-out status could not be checked. Nothing was sent. Try again shortly.',
     conversation_daily_limit: 'Limit reached: 10 replies to this conversation in 24 hours.',
@@ -116,7 +121,7 @@
     e.className = 'banner ' + (state.eligible ? 'ok' : 'bad');
     var reason = data.eligibility ? data.eligibility.reason : '';
     text(e, state.eligible
-      ? (reason === 'booking_consent' ? 'Can reply: booking SMS consent on file.' : 'Can reply: customer texted in the last 72 hours.')
+      ? 'Can reply: website booking with SMS consent for this number.'
       : (ERRORS[reason] || 'Replies are blocked.'));
     var u = data.usage || {};
     var conv = u.conversation || {}; var day = u.daily || {};
@@ -171,6 +176,7 @@
       lastMeasure = { valid: !!d.valid, segments: d.segments || 0 };
       text(el('meter'), (d.characters || 0) + ' chars · ' + (d.segments || 0) + '/' + (d.maxSegments || 3) + ' segments · ≈ ' + money(d.estimatedCostMicros) + (d.encoding === 'UCS-2' ? ' · special characters' : ''));
       el('meter').className = d.valid ? '' : 'over';
+      text(el('err'), !d.valid && d.error && d.error !== 'reply_too_many_segments' ? (ERRORS[d.error] || '') : '');
       updateSend();
     }, 250);
   }
