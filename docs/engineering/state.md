@@ -33,7 +33,7 @@ Classified T2 (identity and access, no ledger effect) under [release-policy.md](
 
 **3. Financial paths from release e4f5a432 still not exercised in production.** Technician completion, settlement, incident payment hold and `action_required` SMS have had no real traffic since `6b2d0171` (monitor closed 2026-12-26 11:47Z, verdict "not exercised"). They are not accepted; the duplicate-settlement and duplicate-SMS check stays daily until the first real occurrence of each path.
 
-**Database (2026-12-27 01:32Z).** Owner Studio migrations `20260726120000` and `20260729120000` applied (owner-authorized stage 1; see [migrations.md](migrations.md)). Production now has 9/9 migrations of master and zero schema drift. #505's migration is not applied.
+**Database (2026-12-27 01:32Z).** Owner Studio migrations `20260726120000` and `20260729120000` applied (owner-authorized stage 1; see [migrations.md](migrations.md)). Production now has 9/9 migrations of master and zero schema drift. Stage 1 closed as concluded by the owner; operational validation of Owner Studio not exercised because `OWNER_STUDIO_ENABLED` is off (DB-level validation only). #505's migration is not applied.
 
 **Known limitations.** The Windows backup depends on the owner's computer being awake (the 03:00 runs of 2026-12-25 and 2026-12-26 failed and were rerun manually, both COMPLETE). F2 has no secondary alert route yet.
 
