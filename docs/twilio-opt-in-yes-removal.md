@@ -35,8 +35,8 @@ change does not touch the approved campaign.
 
 ## Order
 1. Deploy the code above, with #505 or on its own.
-2. Only then, the owner opens Twilio Console → Messaging → Services → the
-   Cardetail1 service → Opt-out → Edit, removes **Yes** from the opt-in
+2. Only then, the owner opens Twilio Console â Messaging â Services â the
+   Cardetail1 service â Opt-out â Edit, removes **Yes** from the opt-in
    keywords, keeps **Start** and **Unstop**, and saves.
 3. Check: from the owner's own second phone, a plain "Yes" reaches the
    owner's phone and gets no re-subscribe confirmation. STOP, then START,
@@ -80,6 +80,6 @@ test).
 **Remaining effect, unchanged since before #505:** a customer who sends STOP
 and then "Yes" is re-subscribed at Twilio and receives the re-subscribe
 confirmation, while the application keeps the suppression and sends nothing.
-START/UNSTOP and HELP were not exercised. Next step: ask Twilio support how
+Final tests the same day (23:44–23:46Z): START, STOP, UNSTOP and HELP behave as expected, no duplicates, test phone restored. Next step: ask Twilio support how
 YES is handled with Advanced Opt-Out off, and whether removing it requires
 enabling Advanced Opt-Out. No A2P campaign change.
