@@ -26,11 +26,22 @@ function normalizeE164(value) {
 // STOP/HELP/START and their aliases are compliance-managed opt-out keywords.
 // They are handled by the consent webhook and must never be relayed to a
 // personal phone (relaying them would also break the empty-reply contract).
+// YES is not one of them: while Twilio still lists YES as an opt-in keyword it
+// arrives tagged OptOutType=START and the inbound handler treats it as START
+// before any relay; once the owner removes YES in the console (C1) a plain
+// "Yes" is an ordinary answer and is relayed like any other text.
 const CONTROL_KEYWORDS = new Set([
   'STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT',
   'HELP', 'INFO',
-  'START', 'YES', 'UNSTOP',
+  'START', 'UNSTOP',
 ]);
+
+// Opt-in keywords that are also ordinary answers. Twilio Advanced Opt-Out lists
+// YES as an opt-in keyword, so a customer's "Yes" to the owner arrives flagged
+// as an opt-in. With CD1_SMS_OWNER_REPLY on, the inbound handler treats it as a
+// conversation reply when the number is not opted out. STOP-family words are
+// never in this set.
+const CONVERSATIONAL_OPT_IN_WORDS = new Set(['YES']);
 
 function isControlKeyword(body) {
   return CONTROL_KEYWORDS.has(clean(body).toUpperCase());
@@ -72,14 +83,17 @@ function redactAccessTokens(text) {
     .replace(/([?&]t=)[^\s&]+/g, '$1[redacted]');
 }
 
-function buildForwardedSmsBody({ from, body } = {}) {
+function buildForwardedSmsBody({ from, body, replyUrl } = {}) {
   const sender = normalizeE164(from) || 'unknown number';
   const text = redactAccessTokens(clean(body));
   const trimmed = text.length > MAX_FORWARD_BODY
     ? `${text.slice(0, MAX_FORWARD_BODY)}…`
     : text;
   const suffix = trimmed ? `: ${trimmed}` : ' (no text content)';
-  return `Cardetail1 fwd from ${sender}${suffix}`;
+  // Quick-reply link (CD1_SMS_OWNER_REPLY). It names a conversation only; the
+  // reply page always requires the admin session.
+  const link = clean(replyUrl) ? `\nReply: ${clean(replyUrl).slice(0, 120)}` : '';
+  return `Cardetail1 fwd from ${sender}${suffix}${link}`;
 }
 
 /**
@@ -91,16 +105,21 @@ function buildForwardedSmsBody({ from, body } = {}) {
  * itself (e.g. the owner replying to a forwarded text, which arrives back at
  * the business number). That would ping-pong business ↔ owner indefinitely.
  */
-function inboundSmsTwiml(params = {}, env = process.env) {
+function inboundSmsTwiml(params = {}, env = process.env, opts = {}) {
   const target = smsForwardTarget(env);
   if (!target) return { forwarded: false, reason: 'no_target', body: EMPTY_TWIML };
-  if (isControlKeyword(params.Body)) {
+  // conversationalReply: the inbound handler already classified this text as a
+  // conversation reply (e.g. "Yes" from a number that never opted out), after
+  // STOP/START/HELP handling. Only then may an opt-in word be relayed.
+  const conversational = opts.conversationalReply === true
+    && CONVERSATIONAL_OPT_IN_WORDS.has(clean(params.Body).toUpperCase());
+  if (isControlKeyword(params.Body) && !conversational) {
     return { forwarded: false, reason: 'control_keyword', body: EMPTY_TWIML };
   }
   if (normalizeE164(params.From) === target) {
     return { forwarded: false, reason: 'loop_guard', body: EMPTY_TWIML };
   }
-  const message = buildForwardedSmsBody({ from: params.From, body: params.Body });
+  const message = buildForwardedSmsBody({ from: params.From, body: params.Body, replyUrl: opts.replyUrl });
   const inner = `<Message to="${escapeXml(target)}">${escapeXml(message)}</Message>`;
   return { forwarded: true, target, body: twimlResponse(inner) };
 }
@@ -140,6 +159,7 @@ module.exports = {
   clean,
   normalizeE164,
   isControlKeyword,
+  CONVERSATIONAL_OPT_IN_WORDS,
   smsForwardTarget,
   callForwardTarget,
   escapeXml,

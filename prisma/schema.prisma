@@ -294,6 +294,64 @@ model SmsOutbox {
   @@index([bookingId])
 }
 
+/// Owner ↔ customer SMS conversation on the business number (one row per
+/// customer phone). Written only while CD1_SMS_OWNER_REPLY=true. Message
+/// bodies are deleted after 180 days (sms-conversation-retention).
+model SmsConversation {
+  id               String    @id @default(cuid())
+  phoneE164        String    @unique
+  lastInboundAt    DateTime?
+  lastOwnerReplyAt DateTime?
+  lastAutoReplyAt  DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  messages   SmsConversationMessage[]
+  replyLinks SmsReplyLink[]
+
+  @@index([lastInboundAt])
+}
+
+/// One inbound customer text or one outbound owner reply. Delivery status of
+/// an owner reply stays in SmsOutbox (outboxId); this row never duplicates it.
+model SmsConversationMessage {
+  id                  String    @id @default(cuid())
+  conversationId      String
+  direction           String
+  kind                String
+  providerMessageSid  String?   @unique
+  clientRequestId     String?   @unique
+  outboxId            String?   @unique
+  body                String?
+  segmentCount        Int       @default(1)
+  encoding            String    @default("GSM-7")
+  estimatedCostMicros Int       @default(0)
+  actor               String?
+  createdAt           DateTime  @default(now())
+
+  conversation SmsConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@index([kind, createdAt])
+  @@index([createdAt])
+}
+
+/// Quick-reply link sent to the owner with a forwarded text. Only a SHA-256
+/// hash of the token is stored; the link identifies a conversation and never
+/// authenticates by itself (the admin session is required).
+model SmsReplyLink {
+  id             String   @id @default(cuid())
+  tokenHash      String   @unique
+  conversationId String
+  messageId      String?
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+
+  conversation SmsConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
 /// Booking aggregate row. customerAccountId is an identity-linkage field only:
 /// backfill-on-login / linkBookingToAccount may set it when null so the account
 /// owns the booking. Financial authority (quotes, ledger, payments) is unchanged.

@@ -71,6 +71,7 @@ Whenever a category is not granted (withdrawal, decline, expiry, v1 migration), 
 | Click IDs in the browser (`cd1_rev_attr`) | 90 days after the click (`click_ids_at`) | Scrubbed on read (`expireClickIds`) and before any booking snapshot |
 | Click IDs saved with a booking (`adAttribution`) | 120 days after capture | Never exported or reported after 120 days. The scheduled function `attribution-retention-purge` (daily, 09:17 UTC) deletes them. It is active whenever `CD1_AD_ATTRIBUTION_CAPTURE=on` or `CD1_AD_ATTRIBUTION_RETENTION_PURGE=on`; **keep the latter on for 120 days after capture is turned off**. The admin `purge_expired_click_ids` action is the same code (dry run unless `dryRun:false`). Writes are version-checked and touch attribution only |
 | Consent choice | 12 months | Asked again |
+| SMS conversations with the owner (inbound texts, owner replies, reply links; feature `CD1_SMS_OWNER_REPLY`, off) | 180 days | The daily `attribution-retention-purge` job (09:17 UTC) runs `runConversationRetention`, which deletes messages and expired links and replaces the text kept in the SMS outbox with `{purged:true}`. Active when `CD1_SMS_OWNER_REPLY=true` or `CD1_SMS_CONVERSATION_RETENTION_PURGE=true`; keep the latter for 180 days after the feature is off. Encrypted backups keep at most 30 more days; run that job after any restore. Readable only with the admin session |
 
 ## Analytics property allowlist
 

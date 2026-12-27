@@ -49,6 +49,14 @@
 <script>
   const TOKEN_KEY = CD1AdminSession.SESS_KEY;
 
+  // Return to an SMS quick-reply link after sign-in. Only that exact page shape
+  // is accepted (same origin, no open redirect); the key is single-use.
+  function postLoginTarget(){
+    let next = '';
+    try { next = sessionStorage.getItem('cd1_admin_return') || ''; sessionStorage.removeItem('cd1_admin_return'); } catch(_) {}
+    return /^\/admin-sms-reply\.html#[A-Za-z0-9_-]{20,64}$/.test(next) ? next : 'admin-ops.html';
+  }
+
   async function adminLogin(e){
     e.preventDefault();
     const username = (document.getElementById('user').value||'').trim();
@@ -70,7 +78,7 @@
         CD1AdminSession.setToken(data.token);
         CD1AdminSession.syncWindowKey();
         localStorage.setItem('cd1_session','admin');
-        location.href = 'admin-ops.html';
+        location.href = postLoginTarget();
         return;
       }
       if(res.status === 429){
@@ -104,7 +112,7 @@
         body: JSON.stringify({ action: 'validate', token }),
       });
       const data = await res.json();
-      if(data.ok) location.replace('admin-ops.html');
+      if(data.ok) location.replace(postLoginTarget());
       else CD1AdminSession.clearToken();
     } catch(_) {}
   })();

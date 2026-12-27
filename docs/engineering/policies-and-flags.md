@@ -42,6 +42,8 @@ These are deployment variables, frozen into each deploy. The automatic-confirmat
 | `CD1_CONFLICT_SAFE_ACCOUNT_LINK` | `false` (code live in `6b1f9ab4`) | F4 cross-store identity validation, durable intent and fail-closed portal visibility. |
 | `CD1_CRM_PROPOSAL_VALIDITY_HOURS`, `CD1_CRM_PROPOSAL_MIN_LEAD_HOURS` | **4 / 2 set in production 2026-12-10** (owner approved) | runbooks §6.6 |
 | `CD1_CRM_VERBAL_SMS_CONSENT`, `CD1_SMS_VERBAL_OPTIN_CAMPAIGN_VERIFIED` | absent (off); code not merged | Both are required |
+| `CD1_SMS_OWNER_REPLY` | absent (off); code on a draft PR, not merged | Owner quick reply from the business number: conversation history, reply link, conversational "Yes", automatic-reply suppression ([sms-owner-reply](features/sms-owner-reply.md)). Needs migration `20261222120000_sms_owner_reply_conversations` first |
+| `CD1_SMS_CONVERSATION_RETENTION_PURGE` | absent (off) | Keeps the 180-day conversation purge running after `CD1_SMS_OWNER_REPLY` is turned off; set it together with the feature and keep it for 180 days |
 | `CD1_HC_PING_KEY` | absent (inactive); secret, production context only | F10 scheduled-job heartbeats to Healthchecks.io ([f10-job-supervision](features/f10-job-supervision.md)) |
 | `CD1_OPS_EVENT_LOG` | absent (off) | F10 90-day operational/security event log; `1` writes and expires; `expire` only expires (use when turning logging off) |
 | `CD1_TEST_ISOLATION`, `CD1_TEST_ALLOW_NETLIFY_SITE`, `CD1_FORCE_LOCAL_STRIPE_GUARD` | tests/local only | Never set in production |
