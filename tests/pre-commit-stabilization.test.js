@@ -182,6 +182,11 @@ test('Netlify Function changes vs production master are limited to approved RevO
     // F5 minimum (CD1_NOTIFICATION_DELIVERY_STATE, default off).
     'netlify/functions/admin-notification-deliveries.js',
     'netlify/lib/sms-conversations.js',
+    // F5 minimum (CD1_NOTIFICATION_DELIVERY_STATE, default off).
+    'netlify/lib/email-delivery.js',
+    'netlify/lib/notification-delivery-state.js',
+    'netlify/lib/notification-delivery-admin.js',
+    'netlify/lib/notification-retention.js',
     'netlify/functions/ai-chat.js',
     'netlify/functions/revenue-event.js',
     'netlify/functions/garage-plan-submit.js',
