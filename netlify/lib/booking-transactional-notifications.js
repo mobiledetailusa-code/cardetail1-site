@@ -1179,6 +1179,16 @@ async function resolveCustomerAccountForBooking(booking, opts = {}) {
     if (!resolution.ok || !resolution.customerAccountId) {
       return { customerAccountId: secureIdentity ? null : booking.customerAccountId || null, resolution };
     }
+    if (!secureIdentity) {
+      // Same two-factor contact rule as the conflict-safe link.
+      const { tryGetPrisma } = require('./prisma');
+      const checkPrisma = opts.prisma || tryGetPrisma();
+      const owns = checkPrisma
+        && await require('./appointment-booking-linkage')
+          .contactBelongsToAccount(checkPrisma, booking, resolution.customerAccountId)
+          .catch(() => false);
+      if (!owns) return { customerAccountId: null, resolution };
+    }
     const bookingId = booking.id || booking.bookingId;
     if (bookingId) {
       const { tryGetPrisma } = require('./prisma');
