@@ -62,11 +62,18 @@ Risk class, required proof, observation, overlap and rollback triggers per relea
    - `node sandbox/square-webhook/scripts/verify-build-isolation.mjs`;
    - zip scan: `unzip -Z -l <zip> | grep '^l'` must print nothing;
    - no function shrank compared with the previous production deploy.
+5a. **Build context gate (mandatory precondition, every release).** The deploy rebuilds and re-runs the generator, so the release command itself must carry `BRANCH=master HEAD=master`, not only the dry run. Before publishing, confirm that:
+   - the worktree HEAD equals the validated `origin/master` SHA and is clean, apart from the generated file restored in step 8;
+   - the dry run's generator line shows `CONTEXT=production BRANCH=master`;
+   - with that generated snapshot and an empty environment, `productionRuntimeAllowed({})` from `netlify/lib/twilio-runtime-policy.js` returns `ok:true` (context `production`, branch `master`, host `cardetail1.com`), while a non-production branch, context or host is still refused. Non-production protections must never be relaxed to make this pass.
+   A local branch name baked into the snapshot makes the production runtime treat itself as non-production. It then disables outbound SMS (`non_production_branch`) and affects other branch-gated paths. This happened once, on 2026-12-28, and was rolled back.
 6. **Release.** Takes 12–20 min; run it in the background:
    ```bash
    BRANCH=master HEAD=master .github/netlify-build/node_modules/.bin/netlify deploy --prod --build --context production --message "<PR> <sha8>"
    ```
+   In the deploy output, the generator line must again show `CONTEXT=production BRANCH=master`. If it shows anything else, roll back immediately (§4).
 7. **Verify.**
+   - `twilio-outbox-worker`: two consecutive ticks after publication with `disabled: false` and `error: null`. `disabled: true` with a `non_production_*` reason is a release regression: roll back.
    - `getDeploy`: every function has a non-null `bd`, and `function_schedules` includes all four schedules.
    - `GET /.netlify/functions/recent-work` returns 200.
    - `POST tech-auth {"action":"validate","token":"<random>"}` returns 401 (storage reachable, no crash).
