@@ -42,6 +42,8 @@ const MODULES = [
   'netlify/lib/customer-account-service',
   'netlify/functions/customer-appointment-access',
   'netlify/functions/customer-portal-data',
+  'netlify/functions/customer-portal-auth',
+  'netlify/lib/booking-history',
 ];
 
 function bust() {
@@ -87,6 +89,7 @@ function harness({ bookings = {}, emailFails = false, f4 = false } = {}) {
   process.env.PUBLIC_SITE_URL = 'https://cardetail1.com';
   process.env.CUSTOMER_SESSION_SECRET = 'test-customer-session-secret-32chars-min';
   process.env.RESEND_API_KEY = 'test-resend-key';
+  process.env.RESEND_FROM = 'Sample <no-reply@example.test>';
   process.env.CUSTOMER_TRANSACTIONAL_SMS_ENABLED = '';
   delete process.env.PUBLIC_RATE_LIMIT_CUSTOMER_APPOINTMENT_ACCESS_RESEND_MAX;
   delete process.env.DEPLOY_URL;
@@ -129,18 +132,22 @@ function harness({ bookings = {}, emailFails = false, f4 = false } = {}) {
 
   const cs = require(path.join(ROOT, 'netlify/lib/customer-session'));
   cs.setCustomerSessionStoreFactory(() => sessionStore);
+  const challengeStore = createCasMemoryStore();
+  cs.setAuthChallengeStoreFactory(() => challengeStore);
 
   const rl = require(path.join(ROOT, 'netlify/lib/public-rate-limit'));
   rl.setPublicRateLimitStoreFactory(() => rateStore);
 
   const emails = [];
   const originalFetch = global.fetch;
-  global.fetch = async (url) => {
+  global.fetch = async (url, init = {}) => {
     if (!String(url).includes('api.resend.com')) throw new Error('unexpected_fetch');
     if (emailFails) {
       return { ok: false, status: 500, text: async () => 'provider down' };
     }
-    emails.push({ at: Date.now() });
+    let sent = {};
+    try { sent = JSON.parse(init.body || '{}'); } catch { sent = {}; }
+    emails.push({ at: Date.now(), to: sent.to, text: String(sent.text || '') });
     return { ok: true, status: 200, json: async () => ({ id: `email_${emails.length}` }) };
   };
 
@@ -156,6 +163,7 @@ function harness({ bookings = {}, emailFails = false, f4 = false } = {}) {
     linkage: require(path.join(ROOT, 'netlify/lib/appointment-booking-linkage')),
     accessFn: require(path.join(ROOT, 'netlify/functions/customer-appointment-access')),
     portalFn: require(path.join(ROOT, 'netlify/functions/customer-portal-data')),
+    authFn: require(path.join(ROOT, 'netlify/functions/customer-portal-auth')),
     restore() {
       global.fetch = originalFetch;
       opsDb.setOpsStoreOverride(null);
@@ -163,6 +171,7 @@ function harness({ bookings = {}, emailFails = false, f4 = false } = {}) {
       accessToken.resetAppointmentAccessStoreFactories();
       notif.resetNotificationClaimStoreFactory();
       cs.resetCustomerSessionStoreFactory();
+      cs.resetAuthChallengeStoreFactory();
       rl.resetPublicRateLimitStoreFactory();
       bust();
     },
@@ -276,3 +285,110 @@ for (const f4 of [false, true]) {
 }
 
 test.after(async () => { if (sharedPrisma) await sharedPrisma.$disconnect(); });
+
+// Email-code sign-in through the real handler; the e-mail mock hands back the link.
+async function signIn(h, email, phone, ip) {
+  const before = h.emails.length;
+  const start = await h.authFn.handler({
+    httpMethod: 'POST',
+    headers: { 'content-type': 'application/json', 'x-nf-client-connection-ip': ip },
+    body: JSON.stringify({ action: 'start', email, ...(phone ? { phone } : {}) }),
+  });
+  assert.equal(start.statusCode, 200);
+  const mail = h.emails.slice(before).find((m) => String(m.to).includes(email) || m.text.includes('auth='));
+  if (!mail) return { sent: false };
+  const link = new URL(/https?:\/\/\S+/.exec(mail.text)[0]);
+  const verify = await h.authFn.handler({
+    httpMethod: 'POST',
+    headers: { 'content-type': 'application/json', 'x-nf-client-connection-ip': ip },
+    body: JSON.stringify({ action: 'verify', challengeId: link.searchParams.get('auth'), token: link.searchParams.get('t') }),
+  });
+  const body = JSON.parse(verify.body);
+  const cookie = String(verify.headers?.['Set-Cookie'] || verify.headers?.['set-cookie'] || '');
+  const session = body.sessionToken || (cookie ? cookie.split(';')[0].split('=').slice(1).join('=') : null);
+  return { sent: true, ok: body.ok === true, session };
+}
+
+function familySeed(tag) {
+  const run = `${RUN}${tag}`;
+  const phone = `973555${rnd()}`;
+  const h = `first.${run.toLowerCase()}@example.test`;
+  const m = `second.${run.toLowerCase()}@example.test`;
+  const id = (n) => `CD1-${run}${n}`;
+  const mk = (n, email, date, address) => baseBooking({ id: id(n), firstName: 'Sample', email, phone, preferredDate: date, createdAt: `${date}T10:00:00.000Z`, address, totalPrice: 150 });
+  return {
+    phone, h, m,
+    ids: { h1: id('H1'), h2: id('H2'), m1: id('M1'), m2: id('M2'), n1: id('N1') },
+    bookings: {
+      [id('H1')]: mk('H1', h, '2099-06-01', '1 First St'),
+      [id('H2')]: mk('H2', h, '2099-06-02', '1 First St'),
+      [id('M1')]: mk('M1', m, '2099-07-01', '2 Second St'),
+      [id('M2')]: mk('M2', m, '2099-07-02', '2 Second St'),
+      [id('N1')]: baseBooking({ id: id('N1'), firstName: 'Sample', email: '', phone, preferredDate: '2099-08-01', createdAt: '2099-08-01T10:00:00.000Z', address: '3 Third St', totalPrice: 150 }),
+    },
+  };
+}
+
+for (const f4 of [false, true]) {
+  test(`shared phone: each customer reaches only their own bookings, conflict-safe linking ${f4 ? 'on' : 'off'}`, { skip }, async (t) => {
+    const fam = familySeed(f4 ? 'SN' : 'SF');
+    const priorUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = TEST_URL;
+    const h = harness({ bookings: fam.bookings, f4 });
+    t.after(() => {
+      h.restore();
+      if (priorUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = priorUrl;
+    });
+    // Production keeps every booking in the Postgres mirror (F2): mirror the seed
+    // so history reads take the same path with or without a global DATABASE_URL.
+    const { upsertBookingMirror } = require(path.join(ROOT, 'netlify/lib/booking-prisma-mirror'));
+    for (const booking of Object.values(fam.bookings)) {
+      const mirrored = await upsertBookingMirror(booking, { prisma: h.prisma });
+      assert.ok(mirrored && mirrored.ok, 'seed booking mirrored');
+    }
+    const first = [fam.ids.h1, fam.ids.h2];
+    const second = [fam.ids.m1, fam.ids.m2];
+    const none = (ids, list, msg) => assert.ok(!list.some((id) => ids.includes(id)), msg);
+
+    // First customer: links establish the account with both factors.
+    await openLink(h, fam.ids.h1, fam.h, fam.phone, '203.0.113.30');
+    const hl = await openLink(h, fam.ids.h2, fam.h, fam.phone, '203.0.113.30');
+    const hSeen = idsOf(await portal(h, hl.session, {}, '203.0.113.30'));
+    assert.ok(first.every((id) => hSeen.includes(id)), 'first customer sees their bookings');
+
+    // Second customer, same phone, own e-mail.
+    const ml = await openLink(h, fam.ids.m2, fam.m, fam.phone, '203.0.113.31');
+    assert.ok([302, 400].includes(ml.res.statusCode));
+    if (ml.session) {
+      const mSeen = idsOf(await portal(h, ml.session, {}, '203.0.113.31'));
+      assert.ok(mSeen.includes(fam.ids.m2), 'second customer sees the linked booking');
+      none(mSeen, first, 'second customer link: no first-customer booking');
+    }
+
+    // Phone alone (no e-mail on the booking) is not proof of identity.
+    const nl = await openLink(h, fam.ids.n1, null, fam.phone, '198.51.100.40');
+    if (nl.session) none(idsOf(await portal(h, nl.session, {}, '198.51.100.40')), [...first, ...second], 'phone-only link reaches no account history');
+
+    // E-mail sign-in, with and without the shared phone typed in the form.
+    for (const phone of [null, fam.phone]) {
+      const ms = await signIn(h, fam.m, phone, '203.0.113.32');
+      assert.ok(ms.sent && ms.ok && ms.session, `second customer can sign in (phone typed: ${!!phone})`);
+      const seen = idsOf(await portal(h, ms.session, {}, '203.0.113.32'));
+      assert.ok(second.every((id) => seen.includes(id)), `second customer sign-in shows their bookings (phone typed: ${!!phone})`);
+      none(seen, first, `second customer sign-in: no first-customer booking (phone typed: ${!!phone})`);
+    }
+    const hs = await signIn(h, fam.h, fam.phone, '203.0.113.33');
+    assert.ok(hs.sent && hs.ok && hs.session, 'first customer can sign in');
+    const hsSeen = idsOf(await portal(h, hs.session, {}, '203.0.113.33'));
+    assert.ok(first.every((id) => hsSeen.includes(id)), 'first customer sign-in shows their bookings');
+    none(hsSeen, [...second, fam.ids.n1], 'first customer sign-in: no other booking');
+
+    // A typed phone never widens an e-mail sign-in to another account.
+    const outsider = `outsider.${RUN.toLowerCase()}${f4 ? 'n' : 'f'}@example.test`;
+    const os = await signIn(h, outsider, fam.phone, '198.51.100.41');
+    assert.ok(!os.sent || !os.session || !idsOf(await portal(h, os.session, {}, '198.51.100.41')).some((id) => [...first, ...second].includes(id)), 'unknown e-mail with a known phone gets nothing');
+
+    const profiles = await h.prisma.customerProfile.count({ where: { normalizedPhone: { endsWith: fam.phone } } });
+    assert.ok(profiles <= 1, 'the shared phone sits on at most one profile');
+  });
+}

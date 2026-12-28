@@ -197,6 +197,21 @@ async function createAccountWithProfile(prisma, {
   preferredContactChannel,
 }) {
   const run = async (tx) => {
+    // A contact factor already held by another account is not copied into a
+    // new profile: one phone identifies at most one account.
+    let keptPhone = normalizedPhone || null;
+    if (keptPhone) {
+      // Serialize creations that carry the same phone, so two concurrent
+      // creations cannot both see it as free. Released at commit/rollback.
+      if (typeof tx.$queryRawUnsafe === 'function') {
+        await tx.$queryRawUnsafe(
+          'SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended($1, 0))) AS l',
+          `cd1:customer-profile:phone:${keptPhone}`
+        );
+      }
+      const holders = await findAccountsByContact(tx, { normalizedPhone: keptPhone });
+      if (holders.some((h) => h.profile && h.profile.normalizedPhone === keptPhone)) keptPhone = null;
+    }
     const account = await tx.customerAccount.create({
       data: {
         status: 'active',
@@ -212,8 +227,8 @@ async function createAccountWithProfile(prisma, {
         displayName: displayNameFrom({ firstName, lastName, displayName }),
         email: email || null,
         normalizedEmail: normalizedEmail || null,
-        phone: phone || null,
-        normalizedPhone: normalizedPhone || null,
+        phone: keptPhone ? (phone || null) : null,
+        normalizedPhone: keptPhone,
         timezone: timezone || null,
         preferredContactChannel: preferredContactChannel || null,
       },
@@ -223,7 +238,8 @@ async function createAccountWithProfile(prisma, {
       detail: {
         customerAccountId: account.id,
         hasEmail: !!normalizedEmail,
-        hasPhone: !!normalizedPhone,
+        hasPhone: !!keptPhone,
+        phoneWithheld: !!normalizedPhone && !keptPhone,
         hasStripe: !!stripeCustomerId,
       },
     });

@@ -188,19 +188,28 @@ exports.handler = async (event) => {
 
     let customerAccountId = challenge.customerAccountId || null;
     try {
-      const resolution = await resolveOrCreateCustomerAccount({
+      // Only the e-mail is proven by this sign-in. The typed phone filters the
+      // bookings above and seeds a brand-new profile, never account resolution.
+      const resolveInput = {
         verifiedEmail: challenge.email,
-        verifiedPhone: phoneDigits,
         bookingIds,
         firstName: matches[0]?.firstName,
         lastName: matches[0]?.lastName,
         browserCustomerAccountId: null,
-      }, {
+      };
+      const resolveOpts = {
         allowPhoneOnly: false,
-        createIfMissing: true,
         trustSessionAccountId: false,
         acceptBrowserAccountId: false,
-      });
+      };
+      let resolution = await resolveOrCreateCustomerAccount(resolveInput, { ...resolveOpts, createIfMissing: false });
+      const noAccountYet = !!(resolution && resolution.ok && !resolution.customerAccountId);
+      if (noAccountYet) {
+        resolution = await resolveOrCreateCustomerAccount(
+          { ...resolveInput, verifiedPhone: phoneDigits },
+          { ...resolveOpts, createIfMissing: true }
+        );
+      }
       if (challenge.customerAccountId) {
         const resolvedId = resolution && resolution.customerAccountId;
         const identityDown = !resolution || resolution.error === 'prisma_unavailable' || resolution.status === 'unavailable';
@@ -306,7 +315,8 @@ exports.handler = async (event) => {
   try {
     const resolution = await resolveOrCreateCustomerAccount({
       verifiedEmail: destination,
-      verifiedPhone: phoneDigits || null,
+      // The typed phone is not proven here; it only filters the bookings.
+      verifiedPhone: null,
       bookingIds: matches.map((b) => b.id || b.bookingId).filter(Boolean),
       browserCustomerAccountId: null,
     }, {

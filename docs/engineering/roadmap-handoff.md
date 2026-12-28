@@ -29,7 +29,7 @@ Known #478 limits: the inline hub fallback (used only when the hub bridge script
 | Activate F2 (`CD1_DURABLE_BOOKING_MIRROR`) | READY FOR OWNER DECISION | #494 live with F2 OFF (`6b26d910`); ETag + preservation checks passed 2026-12-19 (re-run `scripts/f2-preactivation-check.js` on the day); same-day backup; owner approval; 72 h plan in [features/f2-reconciliation-budget.md](features/f2-reconciliation-budget.md) |
 | Activate F4 (`CD1_CONFLICT_SAFE_ACCOUNT_LINK`) | NO-GO | After F2; paired identity dry-run; two-store disposable verification |
 | Automatic confirmation | NO-GO to run; confirm paused | F1 owner alert and pending queue validated; F5 minimum; owner decision |
-| CRM assisted writes | NO-GO | F4 active; F5 minimum |
+| CRM assisted writes | NO-GO | F4 active; F5 minimum; CRM contact matching on the two-factor rule (mandatory, see [features/crm.md](features/crm.md)) |
 | Google Ads optimization | NO-GO | #478 live and ≥ 14 days of v2 events reconciled with real bookings |
 | Marketing & Revenue Intelligence | NO-GO | F6 lineage classification; reporting beyond the 500-event window; v2 data |
 | Overall production stability | GO, conditional | Stable for manually reviewed intake; P1 items F7 and F9 open |
@@ -91,6 +91,7 @@ Mandatory, in order:
 6. F5 minimum and F10 before reopening automatic confirmation or CRM writes.
 7. F6 before any financial or marketing reporting.
 8. F3 before `CD1_REQUEST_EXPIRY=enforce`; F8.
+9. Selective encryption of admin-only fields (envelope encryption, separate key scoped to admin functions, no customer contact fields): on the roadmap, **conditional on individual admin identities** (F8 / per-person admin principals with read audit) being live first. Not before F5 observation closes.
 
 Optional: `vehicle_selected` in the hub fallback; automatic retry of `409` on admin edits; F12; RevOps reporting beyond 500 events; CI documentation-contradiction test.
 

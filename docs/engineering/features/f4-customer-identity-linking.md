@@ -22,3 +22,5 @@ The flag is OFF by default. Mixed writers from older deployments cannot particip
 ## Session account scope (independent of the flag)
 
 An appointment-link session carries an account only when the booking contact matches that account on both email and phone, the rule the conflict-safe link uses; otherwise it is scoped to its own booking. Notification-time resolution applies the same rule before linking a booking or recording account consent. Session records written before sessions carried a `basis` keep their account only when the account profile matches both of their contact factors, and are otherwise refused (the visitor signs in again). Regression: `tests/portal-link-scope-postgres.test.js` (local or CI disposable PostgreSQL), with the flag on and off.
+
+A new account never takes over a contact factor that another account already holds: the phone is left out of the new profile (`customer_account.created` audit carries `phoneWithheld`). Regression: `tests/profile-contact-uniqueness-postgres.test.js`. Every session-minting caller is listed in `tests/customer-session-callers.test.js` and must state its `basis`.
