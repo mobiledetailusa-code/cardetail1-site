@@ -61,3 +61,20 @@ test('a new account does not take over a phone another account holds', { skip },
   }).catch(() => null);
   if (audit) assert.equal(audit.detail.phoneWithheld, true);
 });
+
+test('simultaneous creations with one phone leave it on a single profile', { skip }, async (t) => {
+  delete process.env.CD1_CONFLICT_SAFE_ACCOUNT_LINK;
+  const { svc } = load();
+  t.after(async () => { await prisma.$disconnect(); });
+  for (let round = 0; round < 3; round += 1) {
+    const run = `${Date.now().toString(36)}${round}${Math.floor(Math.random() * 1e4)}`;
+    const phone = `862555${String(1000 + Math.floor(Math.random() * 9000))}`;
+    const results = await Promise.all(Array.from({ length: 6 }, (_, i) => svc.resolveOrCreateCustomerAccount(
+      { verifiedEmail: `parallel${i}.${run}@example.test`, verifiedPhone: phone },
+      { ...OPTS, prisma }
+    )));
+    assert.equal(new Set(results.map((r) => r.customerAccountId).filter(Boolean)).size, 6, 'one account per e-mail');
+    const withPhone = await prisma.customerProfile.count({ where: { normalizedPhone: svc.normalizePhone(phone) } });
+    assert.equal(withPhone, 1, `round ${round}: the phone sits on exactly one profile`);
+  }
+});
