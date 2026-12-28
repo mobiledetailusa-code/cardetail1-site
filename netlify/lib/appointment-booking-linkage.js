@@ -308,6 +308,7 @@ async function reconcileAccountLink(id, marker, { prisma, signal } = {}) {
 
 module.exports = {
   identityLinkEnabled,
+  contactBelongsToAccount,
   accountLinkBlocked,
   verifiedOwnership,
   ownershipAllows,

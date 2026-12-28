@@ -18,3 +18,7 @@ The December 11 production audit reported zero active two-owner conflicts and tw
 ## Release limits
 
 The flag is OFF by default. Mixed writers from older deployments cannot participate in the intent protocol. Activation requires compatible writers and disposable two-store verification before the owner authorizes enabling the flag. One-factor bookings, unavailable stores, ambiguous contact, orphaned legacy records and quarantined operations can require owner review. PostgreSQL lacks an operation-ID field, so there is no automatic compensation or transfer of an account link. The portal denies cross-store conflicts while an authorized owner investigates. No merge or historical write is part of this PR.
+
+## Session account scope (independent of the flag)
+
+An appointment-link session carries an account only when the booking contact matches that account on both email and phone, the rule the conflict-safe link uses; otherwise it is scoped to its own booking. Notification-time resolution applies the same rule before linking a booking or recording account consent. Session records written before sessions carried a `basis` keep their account only when the account profile matches both of their contact factors, and are otherwise refused (the visitor signs in again). Regression: `tests/portal-link-scope-postgres.test.js` (local or CI disposable PostgreSQL), with the flag on and off.

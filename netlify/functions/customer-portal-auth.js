@@ -234,6 +234,7 @@ exports.handler = async (event) => {
         email: challenge.email,
         bookingIds,
         customerAccountId,
+        basis: 'verified_login',
       }));
     } catch {
       return authUnavailable();

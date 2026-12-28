@@ -167,7 +167,7 @@ async function validateCustomerSession(event) {
   const recordExp = Number(record.exp) || 0;
   if (!recordExp || Date.now() > recordExp) return { ok: false, error: 'session_invalid' };
 
-  return {
+  const session = {
     ok: true,
     scope: payload.scope || record.scope || 'account',
     sessionId: payload.sid,
@@ -175,8 +175,41 @@ async function validateCustomerSession(event) {
     phoneDigits: payload.phoneDigits || record.phoneDigits || null,
     emailHash: payload.emailHash || record.emailHash || null,
     bookingIds: payload.bookingIds || record.bookingIds || [],
+    basis: payload.basis || record.basis || null,
     exp: payload.exp,
   };
+  const authority = await legacyAccountAuthority(session);
+  if (authority.ok) return session;
+  // Cannot tell: keep the session, drop what only the account would grant.
+  if (authority.unavailable) return { ...session, customerAccountId: null, bookingIds: [] };
+  return { ok: false, error: 'session_invalid' };
+}
+
+/**
+ * Records written before sessions carried a basis keep their account only
+ * when the account profile matches both of their contact factors; otherwise
+ * the visitor signs in again.
+ */
+async function legacyAccountAuthority(session) {
+  if (!session.customerAccountId || session.basis) return { ok: true };
+  if (!session.phoneDigits || !session.emailHash) return { ok: true };
+  let prisma = null;
+  try { prisma = require('./prisma').tryGetPrisma(); } catch { prisma = null; }
+  if (!prisma) return { ok: false, unavailable: true };
+  try {
+    const profile = await prisma.customerProfile.findUnique({
+      where: { customerAccountId: String(session.customerAccountId) },
+      include: { account: true },
+    });
+    if (!profile || !profile.account || profile.account.status !== 'active') return { ok: false };
+    const emailNorm = String(profile.normalizedEmail || '').trim().toLowerCase();
+    const emailHash = emailNorm ? crypto.createHash('sha256').update(emailNorm).digest('base64url') : null;
+    const { phonesMatch } = require('./phone-auth');
+    const phoneOk = !!profile.normalizedPhone && phonesMatch(profile.normalizedPhone, session.phoneDigits);
+    return { ok: emailHash === session.emailHash && phoneOk };
+  } catch {
+    return { ok: false, unavailable: true };
+  }
 }
 
 /**
@@ -214,6 +247,7 @@ async function createAccountSession({
   email,
   bookingIds = [],
   customerAccountId = null,
+  basis = 'issued',
 } = {}) {
   const sid = `cs_${crypto.randomBytes(12).toString('base64url')}`;
   const exp = Date.now() + SESSION_TTL_MS;
@@ -231,6 +265,9 @@ async function createAccountSession({
     phoneDigits: phoneDigits || null,
     emailHash,
     bookingIds: Array.isArray(bookingIds) ? bookingIds.slice(0, 50) : [],
+    // Every session minted from here on records the basis of its account
+    // authority; only records written before that are rechecked on read.
+    basis: customerAccountId && ['verified_login', 'booking_contact', 'issued'].includes(basis) ? basis : null,
     exp,
   };
   const token = signSessionPayload(payload);

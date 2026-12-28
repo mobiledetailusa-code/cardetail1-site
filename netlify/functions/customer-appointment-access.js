@@ -218,6 +218,22 @@ function crossStoreIdentityEnabled() {
   return require('../lib/appointment-booking-linkage').identityLinkEnabled();
 }
 
+/**
+ * Account scope for a link session follows the same two-factor contact rule as
+ * the conflict-safe link, whatever the flag says. Unknown means no account.
+ */
+async function bookingContactOwnsAccount(booking, customerAccountId) {
+  if (!customerAccountId) return false;
+  try {
+    const { tryGetPrisma } = require('../lib/prisma');
+    const prisma = tryGetPrisma();
+    if (!prisma) return false;
+    return await require('../lib/appointment-booking-linkage').contactBelongsToAccount(prisma, booking, customerAccountId);
+  } catch {
+    return false;
+  }
+}
+
 async function loadBooking(bookingId) {
   const id = String(bookingId || '').trim();
   if (!id) return null;
@@ -349,30 +365,39 @@ async function issueAppointmentSession(booking, tokenRecord, cid, rawToken) {
       ) {
         return invalidLinkPage(cid);
       }
-      customerAccountId = resolution.customerAccountId;
-      try {
-        const { tryGetPrisma } = require('../lib/prisma');
-        const prisma = tryGetPrisma();
-        if (prisma && !crossStoreIdentityEnabled()) {
-          await linkBookingToAccount(prisma, {
-            bookingId,
-            customerAccountId,
-          }).catch(() => null);
-        }
-      } catch { /* ignore */ }
-      await backfillBookingsOnLogin({
-        customerAccountId,
-        verifiedEmail: email,
-        verifiedPhone: phoneDigits,
-        bookingIds: [bookingId],
-        blobBookings: [booking],
-      }).catch(() => null);
+      const contactOwns = crossStoreIdentityEnabled()
+        || await bookingContactOwnsAccount(booking, resolution.customerAccountId);
+      customerAccountId = contactOwns ? resolution.customerAccountId : null;
+      if (contactOwns) {
+        try {
+          const { tryGetPrisma } = require('../lib/prisma');
+          const prisma = tryGetPrisma();
+          if (prisma && !crossStoreIdentityEnabled()) {
+            await linkBookingToAccount(prisma, {
+              bookingId,
+              customerAccountId,
+            }).catch(() => null);
+          }
+        } catch { /* ignore */ }
+        await backfillBookingsOnLogin({
+          customerAccountId,
+          verifiedEmail: email,
+          verifiedPhone: phoneDigits,
+          bookingIds: [bookingId],
+          blobBookings: [booking],
+        }).catch(() => null);
+      }
     }
   } catch {
     if (crossStoreIdentityEnabled()) return temporaryUnavailablePage(cid);
     // Session can still be created from booking contact when Prisma is unavailable.
   }
 
+  // An account carried by the token or the booking record is held to the same rule.
+  if (customerAccountId && !crossStoreIdentityEnabled()
+    && !await bookingContactOwnsAccount(booking, customerAccountId)) {
+    customerAccountId = null;
+  }
   if (customerAccountId) {
     const linkage = await linkBookingToAccountDurably({
       bookingId,
@@ -406,6 +431,7 @@ async function issueAppointmentSession(booking, tokenRecord, cid, rawToken) {
       email,
       bookingIds,
       customerAccountId,
+      basis: customerAccountId ? 'booking_contact' : null,
     }));
   } catch (e) {
     console.warn('[customer-appointment-access] session create failed', {
@@ -585,24 +611,28 @@ async function exchangeToken(rawToken, event) {
       ) {
         return invalidLinkPage(cid);
       }
-      customerAccountId = resolution.customerAccountId;
-      try {
-        const { tryGetPrisma } = require('../lib/prisma');
-        const prisma = tryGetPrisma();
-        if (prisma && !crossStoreIdentityEnabled()) {
-          await linkBookingToAccount(prisma, {
-            bookingId,
-            customerAccountId,
-          }).catch(() => null);
-        }
-      } catch { /* ignore */ }
-      await backfillBookingsOnLogin({
-        customerAccountId,
-        verifiedEmail: email,
-        verifiedPhone: phoneDigits,
-        bookingIds: [bookingId],
-        blobBookings: [booking],
-      }).catch(() => null);
+      const contactOwns = crossStoreIdentityEnabled()
+        || await bookingContactOwnsAccount(booking, resolution.customerAccountId);
+      customerAccountId = contactOwns ? resolution.customerAccountId : null;
+      if (contactOwns) {
+        try {
+          const { tryGetPrisma } = require('../lib/prisma');
+          const prisma = tryGetPrisma();
+          if (prisma && !crossStoreIdentityEnabled()) {
+            await linkBookingToAccount(prisma, {
+              bookingId,
+              customerAccountId,
+            }).catch(() => null);
+          }
+        } catch { /* ignore */ }
+        await backfillBookingsOnLogin({
+          customerAccountId,
+          verifiedEmail: email,
+          verifiedPhone: phoneDigits,
+          bookingIds: [bookingId],
+          blobBookings: [booking],
+        }).catch(() => null);
+      }
     }
   } catch {
     if (crossStoreIdentityEnabled()) return temporaryUnavailablePage(cid);
@@ -610,6 +640,11 @@ async function exchangeToken(rawToken, event) {
   }
 
   // Durable ownership before consume — refused links must remain reusable.
+  // An account carried by the token or the booking record is held to the same rule.
+  if (customerAccountId && !crossStoreIdentityEnabled()
+    && !await bookingContactOwnsAccount(booking, customerAccountId)) {
+    customerAccountId = null;
+  }
   if (customerAccountId) {
     const linkage = await linkBookingToAccountDurably({
       bookingId,
@@ -665,6 +700,7 @@ async function exchangeToken(rawToken, event) {
       email,
       bookingIds,
       customerAccountId,
+      basis: customerAccountId ? 'booking_contact' : null,
     }));
   } catch (e) {
     console.warn('[customer-appointment-access] session create failed after consume', {
