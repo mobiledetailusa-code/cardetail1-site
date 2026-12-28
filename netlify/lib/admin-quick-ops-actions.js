@@ -330,6 +330,11 @@ function deliveryFromOutbox(outbox) {
   const status = String(outbox.status || '');
   if (status === 'delivered' && sid) return { delivery: 'delivered', reason: null };
   if (sid && (status === 'accepted' || status === 'sent')) return { delivery: 'accepted', reason: null };
+  // F5 (D3): an ambiguous text may have reached the customer: never "not sent".
+  if (require('./notification-delivery-state').smsAmbiguousOpen(outbox)
+    || (status === 'accepted' && outbox.submitStartedAt && !sid)) {
+    return { delivery: 'unconfirmed', reason: 'delivery_unknown' };
+  }
   if (status === 'failed') return { delivery: 'failed', reason: code || 'not_sent' };
   return { delivery: 'pending', reason: code || null };
 }
@@ -343,6 +348,7 @@ function paymentLinkMessage(result = {}) {
   if (result.delivery === 'delivered') return 'Payment link delivered.';
   if (result.delivery === 'accepted') return 'Payment link accepted by the provider.';
   if (result.delivery === 'pending') return 'Payment link send is pending.';
+  if (result.delivery === 'unconfirmed') return 'Payment link delivery is unconfirmed: it may have been sent. Check Deliveries before sending again.';
   const reason = safeDeliveryReason(result.reason || result.error);
   return reason ? `Payment link was not sent. ${reason}` : 'Payment link was not sent.';
 }
@@ -358,6 +364,7 @@ function extraProposalMessage(result = {}, amountLabel) {
   if (result.delivery === 'delivered') return `${saved} Approval text delivered.`;
   if (result.delivery === 'accepted') return `${saved} Approval text accepted by the provider.`;
   if (result.delivery === 'pending') return `${saved} Approval text send is pending.`;
+  if (result.delivery === 'unconfirmed') return `${saved} Approval text delivery is unconfirmed: it may have been sent.`;
   const reason = safeDeliveryReason(result.reason || result.error);
   return reason
     ? `${saved} The approval text was not sent. ${reason}`
@@ -377,6 +384,7 @@ function arrivalMessage(result = {}, repeat) {
   if (result.delivery === 'delivered') return 'Arrival recorded. Customer text delivered.';
   if (result.delivery === 'accepted') return 'Arrival recorded. Customer text accepted by the provider.';
   if (result.delivery === 'pending') return 'Arrival recorded. Customer text send is pending.';
+  if (result.delivery === 'unconfirmed') return 'Arrival recorded. Customer text delivery is unconfirmed: it may have been sent.';
   const reason = safeDeliveryReason(result.reason || result.error);
   return reason
     ? `Arrival recorded. Customer text was not sent. ${reason}`
@@ -387,10 +395,11 @@ async function resetOutboxForRetry(prisma, outbox) {
   if (!prisma || !prisma.smsOutbox || !outbox || !outbox.id) return outbox;
   if (outbox.lastErrorCode === 'suppressed') return outbox;
   if (outbox.providerMessageSid && ['accepted', 'sent', 'delivered'].includes(outbox.status)) return outbox;
+  // F5: a started attempt with no outcome, or an ambiguous row, is never reset
+  // unless Twilio reported a failure or the owner confirmed it was not received.
+  if (!require('./notification-delivery-state').smsResendAllowed(outbox)) return outbox;
   const failed = outbox.status === 'failed';
-  // F5: a started attempt with no outcome (or an ambiguous row) is never reset.
-  const waiting = outbox.status === 'accepted' && !outbox.providerMessageSid && outbox.lastErrorCode
-    && !outbox.submitStartedAt;
+  const waiting = outbox.status === 'accepted' && !outbox.providerMessageSid && outbox.lastErrorCode;
   if (!failed && !waiting) return outbox;
   return prisma.smsOutbox.update({
     where: { id: outbox.id },
@@ -400,6 +409,10 @@ async function resetOutboxForRetry(prisma, outbox) {
       submitAttemptId: null,
       submitStartedAt: null,
       submitBodyHash: null,
+      ambiguousAt: null,
+      resolvedAt: null,
+      resolvedBy: null,
+      resolution: null,
       leaseToken: null,
       leaseExpiresAt: null,
       availableAt: new Date(),

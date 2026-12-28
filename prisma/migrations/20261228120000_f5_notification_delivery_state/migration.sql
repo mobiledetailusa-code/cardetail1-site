@@ -1,13 +1,10 @@
 -- F5 minimum: notification delivery state.
--- Additive only: one enum value, nullable SmsOutbox columns, one new table.
--- The enum value cannot be dropped without recreating the type; code that does
--- not know it only claims 'accepted' rows, so 'ambiguous' rows stay untouched.
+-- Additive only: nullable SmsOutbox columns and one new table. No value is added
+-- to "SmsOutboxStatus": an ambiguous SMS is stored as 'failed' + "ambiguousAt", so
+-- the release before F5 still reads every row (rollback compatibility).
 -- Production apply is a separate owner-approved event (runbooks: Recovery).
 -- CreateEnum
 CREATE TYPE "NotificationDeliveryStatus" AS ENUM ('claimed', 'submitting', 'accepted', 'ambiguous', 'failed_retryable', 'failed_permanent', 'suppressed');
-
--- AlterEnum
-ALTER TYPE "SmsOutboxStatus" ADD VALUE 'ambiguous';
 
 -- AlterTable
 ALTER TABLE "SmsOutbox" ADD COLUMN     "ambiguousAt" TIMESTAMP(3),

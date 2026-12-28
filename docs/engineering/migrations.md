@@ -16,7 +16,7 @@ Run `scripts/migration-drift-check.js` before every release, as runbooks §3 ste
 - **Effect of the two missing migrations:** reading or creating an Owner Studio catalog draft failed with Prisma `P2022`, while `probeOwnerStudioCatalogSchema` reported `ready`, because it selects only `id`. In production the catalog API answers `403 owner_studio_disabled` before reaching the database (`OWNER_STUDIO_ENABLED` is off), so the defect was latent and never user-visible.
 
 - **2026-12-27 (Event A of release `0aa0925d`, before deploy `6b307e94` at 03:14Z):** `20261222120000_sms_owner_reply_conversations` applied with owner authorization; 10/10 applied, zero drift.
-- **Pending (draft PR, not authorized):** `20261228120000_f5_notification_delivery_state` (F5 minimum). Additive: one value `ambiguous` in `SmsOutboxStatus` (cannot be dropped without recreating the type), eight nullable `SmsOutbox` columns, a unique index on `SmsOutbox.submitAttemptId`, and the new table `NotificationDelivery`. It must be applied before the code that reads those columns is deployed (Event A, then Event B).
+- **Pending (draft PR, not authorized):** `20261228120000_f5_notification_delivery_state` (F5 minimum). Additive and rollback compatible: no new enum value (an ambiguous SMS is `failed` + `ambiguousAt`), eight nullable `SmsOutbox` columns, a unique index on `SmsOutbox.submitAttemptId`, and the new table `NotificationDelivery`. It must be applied before the code that reads those columns is deployed (Event A, then Event B).
 
 ## Procedure
 1. **Preconditions, all required:**

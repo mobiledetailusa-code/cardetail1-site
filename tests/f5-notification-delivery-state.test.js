@@ -79,8 +79,11 @@ describe('display states never present provider acceptance as delivery', () => {
     assert.equal(state.smsDisplayState({ status: 'sent' }), 'accepted_by_provider');
     assert.equal(state.smsDisplayState({ status: 'delivered' }), 'delivered');
     assert.equal(state.smsDisplayState({ status: 'failed' }), 'failed');
-    assert.equal(state.smsDisplayState({ status: 'ambiguous' }), 'ambiguous');
-    assert.equal(state.smsDisplayState({ status: 'ambiguous', resolvedAt: new Date() }), 'resolved_manually');
+    const amb = { status: 'failed', ambiguousAt: new Date() };
+    assert.equal(state.smsDisplayState(amb), 'ambiguous');
+    assert.equal(state.smsDisplayState({ ...amb, resolvedAt: new Date(), resolution: 'confirmed_received' }), 'resolved_manually');
+    assert.equal(state.smsDisplayState({ ...amb, resolvedAt: new Date(), resolution: 'provider_reported' }), 'failed');
+    assert.equal(state.smsDisplayState({ ...amb, status: 'delivered', resolvedAt: new Date(), resolution: 'provider_reported' }), 'delivered');
   });
   it('e-mail', () => {
     assert.equal(state.emailDisplayState({ status: 'accepted' }), 'accepted_by_provider');
@@ -96,11 +99,12 @@ describe('rollback guards (gate off)', () => {
 
   it('an ambiguous ledger entry is terminal and is never retried by the repair path', () => {
     const ledger = txn.markChannelResult({}, 'k', { ambiguous: true, reason: 'resend_TimeoutError' });
-    assert.equal(ledger.k.status, 'ambiguous');
+    assert.equal(ledger.k.status, 'suppressed', 'a value every release treats as final');
+    assert.equal(ledger.k.ambiguous, true, 'explicitly ambiguous, not an opt-out');
     assert.ok(txn.channelTerminal(ledger, 'k'));
     assert.equal(txn.channelAlreadySent(ledger, 'k'), false, 'not reported as sent');
     assert.equal(delivery.deliveryChannelRetryable(ledger.k), false);
-    const booking = { notificationDelivery: { updatedAt: 'x', adminEmail: { status: 'sent' }, adminSms: { status: 'sent' }, customerEmail: { status: 'ambiguous' }, customerSms: { status: 'sent' } } };
+    const booking = { notificationDelivery: { updatedAt: 'x', adminEmail: { status: 'sent' }, adminSms: { status: 'sent' }, customerEmail: { status: 'suppressed', ambiguous: true }, customerSms: { status: 'sent' } } };
     assert.equal(delivery.bookingCreatedNotificationsIncomplete(booking), false);
   });
 
@@ -113,16 +117,16 @@ describe('rollback guards (gate off)', () => {
     const crypto = require('crypto');
     const keyValue = 'booking:confirmed:v1:email';
     const claimKey = `claim_${crypto.createHash('sha256').update(keyValue).digest('hex').slice(0, 32)}`;
-    data.set(claimKey, { status: 'ambiguous', at: new Date(0).toISOString() });
+    data.set(claimKey, { status: txn.claimStatusFor({ ambiguous: true }), at: new Date(0).toISOString() });
     const r = await txn.claimChannelSend(keyValue);
     assert.equal(r.claimed, false);
-    assert.equal(r.reason, 'ambiguous');
+    assert.equal(r.reason, 'suppressed');
   });
 
   it('decoupled booking-created senders skip an ambiguous channel', async () => {
     let calls = 0;
     const senders = { customerEmail: async () => { calls += 1; return { sent: true }; } };
-    await delivery.sendNotificationsDecoupled({ notificationDelivery: { customerEmail: { status: 'ambiguous' } } }, senders);
+    await delivery.sendNotificationsDecoupled({ notificationDelivery: { customerEmail: { status: 'suppressed', ambiguous: true } } }, senders);
     assert.equal(calls, 0);
   });
 
@@ -130,6 +134,38 @@ describe('rollback guards (gate off)', () => {
     const r = await txn.sendTransactionalEmail({ to: 'a@example.com', subject: 's', text: 't', idempotencyKey: 'abcdefgh' }, { env: {} });
     // Legacy path without RESEND_API_KEY: skipped, nothing tracked.
     assert.equal(r.skipped, true);
+  });
+});
+
+describe('owner resend rule (D2)', () => {
+  const amb = { status: 'failed', ambiguousAt: new Date() };
+  it('an ambiguous text is resent only after "not received" or a Twilio-reported failure', () => {
+    assert.equal(state.smsResendAllowed({ status: 'failed' }), true, 'plain failures keep the existing rule');
+    assert.equal(state.smsResendAllowed(amb), false);
+    for (const resolution of ['confirmed_received', 'contacted_customer', 'no_action_needed']) {
+      assert.equal(state.smsResendAllowed({ ...amb, resolvedAt: new Date(), resolution }), false, resolution);
+    }
+    assert.equal(state.smsResendAllowed({ ...amb, resolvedAt: new Date(), resolution: 'confirmed_not_received' }), true);
+    assert.equal(state.smsResendAllowed({ ...amb, resolvedAt: new Date(), resolution: 'provider_reported' }), true);
+    assert.equal(state.smsResendAllowed({ ...amb, status: 'sent', resolvedAt: new Date(), resolution: 'provider_reported' }), false);
+    assert.equal(state.smsResendAllowed({ status: 'accepted', submitStartedAt: new Date() }), false, 'attempt in flight');
+  });
+});
+
+describe('rollback gate script', () => {
+  const gate = require('../scripts/f5-rollback-check');
+  it('blocks on attempts in flight and flags owner attention otherwise', () => {
+    const zero = Object.fromEntries(Object.keys(gate.QUERIES).map((k) => [k, 0]));
+    assert.equal(gate.verdict(zero).ok, true);
+    assert.equal(gate.verdict({ ...zero, sms_in_flight: 1 }).ok, false);
+    assert.equal(gate.verdict({ ...zero, email_submitting: 2 }).ok, false);
+    const v = gate.verdict({ ...zero, sms_ambiguous_open: 3 });
+    assert.equal(v.ok, true);
+    assert.deepEqual(v.attention, ['sms_ambiguous_open']);
+  });
+  it('forces a read-only session and selects no personal data', () => {
+    assert.match(gate.readOnlyUrl('postgresql://u@h:5432/d?options=x'), /default_transaction_read_only%3Don/);
+    for (const sql of Object.values(gate.QUERIES)) assert.match(sql, /^select count\(\*\)::int n from /);
   });
 });
 

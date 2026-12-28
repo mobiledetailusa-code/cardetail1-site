@@ -37,8 +37,7 @@ function settledSmsWhere(cutoff) {
     OR: [
       { status: 'delivered' },
       { status: 'failed', resolvedAt: { not: null } },
-      { status: 'failed', lastErrorCode: { in: SYSTEM_CLOSED_ERROR_CODES } },
-      { status: 'ambiguous', resolvedAt: { not: null } },
+      { status: 'failed', ambiguousAt: null, lastErrorCode: { in: SYSTEM_CLOSED_ERROR_CODES } },
     ],
   };
 }

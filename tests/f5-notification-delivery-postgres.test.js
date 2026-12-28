@@ -15,7 +15,7 @@
 
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { getPrisma, prismaConfigured } = require('../netlify/lib/prisma');
+const { createIsolatedPrismaClient, prismaConfigured, poolOptions } = require('../netlify/lib/prisma');
 
 const outbox = require('../netlify/lib/sms-outbox');
 const email = require('../netlify/lib/email-delivery');
@@ -126,6 +126,12 @@ function mail(label, extra = {}) {
   };
 }
 
+function assertSmsAmbiguous(row) {
+  assert.equal(row.status, 'failed', 'ambiguous SMS is stored as failed (rollback compatible)');
+  assert.ok(row.ambiguousAt, 'and marked ambiguous explicitly');
+  assert.equal(state.smsDisplayState(row), 'ambiguous');
+}
+
 async function wipe() {
   await prisma.smsOutbox.deleteMany({ where: { idempotencyKey: { startsWith: RUN } } });
   await prisma.notificationDelivery.deleteMany({ where: { idempotencyKey: { startsWith: RUN } } });
@@ -133,8 +139,43 @@ async function wipe() {
 }
 
 describe('F5 notification delivery state on PostgreSQL', { skip }, () => {
-  before(async () => { prisma = getPrisma(); await wipe(); });
-  after(async () => { await wipe(); endpoint.__setDependenciesForTests(null); });
+  // Own schema: the outbox worker drains every claimable row, so sharing the
+  // public tables with suites that run in parallel would mix their rows.
+  const SCHEMA = `f5_${RUN.toLowerCase()}`;
+  let owner;
+  before(async () => {
+    owner = createIsolatedPrismaClient(); // refuses anything but a disposable database
+    const q = (t) => `"${SCHEMA}"."${t}"`;
+    for (const sql of [
+      `CREATE SCHEMA "${SCHEMA}"`,
+      `CREATE TYPE ${q('SmsOutboxStatus')} AS ENUM ('accepted', 'sent', 'delivered', 'failed')`,
+      `CREATE TYPE ${q('NotificationDeliveryStatus')} AS ENUM ('claimed', 'submitting', 'accepted', 'ambiguous', 'failed_retryable', 'failed_permanent', 'suppressed')`,
+      `CREATE TABLE ${q('SmsOutbox')} (LIKE public."SmsOutbox" INCLUDING DEFAULTS INCLUDING CONSTRAINTS)`,
+      `ALTER TABLE ${q('SmsOutbox')} ALTER COLUMN "status" DROP DEFAULT,
+        ALTER COLUMN "status" TYPE ${q('SmsOutboxStatus')} USING "status"::text::${q('SmsOutboxStatus')},
+        ALTER COLUMN "status" SET DEFAULT 'accepted',
+        ADD PRIMARY KEY ("id"), ADD UNIQUE ("idempotencyKey"), ADD UNIQUE ("providerMessageSid"), ADD UNIQUE ("submitAttemptId")`,
+      `CREATE TABLE ${q('NotificationDelivery')} (LIKE public."NotificationDelivery" INCLUDING DEFAULTS INCLUDING CONSTRAINTS)`,
+      `ALTER TABLE ${q('NotificationDelivery')} ALTER COLUMN "status" DROP DEFAULT,
+        ALTER COLUMN "status" TYPE ${q('NotificationDeliveryStatus')} USING "status"::text::${q('NotificationDeliveryStatus')},
+        ALTER COLUMN "status" SET DEFAULT 'claimed',
+        ADD PRIMARY KEY ("id"), ADD UNIQUE ("idempotencyKey"), ADD UNIQUE ("providerIdempotencyKey")`,
+      `CREATE TABLE ${q('AuditEvent')} (LIKE public."AuditEvent" INCLUDING DEFAULTS INCLUDING CONSTRAINTS)`,
+      `ALTER TABLE ${q('AuditEvent')} ADD PRIMARY KEY ("id")`,
+    ]) await owner.$executeRawUnsafe(sql);
+    const { PrismaClient } = require('@prisma/client');
+    const { PrismaPg } = require('@prisma/adapter-pg');
+    const url = process.env.DATABASE_URL;
+    prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url, ...poolOptions(url), max: 8 }, { schema: SCHEMA }) });
+  });
+  after(async () => {
+    endpoint.__setDependenciesForTests(null);
+    if (prisma) await prisma.$disconnect();
+    if (owner) {
+      await owner.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
+      await owner.$disconnect();
+    }
+  });
   beforeEach(async () => { await wipe(); });
 
   describe('SMS', () => {
@@ -159,7 +200,7 @@ describe('F5 notification delivery state on PostgreSQL', { skip }, () => {
       const r = await outbox.processSmsOutbox({ prisma, env: ON, provider });
       assert.equal(r.results[0].ambiguous, true);
       const saved = await prisma.smsOutbox.findUnique({ where: { id: row.id } });
-      assert.equal(saved.status, 'ambiguous');
+      assertSmsAmbiguous(saved);
       assert.equal(saved.lastErrorCode, 'ECONNRESET');
       const later = twilio();
       for (const env of [ON, OFF]) {
@@ -174,7 +215,7 @@ describe('F5 notification delivery state on PostgreSQL', { skip }, () => {
       const row = await enqueue('5xx');
       const r = await outbox.processSmsOutbox({ prisma, env: ON, provider: twilio({ throws: () => httpError(503) }) });
       assert.equal(r.results[0].ambiguous, true);
-      assert.equal((await prisma.smsOutbox.findUnique({ where: { id: row.id } })).status, 'ambiguous');
+      assertSmsAmbiguous((await prisma.smsOutbox.findUnique({ where: { id: row.id } })));
     });
 
     it('an interrupted send (process stopped after the call) is classified ambiguous with the gate off, and Twilio binds it', async () => {
@@ -189,7 +230,7 @@ describe('F5 notification delivery state on PostgreSQL', { skip }, () => {
       assert.equal(run.processed, 0);
       assert.equal(provider.calls.length, 0);
       let saved = await prisma.smsOutbox.findUnique({ where: { id: row.id } });
-      assert.equal(saved.status, 'ambiguous');
+      assertSmsAmbiguous(saved);
       assert.equal(saved.lastErrorCode, 'submit_interrupted');
       // The cancel path must not call it superseded either.
       // Twilio's callback names the attempt: the SID is bound from the provider itself.
@@ -217,7 +258,7 @@ describe('F5 notification delivery state on PostgreSQL', { skip }, () => {
       for (let i = 1; i <= 5; i += 1) {
         await outbox.processSmsOutbox({ prisma, env: ON, provider: twilio(), now: new Date(Date.now() + i * 24 * HOUR) });
       }
-      assert.equal((await prisma.smsOutbox.findUnique({ where: { id: row.id } })).status, 'ambiguous');
+      assertSmsAmbiguous((await prisma.smsOutbox.findUnique({ where: { id: row.id } })));
     });
 
     it('callbacks out of order and duplicated never move a final status back', async () => {
@@ -448,6 +489,94 @@ describe('F5 notification delivery state on PostgreSQL', { skip }, () => {
     });
   });
 
+  describe('Late callbacks', () => {
+    it('a late Twilio report settles an ambiguous text, also after an owner resolution (which is kept)', async () => {
+      const a = await enqueue('late-a');
+      const b = await enqueue('late-b');
+      await outbox.processSmsOutbox({ prisma, env: ON, provider: twilio({ throws: () => new Error('timeout') }) });
+      const [ra, rb] = await Promise.all([a, b].map((r) => prisma.smsOutbox.findUnique({ where: { id: r.id } })));
+      assertSmsAmbiguous(ra);
+      assertSmsAmbiguous(rb);
+      // a: Twilio reports a failure for the attempt -> definite failure, resend allowed.
+      const sa = sid();
+      await outbox.applyStatusCallback({ providerMessageSid: sa, providerStatus: 'failed', errorCode: '30003', outboxId: a.id, attemptId: ra.submitAttemptId }, { prisma });
+      let saved = await prisma.smsOutbox.findUnique({ where: { id: a.id } });
+      assert.equal(saved.status, 'failed');
+      assert.equal(saved.resolution, state.PROVIDER_RESOLUTION);
+      assert.equal(state.smsDisplayState(saved), 'failed');
+      assert.equal(state.smsResendAllowed(saved), true);
+      // b: owner says "not received", then a late delivery report arrives.
+      await prisma.smsOutbox.update({ where: { id: b.id }, data: { resolvedAt: new Date(), resolvedBy: 'admin:owner', resolution: 'confirmed_not_received' } });
+      const sb = sid();
+      await outbox.applyStatusCallback({ providerMessageSid: sb, providerStatus: 'delivered', outboxId: b.id, attemptId: rb.submitAttemptId }, { prisma });
+      saved = await prisma.smsOutbox.findUnique({ where: { id: b.id } });
+      assert.equal(saved.status, 'delivered');
+      assert.equal(saved.resolution, 'confirmed_not_received', 'owner resolution kept');
+      assert.equal(state.smsDisplayState(saved), 'delivered');
+      // Duplicate and older reports change nothing.
+      for (const st of ['sent', 'failed', 'delivered']) await outbox.applyStatusCallback({ providerMessageSid: sb, providerStatus: st }, { prisma });
+      assert.equal((await prisma.smsOutbox.findUnique({ where: { id: b.id } })).status, 'delivered');
+    });
+  });
+
+  describe('Rollback: flag OFF after real use', () => {
+    it('nothing pending is sent, in-flight records are settled, and turning it back on resends nothing', async () => {
+      // Real use with the gate on.
+      const smsAmb = await enqueue('rb-amb');
+      await outbox.processSmsOutbox({ prisma, env: ON, provider: twilio({ throws: () => new Error('timeout') }) });
+      const smsFlight = await enqueue('rb-flight');
+      await outbox.persistSmsSubmitIdentity(prisma, await outbox.claimSmsById(prisma, smsFlight.id), 'body');
+      const m1 = mail('rb-amb');
+      await email.sendTrackedEmail(m1, { prisma, env: MAIL_ON, fetch: resend([{ throws: new Error('ECONNRESET') }]).fetch, now: T0 });
+      const m2 = mail('rb-429');
+      await email.sendTrackedEmail(m2, { prisma, env: MAIL_ON, fetch: resend([{ status: 429, body: { name: 'rate_limit_exceeded' } }]).fetch, now: T0 });
+      const m3 = mail('rb-flight');
+      await email.sendTrackedEmail(m3, { prisma, env: MAIL_ON, fetch: resend([{ throws: new Error('ECONNRESET') }]).fetch, now: T0 });
+      await prisma.notificationDelivery.update({ where: { idempotencyKey: m3.idempotencyKey }, data: { status: 'submitting', leaseExpiresAt: new Date(T0.getTime() + MIN) } });
+
+      // Gate off. SMS worker and e-mail step run on every cycle.
+      const sms = twilio();
+      const mailOff = resend([OK()]);
+      const MAIL_OFF = { ...MAIL_ON, [state.FLAG_ENV]: '' };
+      const later = new Date(Date.now() + 5 * MIN);
+      await outbox.processSmsOutbox({ prisma, env: OFF, provider: sms, now: later });
+      await email.processEmailDeliveries({ prisma, env: MAIL_OFF, fetch: mailOff.fetch, now: new Date(T0.getTime() + 5 * MIN) });
+      assert.equal(sms.calls.length, 0);
+      assert.equal(mailOff.calls.length, 0);
+      assertSmsAmbiguous(await prisma.smsOutbox.findUnique({ where: { id: smsFlight.id } }));
+      assert.equal((await prisma.notificationDelivery.findUnique({ where: { idempotencyKey: m3.idempotencyKey } })).status, 'ambiguous');
+
+      // The rollback gate's conditions, for this run's rows.
+      const mine = { idempotencyKey: { startsWith: RUN } };
+      const counts = {
+        sms_in_flight: await prisma.smsOutbox.count({ where: { ...mine, status: 'accepted', submitStartedAt: { not: null }, providerMessageSid: null } }),
+        email_submitting: await prisma.notificationDelivery.count({ where: { ...mine, status: 'submitting' } }),
+        sms_ambiguous_open: await prisma.smsOutbox.count({ where: { ...mine, status: 'failed', ambiguousAt: { not: null }, resolvedAt: null } }),
+        email_ambiguous_open: await prisma.notificationDelivery.count({ where: { ...mine, status: 'ambiguous', resolvedAt: null } }),
+        email_payload_held: await prisma.notificationDelivery.count({ where: { ...mine, NOT: { requestPayload: { equals: require('@prisma/client').Prisma.DbNull } } } }),
+      };
+      const gate = require('../scripts/f5-rollback-check').verdict(counts);
+      assert.equal(gate.ok, true);
+      assert.deepEqual([counts.sms_ambiguous_open, counts.email_ambiguous_open], [2, 2]);
+
+      // Window closes with the gate still off: stored requests cleared, still nothing sent.
+      await email.processEmailDeliveries({ prisma, env: MAIL_OFF, fetch: mailOff.fetch, now: new Date(T0.getTime() + 24 * HOUR) });
+      const after = await prisma.notificationDelivery.findMany({ where: mine });
+      assert.ok(after.every((r) => r.requestPayload === null));
+      assert.equal(after.find((r) => r.idempotencyKey === m2.idempotencyKey).status, 'failed_permanent');
+      // Same keys enqueued again with the gate off are idempotent, not re-queued.
+      const again = await outbox.enqueueSms({ idempotencyKey: smsAmb.idempotencyKey, audience: 'admin', consentGranted: true, toE164: '+12015550123', templateKey: TEMPLATE_KEYS.ADMIN_BOOKING, templateData: smsAmb.templateData }, { prisma, env: OFF });
+      assert.equal(again.idempotent, true);
+
+      // Gate back on: ambiguous records are still never resent.
+      const smsOn = twilio();
+      const mailOn = resend([OK()]);
+      await outbox.processSmsOutbox({ prisma, env: ON, provider: smsOn, now: new Date(Date.now() + 2 * HOUR) });
+      await email.processEmailDeliveries({ prisma, env: MAIL_ON, fetch: mailOn.fetch, now: new Date(T0.getTime() + 25 * HOUR) });
+      assert.equal(smsOn.calls.length + mailOn.calls.length, 0);
+    });
+  });
+
   describe('Owner view and resolution', () => {
     const sessionOk = async () => ({ ok: true, username: `${RUN}owner` });
     function call(method, { query, body } = {}, env = ON) {
@@ -517,8 +646,8 @@ describe('F5 notification delivery state on PostgreSQL', { skip }, () => {
       const delivered = await make('r-delivered', { status: 'delivered', providerMessageSid: sid() });
       const superseded = await make('r-superseded', { status: 'failed', lastErrorCode: 'superseded' });
       const failedOpen = await make('r-failed-open', { status: 'failed', lastErrorCode: '30006' });
-      const ambiguousOpen = await make('r-amb-open', { status: 'ambiguous' });
-      const ambiguousResolved = await make('r-amb-resolved', { status: 'ambiguous', resolvedAt: T0, resolution: 'confirmed_received' });
+      const ambiguousOpen = await make('r-amb-open', { status: 'failed', ambiguousAt: old, lastErrorCode: 'superseded' });
+      const ambiguousResolved = await make('r-amb-resolved', { status: 'failed', ambiguousAt: old, resolvedAt: T0, resolution: 'confirmed_received' });
       const queued = await make('r-queued', {});
       const recent = await enqueue('r-recent');
       await prisma.smsOutbox.update({ where: { id: recent.id }, data: { status: 'delivered' } });

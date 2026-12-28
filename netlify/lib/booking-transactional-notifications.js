@@ -412,7 +412,8 @@ function channelTerminal(ledger, key) {
 }
 
 function channelAmbiguous(ledger, key) {
-  return !!(ledger[key] && ledger[key].status === 'ambiguous');
+  const entry = ledger[key];
+  return !!(entry && (entry.status === 'ambiguous' || entry.ambiguous === true));
 }
 
 function markChannelResult(ledger, key, result) {
@@ -423,7 +424,9 @@ function markChannelResult(ledger, key, result) {
   } else if (result && result.sent === true) {
     next[key] = { status: 'sent', at: now, reason: null, providerId: result.providerId || null };
   } else if (result && result.ambiguous) {
-    next[key] = { status: 'ambiguous', at: now, reason: result.reason || 'delivery_unknown', deliveryId: result.deliveryId || null };
+    // F5: stored as 'suppressed' (final for every release, also the one before
+    // F5) with ambiguous: true, so no release re-sends it; shown as ambiguous.
+    next[key] = { status: 'suppressed', ambiguous: true, at: now, reason: result.reason || 'delivery_unknown', deliveryId: result.deliveryId || null };
   } else if (result && result.pending) {
     next[key] = { status: 'pending', at: now, reason: result.reason || 'in_flight' };
   } else if (result && result.permanent) {
@@ -926,7 +929,7 @@ async function sendTransactionalEmail(msg = {}, opts = {}) {
 function claimStatusFor(result) {
   if (!result) return 'failed';
   if (result.sent) return 'sent';
-  if (result.ambiguous) return 'ambiguous';
+  if (result.ambiguous) return 'suppressed'; // final for every release; see markChannelResult
   if (result.skipped) return 'suppressed';
   return 'failed';
 }

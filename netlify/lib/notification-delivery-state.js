@@ -70,12 +70,38 @@ function backoffMs(attemptCount) {
  * Admin-facing state. Provider acceptance is never shown as delivery:
  * e-mail has no delivery signal in F5 minimum (no Resend webhook).
  */
+/** Resolution written when Twilio itself reports on an ambiguous attempt. */
+const PROVIDER_RESOLUTION = 'provider_reported';
+
+/**
+ * An ambiguous SMS is stored as status 'failed' + ambiguousAt (rollback
+ * compatible). It stays ambiguous until Twilio reports on the attempt or the
+ * owner records a resolution.
+ */
+function smsAmbiguousOpen(row) {
+  return !!(row && row.status === 'failed' && row.ambiguousAt && !row.resolvedAt);
+}
+
+/**
+ * Whether an owner action may send this SMS row again. A row that was never
+ * ambiguous keeps the existing rules. An ambiguous one only after Twilio
+ * reported a failure or the owner confirmed it was not received.
+ */
+function smsResendAllowed(row) {
+  if (!row) return false;
+  if (row.status === 'accepted' && row.submitStartedAt && !row.providerMessageSid) return false;
+  if (!row.ambiguousAt) return true;
+  if (!row.resolvedAt) return false;
+  if (row.resolution === 'confirmed_not_received') return true;
+  return row.resolution === PROVIDER_RESOLUTION && row.status === 'failed';
+}
+
 function smsDisplayState(row) {
   if (!row) return 'unknown';
-  if (row.resolvedAt) return 'resolved_manually';
   if (row.status === 'delivered') return 'delivered';
+  if (row.resolvedAt && row.resolution !== PROVIDER_RESOLUTION) return 'resolved_manually';
+  if (smsAmbiguousOpen(row)) return 'ambiguous';
   if (row.status === 'failed') return 'failed';
-  if (row.status === 'ambiguous') return 'ambiguous';
   if (row.status === 'sent' || row.providerMessageSid) return 'accepted_by_provider';
   return 'queued';
 }
@@ -101,6 +127,9 @@ module.exports = {
   sha256,
   classifySubmitError,
   backoffMs,
+  PROVIDER_RESOLUTION,
+  smsAmbiguousOpen,
+  smsResendAllowed,
   smsDisplayState,
   emailDisplayState,
 };

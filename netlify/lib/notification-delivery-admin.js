@@ -21,7 +21,7 @@ const RESOLUTIONS = Object.freeze({
   contacted_customer: 'Owner contacted the customer another way',
   no_action_needed: 'No action needed',
 });
-const RESOLVABLE_SMS = ['ambiguous', 'failed'];
+const RESOLVABLE_SMS = ['failed']; // includes ambiguous (failed + ambiguousAt)
 const RESOLVABLE_EMAIL = ['ambiguous', 'failed_permanent', 'failed_retryable'];
 const MAX_ITEMS = 100;
 const ID = /^[A-Za-z0-9_-]{8,64}$/;

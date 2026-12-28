@@ -923,7 +923,7 @@ async function deliverProposalLink(s, p, url, tokenRef, d) {
         out.email = r && r.ambiguous
           ? { status: 'ambiguous', reason: r.reason || 'delivery_unknown' }
           : r && r.sent ? { status: 'sent', reason: null } : { status: r && r.skipped ? 'skipped' : 'failed', reason: (r && r.reason) || 'send_failed' };
-        await m.complete(claim.claimKey, r && r.sent ? 'sent' : (r && r.ambiguous ? 'ambiguous' : (r && r.skipped ? 'suppressed' : 'failed'))).catch(() => null);
+        await m.complete(claim.claimKey, r && r.sent ? 'sent' : (r && (r.ambiguous || r.skipped) ? 'suppressed' : 'failed')).catch(() => null);
       }
     } catch {
       out.email = { status: 'failed', reason: 'email_unavailable' };

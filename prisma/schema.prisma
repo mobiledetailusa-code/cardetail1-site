@@ -239,10 +239,8 @@ enum SmsOutboxStatus {
   sent
   delivered
   failed
-  /// F5: the provider call may or may not have created a message. Never claimed
-  /// or sent again automatically; only a status callback bound to the attempt
-  /// or a recorded owner resolution moves it on.
-  ambiguous
+  // F5: an ambiguous send is stored as failed + ambiguousAt (no new value), so a
+  // release that predates F5 can still read every row (rollback compatibility).
 }
 
 /// F5: transactional e-mail delivery state (Resend). Provider acceptance is not delivery.

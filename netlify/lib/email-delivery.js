@@ -334,15 +334,12 @@ async function sendTrackedEmail(input = {}, opts = {}) {
  * interrupted attempts, close rows whose window ended, then retry due rows
  * inside the window. Never sends a row resolved by the owner.
  */
-async function processEmailDeliveries(opts = {}) {
-  const env = opts.env || process.env;
-  if (!state.deliveryStateEnabled(env)) return { ok: true, skipped: true, reason: 'disabled', processed: 0 };
-  if (!String(env.RESEND_API_KEY || '').trim()) return { ok: true, skipped: true, reason: 'email_not_configured', processed: 0 };
-  const prisma = prismaClient(opts.prisma);
-  if (!prisma || !prisma.notificationDelivery) return { ok: false, error: 'delivery_state_unavailable', processed: 0 };
-  const now = opts.now ? new Date(opts.now) : new Date();
-  const fetchImpl = opts.fetch || fetch;
-  const limit = Math.min(20, Math.max(1, Number(opts.limit) || 10));
+/**
+ * Settle without sending (gate on or off): an interrupted call becomes
+ * ambiguous; a row past the safe window, or resolved, is closed and its stored
+ * request cleared. Never calls the provider.
+ */
+async function settleEmailDeliveries(prisma, now) {
   const interrupted = await prisma.notificationDelivery.findMany({
     where: { status: 'submitting', leaseExpiresAt: { lt: now } },
     take: 50,
@@ -351,13 +348,43 @@ async function processEmailDeliveries(opts = {}) {
   const windowStart = new Date(now.getTime() - state.SAFE_RETRY_WINDOW_MS);
   const closing = await prisma.notificationDelivery.findMany({
     where: {
-      status: { in: ['ambiguous', 'failed_retryable'] },
+      status: { in: ['ambiguous', 'failed_retryable', 'claimed'] },
       requestPayload: { not: dbNull() },
-      OR: [{ firstSubmitAt: { lte: windowStart } }, { resolvedAt: { not: null } }],
+      OR: [
+        { firstSubmitAt: { lte: windowStart } },
+        { firstSubmitAt: null, createdAt: { lte: windowStart } },
+        { resolvedAt: { not: null } },
+      ],
     },
     take: 100,
   });
   for (const row of closing) await closeRow(prisma, row, now);
+  return { interrupted: interrupted.length, closed: closing.length, windowStart };
+}
+
+async function processEmailDeliveries(opts = {}) {
+  const env = opts.env || process.env;
+  const now = opts.now ? new Date(opts.now) : new Date();
+  if (!state.deliveryStateEnabled(env)) {
+    // Gate off (rollback): records left by an earlier activation are settled,
+    // never sent. Before any activation the table is empty.
+    const prismaOff = prismaClient(opts.prisma);
+    if (!prismaOff || !prismaOff.notificationDelivery) return { ok: true, skipped: true, reason: 'disabled', processed: 0 };
+    try {
+      const settled = await settleEmailDeliveries(prismaOff, now);
+      return { ok: true, skipped: true, reason: 'disabled', processed: 0, interrupted: settled.interrupted, closed: settled.closed };
+    } catch (err) {
+      console.warn('[email-delivery] settle failed', String((err && (err.code || err.name)) || 'error').slice(0, 32));
+      return { ok: true, skipped: true, reason: 'disabled', processed: 0 };
+    }
+  }
+  if (!String(env.RESEND_API_KEY || '').trim()) return { ok: true, skipped: true, reason: 'email_not_configured', processed: 0 };
+  const prisma = prismaClient(opts.prisma);
+  if (!prisma || !prisma.notificationDelivery) return { ok: false, error: 'delivery_state_unavailable', processed: 0 };
+  const fetchImpl = opts.fetch || fetch;
+  const limit = Math.min(20, Math.max(1, Number(opts.limit) || 10));
+  const settled = await settleEmailDeliveries(prisma, now);
+  const windowStart = settled.windowStart;
   const due = await prisma.notificationDelivery.findMany({
     where: {
       status: { in: ['ambiguous', 'failed_retryable'] },
@@ -373,7 +400,7 @@ async function processEmailDeliveries(opts = {}) {
   for (const row of due) {
     results.push(await attemptRow(prisma, row, { env, fetchImpl, now, inline: false }));
   }
-  return { ok: true, processed: due.length, interrupted: interrupted.length, closed: closing.length, results };
+  return { ok: true, processed: due.length, interrupted: settled.interrupted, closed: settled.closed, results };
 }
 
 module.exports = {
@@ -387,5 +414,6 @@ module.exports = {
   retryAllowed,
   resultFor,
   sendTrackedEmail,
+  settleEmailDeliveries,
   processEmailDeliveries,
 };

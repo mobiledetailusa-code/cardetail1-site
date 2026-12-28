@@ -6,7 +6,7 @@ State: implemented in a draft PR (flag off), not merged, migration `202612281200
 |---|---|
 | Entry points | `twilio-outbox-worker` (scheduled, every 2 min): SMS drain plus the e-mail retry step. `twilio-status-callback`: reads the attempt identity `o`/`a` from the signed callback URL. `admin-notification-deliveries` (admin session): list and manual resolution. Page `admin-deliveries.html`. Retention runs inside the daily `attribution-retention-purge` job |
 | Libraries | `notification-delivery-state.js` (gate, classification, display states), `email-delivery.js` (tracked Resend sends), `notification-delivery-admin.js` (owner view), `notification-retention.js` (180 days). Changed: `sms-outbox.js`, `twilio-provider.js`, `booking-transactional-notifications.js`, `crm-assisted-booking.js`, `update-booking.js`, `notification-delivery.js`, `quick-ops-assign.js`, `admin-quick-ops-actions.js`, `review-request-lifecycle.js` |
-| Data ownership | `SmsOutbox` (new columns: `submitAttemptId`, `submitStartedAt`, `submitBodyHash`, `ambiguousAt`, `resolvedAt`, `resolvedBy`, `resolution`, `purgedAt`; new status `ambiguous`). New table `NotificationDelivery` (one row per transactional e-mail key; recipient stored only as a hash). `AuditEvent` rows `notification.delivery_resolved` |
+| Data ownership | `SmsOutbox` (no new status value; ambiguous = `failed` + `ambiguousAt`; new columns: `submitAttemptId`, `submitStartedAt`, `submitBodyHash`, `ambiguousAt`, `resolvedAt`, `resolvedBy`, `resolution`, `purgedAt`). New table `NotificationDelivery` (one row per transactional e-mail key; recipient stored only as a hash). `AuditEvent` rows `notification.delivery_resolved` |
 | Parameters | Resend idempotency window 24 h (documented); automatic e-mail retries stop at 23 h; lease 60 s; up to 5 attempts; e-mail request timeout 10 s; retention 180 days |
 | Flags | `CD1_NOTIFICATION_DELIVERY_STATE` (`true` = on; absent = off). See "Gate on / gate off" |
 | Tests | `tests/f5-notification-delivery-state.test.js` (no database) and `tests/f5-notification-delivery-postgres.test.js` (PostgreSQL: identity before the call, interruption, concurrency, callbacks out of order, idempotency window and expiry, retention, owner view, rollback). Run: `node --require ./tests/support/test-isolation.cjs --test tests/f5-notification-delivery*.test.js` with `DATABASE_URL` on a disposable database |
@@ -57,15 +57,28 @@ State: implemented in a draft PR (flag off), not merged, migration `202612281200
 - The booking's own notification ledger (Blob) records the outcome of the request that sent the e-mail. If the worker later turns an ambiguous e-mail into accepted, the booking ledger still says ambiguous; the deliveries page (Postgres) is authoritative.
 - One owner login: resolutions are recorded as `admin:<username>` until staff roles exist.
 
+## Stored states (rollback compatible)
+No value is added to an existing enum, so the release before F5 reads every row:
+- **Ambiguous SMS** = `status = failed` + `ambiguousAt` set. Distinct from a definite failure (`ambiguousAt` null). Twilio reporting on the attempt sets `resolution = provider_reported` (resolver `twilio`); an owner resolution keeps its own value.
+- **Ambiguous e-mail in the booking ledger and claim store (Blob)** = `status = suppressed` + `ambiguous: true`, reason `delivery_unknown`. `suppressed` is final for every release; F5 shows it as ambiguous, never as an opt-out. `NotificationDelivery` (new table, own enum) holds the full state.
+- **Owner resend (Quick Ops technician retry, arrival, payment link, extra approval):** a plain failure keeps the existing rule. An ambiguous text is resent only after Twilio reported a failure or the owner recorded "confirmed not received"; the resend clears the ambiguity and the resolution. Other resolutions refuse with `delivery_resolved`. Quick Ops messages say "delivery is unconfirmed: it may have been sent", never "not sent".
+
 ## Rollback
-1. Turn the gate off (`CD1_NOTIFICATION_DELIVERY_STATE` absent): new sends use the legacy path; ambiguous rows stay untouched.
-2. If the code itself misbehaves with the gate off, redeploy the previous release. Its claims only take `accepted` rows, so `ambiguous` rows stay untouched there too; rows that were mid-attempt keep `submitStartedAt`, which the previous release ignores (accepted risk: such a row could be claimed by the previous release; the window is the 60-second lease).
-3. The migration stays (additive). The enum value cannot be removed without recreating the type.
+Targets, in order:
+1. **Gate off** (`CD1_NOTIFICATION_DELIVERY_STATE` absent, then the usual republish). New sends take the legacy path. Every cycle still: classifies in-flight SMS attempts and interrupted e-mail calls as ambiguous; closes e-mail rows past the window and clears their stored request. Nothing pending is sent (test "Rollback: flag OFF after real use").
+2. **The F5 release deployed with the gate absent (Event B) = the compatible intermediate release.** It is the safe rollback target after activation: same code with the gate off. Its flag-independent paths (claims filter, sweep, callback binding, ledger/claim final states, Quick Ops guard, e-mail settle step) are observed during Event B, before any activation.
+3. **The release before F5** (last resort), only when `node scripts/f5-rollback-check.js` (read-only) prints PASS **after** the gate has been off long enough for in-flight attempts to settle:
+   - hard blockers (must be 0): `sms_in_flight` (that release would send these again), `email_submitting`;
+   - owner attention (safe for automatic paths): `sms_ambiguous_open`, `email_ambiguous_open`, `email_payload_held`. That release lets a manual Quick Ops retry or a repeated arrival/payment-link action resend an ambiguous text, and does not clear stored e-mail requests: while on it, never use those actions for listed bookings; return to target 2 as soon as possible.
+   - Waiting a fixed number of worker cycles is not the criterion: the gate's counts are.
+4. The migration stays (additive, nullable columns and a new table).
+
+Validated 2026-12-28 by running the release before F5 (`0aa0925d`) against a database migrated by this PR and holding F5 records: ambiguous SMS read/drained/claimed/re-enqueued/cancelled with no error and no send; late callbacks change nothing; the ambiguous e-mail ledger and claim are final (re-emission sends nothing); an in-flight row IS resent and a manual technician retry IS resent (why the gate and the rule above exist).
 
 ## Acceptance (owner-approved criteria)
 1. Exact-head CI 6/6 and the PostgreSQL tests green.
 2. Migration applied with zero drift and a same-day backup (separate authorization).
-3. With the gate on, over the first 7 days or 20 real sends: 0 duplicates; 0 started attempts claimed again; every `ambiguous` row reconciled by callback or resolved by the owner.
+3. Event criteria under release-policy.md (T4; cap 14 days). A time span or a send count is never acceptance by itself. Paths that do not run for real close as "not exercised" and become permanent daily checks (duplicate SMS/e-mail query, open ambiguous list).
 4. The deliveries page shows the states without personal data beyond the last 4 digits.
 5. The retention step ran and was verified.
 6. Gate off verified in production (reversal without a deploy).

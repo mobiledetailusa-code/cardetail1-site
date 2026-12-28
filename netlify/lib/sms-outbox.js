@@ -11,7 +11,7 @@ const deliveryState = require('./notification-delivery-state');
 
 // F5: 'ambiguous' ranks with 'accepted'; a status callback bound to the attempt
 // moves it to sent, delivered or failed.
-const STATUS_RANK = Object.freeze({ accepted: 0, ambiguous: 0, sent: 1, delivered: 2, failed: 2 });
+const STATUS_RANK = Object.freeze({ accepted: 0, sent: 1, delivered: 2, failed: 2 });
 const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const OUTBOX_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -482,7 +482,7 @@ async function persistSmsSubmitIdentity(prisma, row, body, now = new Date()) {
 async function markSmsAmbiguous(prisma, rowId, attemptId, errorCode, now = new Date()) {
   await prisma.smsOutbox.updateMany({
     where: { id: rowId, submitAttemptId: attemptId, providerMessageSid: null, status: 'accepted' },
-    data: { status: 'ambiguous', ambiguousAt: now, lastErrorCode: errorCode, ...clearedLease() },
+    data: { status: 'failed', ambiguousAt: now, failedAt: now, lastErrorCode: errorCode, ...clearedLease() },
   });
   const outbox = await prisma.smsOutbox.findUnique({ where: { id: rowId } });
   safeOutboxLog('ambiguous', outbox, { errorCode });
@@ -588,7 +588,7 @@ async function markInterruptedSubmissionsAmbiguous(prisma, now = new Date()) {
       submitStartedAt: { not: null },
       OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
     },
-    data: { status: 'ambiguous', ambiguousAt: now, lastErrorCode: 'submit_interrupted', ...clearedLease() },
+    data: { status: 'failed', ambiguousAt: now, failedAt: now, lastErrorCode: 'submit_interrupted', ...clearedLease() },
   });
   if (result && result.count) console.info('[sms-outbox]', { action: 'interrupted_ambiguous', count: result.count });
   return (result && result.count) || 0;
@@ -754,14 +754,22 @@ async function applyStatusCallback({ providerMessageSid, providerStatus, errorCo
       try { await suppressPhone(row.toE164); } catch { /* status update still records the failure */ }
     }
     const currentStatus = row.status;
-    const currentTerminal = ['delivered', 'failed'].includes(currentStatus);
-    if (currentTerminal || STATUS_RANK[nextStatus] < STATUS_RANK[currentStatus]) {
+    // F5: an ambiguous row (failed + ambiguousAt) that Twilio has not reported on
+    // ranks as accepted: Twilio reporting on the attempt is what settles it, even
+    // a late report after an owner resolution (which is kept).
+    const ambiguousRow = currentStatus === 'failed' && !!row.ambiguousAt
+      && row.resolution !== deliveryState.PROVIDER_RESOLUTION;
+    const currentRank = ambiguousRow ? STATUS_RANK.accepted : STATUS_RANK[currentStatus];
+    const currentTerminal = !ambiguousRow && ['delivered', 'failed'].includes(currentStatus);
+    if (currentTerminal || STATUS_RANK[nextStatus] < currentRank || (ambiguousRow && nextStatus === 'accepted')) {
       return { ok: true, unchanged: true, outbox: row };
     }
     const now = new Date();
+    const settlesOpen = ambiguousRow && !row.resolvedAt;
     const updated = await prisma.smsOutbox.updateMany({
-      where: { id: row.id, status: currentStatus },
+      where: { id: row.id, status: currentStatus, ...(ambiguousRow ? { resolution: row.resolution || null } : {}) },
       data: {
+        ...(settlesOpen ? { resolvedAt: now, resolvedBy: 'twilio', resolution: deliveryState.PROVIDER_RESOLUTION } : {}),
         status: nextStatus,
         providerStatus: String(providerStatus || '').slice(0, 32),
         lastErrorCode: errorCode ? safeProviderErrorCode({ code: errorCode }) : row.lastErrorCode,
