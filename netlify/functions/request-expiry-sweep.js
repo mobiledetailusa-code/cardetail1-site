@@ -38,8 +38,16 @@ async function runReconciliation() {
   const summary = await require('../lib/booking-prisma-mirror').sweepBookingReconciliation();
   if (!summary) return true;
   console.info('[request-expiry-sweep] booking_reconciliation', summary);
-  if (summary.failed || summary.conflict || summary.retry || summary.identityPending || summary.retryOverflow || summary.limited || summary.timedOut
-    || summary.noProgress || summary.oldestPendingMs >= 30 * 60_000) {
+  const attention = Boolean(summary.failed || summary.conflict || summary.retry || summary.identityPending || summary.retryOverflow
+    || summary.limited || summary.timedOut || summary.noProgress || summary.oldestPendingMs >= 30 * 60_000);
+  // Secondary owner e-mail route (CD1_OPS_SECONDARY_ALERT_EMAIL, default off). Never changes this run's status.
+  await require('../lib/ops-secondary-alert').notifySecondaryAlert({
+    kind: 'booking_reconciliation_attention',
+    attention,
+    detail: 'Inspect booking reconciliation markers, storage health and inventory limits',
+    meta: attention ? { ...summary } : null,
+  });
+  if (attention) {
     // budgetExhausted alone is a healthy, resumable stop and does not alert.
     const { ALERT_KINDS, reportOpsStabilityAlert } = require('../lib/ops-stability-alerts');
     await reportOpsStabilityAlert({
@@ -83,6 +91,8 @@ const runJob = async () => {
     }
   }
   if (!(await runReconciliation())) degraded.push('reconciliation');
+  // Secondary-route drill (operator record, off with the flag). Never affects status, degraded or heartbeat.
+  await require('../lib/ops-secondary-alert').runSecondaryAlertDrill();
   // F10: partial failures keep the status (no behavior change) but block a success heartbeat.
   if (degraded.length && response.statusCode < 400) {
     response = json(response.statusCode, { ...JSON.parse(response.body), degraded });
