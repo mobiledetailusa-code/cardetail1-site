@@ -179,6 +179,8 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/functions/attribution-retention-purge.js',
     // SMS owner reply (option B, CD1_SMS_OWNER_REPLY, default off).
     'netlify/functions/admin-sms-conversations.js',
+    // F5 minimum (CD1_NOTIFICATION_DELIVERY_STATE, default off).
+    'netlify/functions/admin-notification-deliveries.js',
     'netlify/lib/sms-conversations.js',
     'netlify/functions/ai-chat.js',
     'netlify/functions/revenue-event.js',

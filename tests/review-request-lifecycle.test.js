@@ -74,6 +74,7 @@ function matches(row, where) {
     if (cond === null) return value == null;
     if (cond && typeof cond === 'object' && !(cond instanceof Date)) {
       if ('in' in cond) return cond.in.includes(value);
+      if ('not' in cond) return cond.not === null ? value != null : value !== cond.not;
       if ('lt' in cond) return value != null && toMs(value) < toMs(cond.lt);
       if ('lte' in cond) return value != null && toMs(value) <= toMs(cond.lte);
       throw new Error(`fake outbox: unsupported filter ${key}`);

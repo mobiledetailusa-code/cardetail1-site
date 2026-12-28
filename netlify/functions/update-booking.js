@@ -193,6 +193,20 @@ async function sendConfirmationEmail(b) {
     `(551) 389-3986`,
   );
 
+  // F5: tracked, idempotent per booking and confirmed slot when the gate is on.
+  if (require('../lib/notification-delivery-state').deliveryStateEnabled(process.env)) {
+    const r = await require('../lib/booking-transactional-notifications').sendTransactionalEmail({
+      to: b.email,
+      subject: `Your Cardetail1 appointment is confirmed — ${date}`,
+      text: lines.join('\n'),
+      idempotencyKey: `${b.id}:confirmed_fallback:${date}:${window}:email`,
+      bookingId: b.id,
+      templateKey: 'booking.confirmed_fallback',
+      audience: 'customer',
+    });
+    return r && r.sent ? { sent: true } : { sent: false, reason: (r && r.reason) || 'send_failed', ambiguous: !!(r && r.ambiguous) };
+  }
+
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',

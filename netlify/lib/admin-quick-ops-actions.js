@@ -388,13 +388,18 @@ async function resetOutboxForRetry(prisma, outbox) {
   if (outbox.lastErrorCode === 'suppressed') return outbox;
   if (outbox.providerMessageSid && ['accepted', 'sent', 'delivered'].includes(outbox.status)) return outbox;
   const failed = outbox.status === 'failed';
-  const waiting = outbox.status === 'accepted' && !outbox.providerMessageSid && outbox.lastErrorCode;
+  // F5: a started attempt with no outcome (or an ambiguous row) is never reset.
+  const waiting = outbox.status === 'accepted' && !outbox.providerMessageSid && outbox.lastErrorCode
+    && !outbox.submitStartedAt;
   if (!failed && !waiting) return outbox;
   return prisma.smsOutbox.update({
     where: { id: outbox.id },
     data: {
       status: 'accepted',
       providerMessageSid: null,
+      submitAttemptId: null,
+      submitStartedAt: null,
+      submitBodyHash: null,
       leaseToken: null,
       leaseExpiresAt: null,
       availableAt: new Date(),

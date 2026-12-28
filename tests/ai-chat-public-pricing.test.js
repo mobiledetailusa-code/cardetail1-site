@@ -214,6 +214,8 @@ const REVOPS_FUNCTION_ALLOWLIST = new Set([
   'netlify/functions/attribution-retention-purge.js',
   // SMS owner reply (option B, CD1_SMS_OWNER_REPLY, default off).
   'netlify/functions/admin-sms-conversations.js',
+  // F5 minimum (CD1_NOTIFICATION_DELIVERY_STATE, default off).
+  'netlify/functions/admin-notification-deliveries.js',
   'netlify/lib/sms-conversations.js',
 ]);
 

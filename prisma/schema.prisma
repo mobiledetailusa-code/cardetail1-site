@@ -239,6 +239,21 @@ enum SmsOutboxStatus {
   sent
   delivered
   failed
+  /// F5: the provider call may or may not have created a message. Never claimed
+  /// or sent again automatically; only a status callback bound to the attempt
+  /// or a recorded owner resolution moves it on.
+  ambiguous
+}
+
+/// F5: transactional e-mail delivery state (Resend). Provider acceptance is not delivery.
+enum NotificationDeliveryStatus {
+  claimed
+  submitting
+  accepted
+  ambiguous
+  failed_retryable
+  failed_permanent
+  suppressed
 }
 
 /// Current-state consent per account+channel (one row per pair).
@@ -286,6 +301,17 @@ model SmsOutbox {
   sentAt               DateTime?
   deliveredAt          DateTime?
   failedAt             DateTime?
+  /// F5: identity of the provider attempt, persisted before the provider call.
+  submitAttemptId      String?         @unique
+  submitStartedAt      DateTime?
+  submitBodyHash       String?
+  ambiguousAt          DateTime?
+  /// F5: owner resolution of a failed or ambiguous row (never a resend).
+  resolvedAt           DateTime?
+  resolvedBy           String?
+  resolution           String?
+  /// F5: 180-day retention; recipient and template data removed.
+  purgedAt             DateTime?
   createdAt            DateTime        @default(now())
   updatedAt            DateTime        @updatedAt
 
@@ -297,6 +323,45 @@ model SmsOutbox {
 /// Owner ↔ customer SMS conversation on the business number (one row per
 /// customer phone). Written only while CD1_SMS_OWNER_REPLY=true. Message
 /// bodies are deleted after 180 days (sms-conversation-retention).
+/// F5: one row per transactional e-mail send (idempotency key). The recipient is
+/// stored only as a hash. requestPayload holds the exact provider request only
+/// while a retry inside Resend's 24-hour idempotency window is possible, and is
+/// cleared on any terminal state or when the window closes.
+model NotificationDelivery {
+  id                     String                     @id @default(cuid())
+  idempotencyKey         String                     @unique
+  providerIdempotencyKey String                     @unique
+  channel                String                     @default("email")
+  audience               String                     @default("customer")
+  bookingId              String?
+  templateKey            String
+  recipientHash          String
+  payloadHash            String
+  requestPayload         Json?
+  status                 NotificationDeliveryStatus @default(claimed)
+  providerMessageId      String?
+  attemptCount           Int                        @default(0)
+  maxAttempts            Int                        @default(5)
+  uncertainAttempts      Int                        @default(0)
+  firstSubmitAt          DateTime?
+  submitStartedAt        DateTime?
+  leaseToken             String?
+  leaseExpiresAt         DateTime?
+  nextAttemptAt          DateTime?
+  lastErrorCode          String?
+  acceptedAt             DateTime?
+  failedAt               DateTime?
+  ambiguousAt            DateTime?
+  resolvedAt             DateTime?
+  resolvedBy             String?
+  resolution             String?
+  createdAt              DateTime                   @default(now())
+  updatedAt              DateTime                   @updatedAt
+
+  @@index([status, nextAttemptAt])
+  @@index([bookingId])
+}
+
 model SmsConversation {
   id               String    @id @default(cuid())
   phoneE164        String    @unique

@@ -7,8 +7,13 @@ const { smsOutboxPolicy, outboundTwilioPolicy } = require('./twilio-runtime-poli
 const { renderSmsTemplate } = require('./sms-templates');
 const { assertCustomerSmsConsent } = require('./sms-consent-service');
 const { createTwilioProvider } = require('./twilio-provider');
+const deliveryState = require('./notification-delivery-state');
 
-const STATUS_RANK = Object.freeze({ accepted: 0, sent: 1, delivered: 2, failed: 2 });
+// F5: 'ambiguous' ranks with 'accepted'; a status callback bound to the attempt
+// moves it to sent, delivered or failed.
+const STATUS_RANK = Object.freeze({ accepted: 0, ambiguous: 0, sent: 1, delivered: 2, failed: 2 });
+const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const OUTBOX_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
 function prismaClient(override) {
   return override || tryGetPrisma();
@@ -200,6 +205,8 @@ async function claimNextSms(prisma, now = new Date()) {
       where: {
         status: 'accepted',
         providerMessageSid: null,
+        // F5 (with the gate on or off): a started attempt is never claimed again.
+        submitStartedAt: null,
         availableAt: { lte: now },
         OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
       },
@@ -212,6 +219,7 @@ async function claimNextSms(prisma, now = new Date()) {
           id: candidate.id,
           status: 'accepted',
           providerMessageSid: null,
+          submitStartedAt: null,
           OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
         },
         data: {
@@ -366,6 +374,9 @@ async function processClaimedSms(claimedRow, opts = {}) {
   }
   const provider = opts.provider || createTwilioProvider(opts.env || process.env, opts.providerOptions);
   if (!provider.ok) return { ok: false, disabled: true, reason: provider.reason };
+  if (deliveryState.deliveryStateEnabled(opts.env || process.env)) {
+    return sendWithSubmitIdentity(prisma, row, rendered, provider);
+  }
   try {
     const result = await provider.send({ to: row.toE164, body: rendered.body });
     if (!/^SM[a-zA-Z0-9]{32}$/.test(String(result.sid || ''))) {
@@ -441,6 +452,148 @@ async function processClaimedSms(claimedRow, opts = {}) {
   }
 }
 
+function clearedLease() {
+  return { leaseToken: null, leaseExpiresAt: null };
+}
+
+/**
+ * F5: write the attempt identity before the provider call. Compare-and-set on
+ * the caller's lease, so a sender that lost its lease never calls Twilio.
+ */
+async function persistSmsSubmitIdentity(prisma, row, body, now = new Date()) {
+  const attemptId = crypto.randomUUID();
+  const recorded = await prisma.smsOutbox.updateMany({
+    where: {
+      id: row.id,
+      status: 'accepted',
+      providerMessageSid: null,
+      submitStartedAt: null,
+      leaseToken: row.leaseToken || '__no_lease__',
+    },
+    data: {
+      submitAttemptId: attemptId,
+      submitStartedAt: now,
+      submitBodyHash: deliveryState.sha256(body),
+    },
+  });
+  return recorded && recorded.count === 1 ? { attemptId, startedAt: now } : null;
+}
+
+async function markSmsAmbiguous(prisma, rowId, attemptId, errorCode, now = new Date()) {
+  await prisma.smsOutbox.updateMany({
+    where: { id: rowId, submitAttemptId: attemptId, providerMessageSid: null, status: 'accepted' },
+    data: { status: 'ambiguous', ambiguousAt: now, lastErrorCode: errorCode, ...clearedLease() },
+  });
+  const outbox = await prisma.smsOutbox.findUnique({ where: { id: rowId } });
+  safeOutboxLog('ambiguous', outbox, { errorCode });
+  return { ok: false, ambiguous: true, retryable: false, reason: errorCode, outbox };
+}
+
+async function sendWithSubmitIdentity(prisma, row, rendered, provider) {
+  const attempt = await persistSmsSubmitIdentity(prisma, row, rendered.body);
+  if (!attempt) {
+    safeOutboxLog('lease_lost', row, { errorCode: 'submit_identity_not_recorded' });
+    return { ok: false, skipped: true, reason: 'submit_identity_not_recorded' };
+  }
+  let result;
+  try {
+    result = await provider.send({
+      to: row.toE164,
+      body: rendered.body,
+      callbackParams: { o: row.id, a: attempt.attemptId },
+    });
+  } catch (err) {
+    return handleSubmitError(prisma, row, attempt, err);
+  }
+  const sid = String((result && result.sid) || '');
+  if (!/^SM[a-zA-Z0-9]{32}$/.test(sid)) {
+    return markSmsAmbiguous(prisma, row.id, attempt.attemptId, 'provider_sid_missing');
+  }
+  const status = normalizeProviderStatus(result.status);
+  const now = new Date();
+  // A failure here leaves the attempt started and unbound: the stale sweep
+  // classifies it ambiguous and the status callback (which names the attempt)
+  // binds the SID. It is never sent again.
+  const outbox = await prisma.smsOutbox.update({
+    where: { id: row.id },
+    data: {
+      providerMessageSid: sid,
+      providerStatus: String(result.status || 'accepted').slice(0, 32),
+      status,
+      sentAt: ['sent', 'delivered'].includes(status) ? now : null,
+      deliveredAt: status === 'delivered' ? now : null,
+      failedAt: status === 'failed' ? now : null,
+      ...clearedLease(),
+      lastErrorCode: status === 'failed' ? 'provider_failed' : null,
+    },
+  });
+  safeOutboxLog(status, outbox);
+  return { ok: true, outbox };
+}
+
+async function handleSubmitError(prisma, row, attempt, err) {
+  const { isCarrierOptOutCode, suppressPhone } = require('./sms-suppression');
+  const errorCode = safeProviderErrorCode(err);
+  const kind = deliveryState.classifySubmitError(err);
+  const now = new Date();
+  if (kind === 'uncertain') return markSmsAmbiguous(prisma, row.id, attempt.attemptId, errorCode, now);
+  if (isCarrierOptOutCode(err?.code) || isCarrierOptOutCode(errorCode)) {
+    let recorded = false;
+    try {
+      recorded = !!(await suppressPhone(row.toE164)).ok;
+    } catch {
+      recorded = false;
+    }
+    const terminalCode = recorded ? 'suppressed' : errorCode;
+    const outbox = await prisma.smsOutbox.update({
+      where: { id: row.id },
+      data: { status: 'failed', failedAt: now, ...clearedLease(), lastErrorCode: terminalCode },
+    });
+    safeOutboxLog('failed', outbox, { errorCode: terminalCode });
+    return { ok: true, skipped: true, reason: 'suppressed', outbox };
+  }
+  // Nothing was created at Twilio. Only a definite refusal may be tried again,
+  // and the attempt identity is released so a later claim records a new one.
+  const retryable = (kind === 'rejected_retryable'
+    || (kind === 'not_submitted' && errorCode === 'suppression_unavailable'))
+    && row.attemptCount < row.maxAttempts;
+  const outbox = await prisma.smsOutbox.update({
+    where: { id: row.id },
+    data: retryable
+      ? {
+        status: 'accepted',
+        availableAt: new Date(now.getTime() + retryDelayMs(row.attemptCount)),
+        submitAttemptId: null,
+        submitStartedAt: null,
+        submitBodyHash: null,
+        ...clearedLease(),
+        lastErrorCode: errorCode,
+      }
+      : { status: 'failed', failedAt: now, ...clearedLease(), lastErrorCode: errorCode },
+  });
+  safeOutboxLog(retryable ? 'retry_scheduled' : 'failed', outbox, { errorCode });
+  return { ok: false, retryable, outbox };
+}
+
+/**
+ * F5 (gate on or off): an attempt that started and never recorded an outcome
+ * (the function stopped mid-send) is ambiguous. It is not claimed again.
+ */
+async function markInterruptedSubmissionsAmbiguous(prisma, now = new Date()) {
+  if (!prisma || !prisma.smsOutbox || typeof prisma.smsOutbox.updateMany !== 'function') return 0;
+  const result = await prisma.smsOutbox.updateMany({
+    where: {
+      status: 'accepted',
+      providerMessageSid: null,
+      submitStartedAt: { not: null },
+      OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
+    },
+    data: { status: 'ambiguous', ambiguousAt: now, lastErrorCode: 'submit_interrupted', ...clearedLease() },
+  });
+  if (result && result.count) console.info('[sms-outbox]', { action: 'interrupted_ambiguous', count: result.count });
+  return (result && result.count) || 0;
+}
+
 async function claimSmsById(prisma, id, now = new Date()) {
   const outboxId = String(id || '').trim();
   if (!outboxId || !prisma?.smsOutbox) return null;
@@ -451,6 +604,7 @@ async function claimSmsById(prisma, id, now = new Date()) {
       id: outboxId,
       status: 'accepted',
       providerMessageSid: null,
+      submitStartedAt: null,
       availableAt: { lte: now },
       OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
     },
@@ -480,6 +634,8 @@ async function cancelUnsentSms(idempotencyKey, opts = {}) {
       id: row.id,
       status: 'accepted',
       providerMessageSid: null,
+      // A started attempt may already be on the customer's phone: never call it superseded.
+      submitStartedAt: null,
       OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
     },
     data: { status: 'failed', lastErrorCode: 'superseded', failedAt: now, leaseToken: null, leaseExpiresAt: null },
@@ -547,14 +703,47 @@ async function processSmsOutbox(opts = {}) {
     results.push(await processClaimedSms(row, { ...opts, prisma, env }));
     processed += 1;
   }
+  await classifyInterruptedAfterRun(prisma, opts);
   return { ok: true, processed, results };
 }
 
-async function applyStatusCallback({ providerMessageSid, providerStatus, errorCode }, opts = {}) {
+// After the drain (never before: it must not delay sends). Classification only:
+// such rows are already excluded from every claim, so a skipped run is harmless.
+async function classifyInterruptedAfterRun(prisma, opts) {
+  try {
+    await markInterruptedSubmissionsAmbiguous(prisma, opts.now ? new Date(opts.now) : new Date());
+  } catch (err) {
+    if (!isTransientDbError(err)) throw err;
+  }
+}
+
+/**
+ * F5: bind a provider SID to the attempt the signed callback URL names. Only an
+ * unbound row whose current attempt matches is bound; this is how an ambiguous
+ * row learns, from Twilio itself, that its message exists.
+ */
+async function bindAttemptSid(prisma, { providerMessageSid, outboxId, attemptId }) {
+  if (!OUTBOX_ID.test(String(outboxId || '')) || !ATTEMPT_ID.test(String(attemptId || ''))) return false;
+  const bound = await prisma.smsOutbox.updateMany({
+    where: { id: outboxId, submitAttemptId: attemptId, providerMessageSid: null },
+    data: { providerMessageSid, ...clearedLease() },
+  });
+  if (bound && bound.count === 1) {
+    console.info('[sms-outbox]', { action: 'attempt_bound', outboxId: String(outboxId).slice(0, 16) });
+    return true;
+  }
+  return false;
+}
+
+async function applyStatusCallback({ providerMessageSid, providerStatus, errorCode, outboxId, attemptId }, opts = {}) {
   const prisma = prismaClient(opts.prisma);
   if (!prisma?.smsOutbox) return { ok: false, error: 'sms_outbox_unavailable' };
   if (!/^SM[a-zA-Z0-9]{32}$/.test(String(providerMessageSid || ''))) {
     return { ok: false, error: 'invalid_message_sid', statusCode: 400 };
+  }
+  if (attemptId) {
+    const known = await prisma.smsOutbox.findUnique({ where: { providerMessageSid } });
+    if (!known) await bindAttemptSid(prisma, { providerMessageSid, outboxId, attemptId });
   }
   const nextStatus = normalizeProviderStatus(providerStatus);
   for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -593,6 +782,9 @@ async function applyStatusCallback({ providerMessageSid, providerStatus, errorCo
 module.exports = {
   STATUS_RANK,
   payloadHash,
+  persistSmsSubmitIdentity,
+  markInterruptedSubmissionsAmbiguous,
+  bindAttemptSid,
   smsSafeIdempotencyKey,
   normalizeIdempotencyKey,
   retryDelayMs,
