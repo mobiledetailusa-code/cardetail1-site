@@ -1,6 +1,6 @@
 # Feature map: F5 minimum (notification delivery state)
 
-State: implemented in a draft PR (flag off), not merged, migration `20261228120000_f5_notification_delivery_state` not applied anywhere but CI and disposable databases. Owner-approved scope 2026-12-27.
+State: released 2026-12-28 as deploy `6b31c140` (master `0f51ad46`, #511) with the flag absent; migration `20261228120000_f5_notification_delivery_state` applied in production 01:53:08Z. Not activated. Owner-approved scope 2026-12-27.
 
 | Section | Content |
 |---|---|
