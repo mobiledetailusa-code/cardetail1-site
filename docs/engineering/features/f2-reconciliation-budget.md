@@ -126,7 +126,12 @@ The app's scheduled tasks never started on the operator PC (`start_failed`), so 
 - **Primary route, proven.** A reconciliation alert (failed, conflict, retry, identity pending, retry overflow, listing limit, hard timeout, no progress, pending ≥ 30 min) adds `reconciliation` to the sweep's `degraded` list, so the run sends `/fail` to Healthchecks (`cd1-job-request-expiry-sweep`), which e-mails the owner (F10). A real `/fail` took the same path on 2026-12-16 (`degraded=occupancy`, F1). The F2 reason itself has not fired in production: 0 reconciliation alerts in the 72 h window.
 - **Secondary route, missing.** `request-expiry-sweep` calls `reportOpsStabilityAlert` with `email: false, sms: false`, so the only other trace is the `[ops-stability-alert]` line in the function log (Netlify keeps 7 days) and the `job.run` event (90 days, no push). If Healthchecks or its e-mail fails, nobody is told.
 
-### Plan: secondary e-mail route (not implemented)
+### Secondary e-mail route (implemented in a draft PR, flag off, not proven)
+`netlify/lib/ops-secondary-alert.js`, called by `request-expiry-sweep` for every reconciliation summary. It follows the plan below. Flag `CD1_OPS_SECONDARY_ALERT_EMAIL` (absent = off). It needs the production runtime (`runtime-isolation`), so previews and branch deploys can never send. Throttle markers live in `cd1-ops-events` under `alert-state/v1/`, which the event purge never lists. The sweep's status, `degraded` list and heartbeat do not depend on the result. Tests: `tests/ops-secondary-alert.test.js`.
+
+**Proof, still to do:** the plan below called for a proof in a non-production context, but the production-runtime gate makes that impossible. The owner must choose a proof before activation: either an admin-only synthetic trigger (new code) or the first real reconciliation alert after activation (event-based). A Healthchecks `/fail` cannot prove this route, because the route is independent of Healthchecks by design.
+
+### Plan: secondary e-mail route (original, 2026-12-24)
 Reuse what exists; no new provider, credential or customer-facing path.
 1. **Sender.** `netlify/lib/ops-stability-alerts.js` `sendAdminEmail` (Resend API, `RESEND_API_KEY`, `ADMIN_EMAIL`, `RESEND_FROM`; all three already set in production). It goes to the owner only, never to a customer, and never throws.
 2. **Gate.** A new production-only flag, for example `CD1_F2_RECON_ALERT_EMAIL`, default off. When it is on, the sweep passes `email: true` for `booking_reconciliation_attention` only; `sms` stays `false`.
