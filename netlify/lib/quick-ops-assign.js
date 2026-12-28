@@ -644,6 +644,16 @@ async function retryQuickOpsTechNotification(booking, opts = {}) {
       sms: { sent: true, reason: null },
     });
   }
+  // F5: an attempt whose outcome is unknown may already be on the technician's
+  // phone. It is resent only after Twilio reported a failure or the owner
+  // confirmed it was not received.
+  if (!require('./notification-delivery-state').smsResendAllowed(row)) {
+    return assignResult(booking, {
+      kind: booking.assignmentKind,
+      notification: 'failed',
+      sms: { sent: false, reason: row.resolvedAt ? 'delivery_resolved' : 'delivery_unknown' },
+    });
+  }
   if (row.status !== 'accepted' || row.providerMessageSid) {
     // Conditional, so a second simultaneous retry cannot send twice.
     await prisma.smsOutbox.updateMany({
@@ -651,6 +661,13 @@ async function retryQuickOpsTechNotification(booking, opts = {}) {
       data: {
         status: 'accepted',
         providerMessageSid: null,
+        submitAttemptId: null,
+        submitStartedAt: null,
+        submitBodyHash: null,
+        ambiguousAt: null,
+        resolvedAt: null,
+        resolvedBy: null,
+        resolution: null,
         leaseToken: null,
         leaseExpiresAt: null,
         availableAt: new Date(),

@@ -199,7 +199,8 @@ function defaultDeps() {
       claim: (key) => require('./booking-transactional-notifications').claimChannelSend(key),
       complete: (claimKey, status) => require('./booking-transactional-notifications').completeChannelClaim(claimKey, status),
       emailConfigured: () => require('./booking-transactional-notifications').resendEmailConfigured(),
-      sendEmail: (msg) => require('./booking-transactional-notifications').sendResendEmail(msg),
+      // F5: tracked (Idempotency-Key, durable state) when the gate is on.
+      sendEmail: (msg) => require('./booking-transactional-notifications').sendTransactionalEmail(msg),
       smsEnabled: (env) => require('./booking-transactional-notifications').customerTransactionalSmsEnabled(env),
       enqueueSms: (input, opts) => require('./sms-outbox').enqueueSms(input, opts),
     },
@@ -911,9 +912,18 @@ async function deliverProposalLink(s, p, url, tokenRef, d) {
       if (!m.emailConfigured()) out.email = { status: 'skipped', reason: 'email_not_configured' };
       else if (!claim || !claim.claimed) out.email = { status: 'skipped', reason: claim && claim.reason === 'pending' ? 'in_progress' : 'already_sent' };
       else {
-        const r = await m.sendEmail({ to: p.customer.email, ...proposalEmail(p, url) });
-        out.email = r && r.sent ? { status: 'sent', reason: null } : { status: r && r.skipped ? 'skipped' : 'failed', reason: (r && r.reason) || 'send_failed' };
-        await m.complete(claim.claimKey, r && r.sent ? 'sent' : (r && r.skipped ? 'suppressed' : 'failed')).catch(() => null);
+        const r = await m.sendEmail({
+          to: p.customer.email,
+          ...proposalEmail(p, url),
+          idempotencyKey: key,
+          bookingId: p.bookingId,
+          templateKey: 'crm.proposal',
+          audience: 'customer',
+        });
+        out.email = r && r.ambiguous
+          ? { status: 'ambiguous', reason: r.reason || 'delivery_unknown' }
+          : r && r.sent ? { status: 'sent', reason: null } : { status: r && r.skipped ? 'skipped' : 'failed', reason: (r && r.reason) || 'send_failed' };
+        await m.complete(claim.claimKey, r && r.sent ? 'sent' : (r && (r.ambiguous || r.skipped) ? 'suppressed' : 'failed')).catch(() => null);
       }
     } catch {
       out.email = { status: 'failed', reason: 'email_unavailable' };

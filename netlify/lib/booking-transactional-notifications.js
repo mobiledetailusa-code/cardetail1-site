@@ -111,7 +111,8 @@ async function claimChannelSend(idempotencyKeyValue) {
     etag = existing?.__etag || null;
   }
 
-  if (existing && (existing.status === 'sent' || existing.status === 'suppressed')) {
+  // F5: an ambiguous send is terminal here with the gate on or off.
+  if (existing && (existing.status === 'sent' || existing.status === 'suppressed' || existing.status === 'ambiguous')) {
     return { claimed: false, reason: existing.status, claimKey };
   }
 
@@ -399,13 +400,20 @@ function channelAlreadySent(ledger, key) {
 function channelTerminal(ledger, key) {
   const entry = ledger[key];
   // accepted/sent/delivered/suppressed are terminal for enqueue idempotency.
+  // F5: ambiguous is terminal too (gate on or off): never re-sent from here.
   // failed remains retryable.
   return entry && (
     entry.status === 'accepted'
     || entry.status === 'sent'
     || entry.status === 'delivered'
     || entry.status === 'suppressed'
+    || entry.status === 'ambiguous'
   );
+}
+
+function channelAmbiguous(ledger, key) {
+  const entry = ledger[key];
+  return !!(entry && (entry.status === 'ambiguous' || entry.ambiguous === true));
 }
 
 function markChannelResult(ledger, key, result) {
@@ -415,6 +423,14 @@ function markChannelResult(ledger, key, result) {
     next[key] = { status: 'accepted', at: now, reason: null, outboxId: result.outboxId || null };
   } else if (result && result.sent === true) {
     next[key] = { status: 'sent', at: now, reason: null, providerId: result.providerId || null };
+  } else if (result && result.ambiguous) {
+    // F5: stored as 'suppressed' (final for every release, also the one before
+    // F5) with ambiguous: true, so no release re-sends it; shown as ambiguous.
+    next[key] = { status: 'suppressed', ambiguous: true, at: now, reason: result.reason || 'delivery_unknown', deliveryId: result.deliveryId || null };
+  } else if (result && result.pending) {
+    next[key] = { status: 'pending', at: now, reason: result.reason || 'in_flight' };
+  } else if (result && result.permanent) {
+    next[key] = { status: 'failed', at: now, reason: result.reason || 'send_failed', retryable: false };
   } else if (result && result.skipped) {
     next[key] = { status: 'suppressed', at: now, reason: result.reason || 'skipped' };
   } else {
@@ -897,6 +913,27 @@ function buildSmsBody(eventType, booking, accessUrl) {
   return `${rendered.body} ${extra}`.trim();
 }
 
+/**
+ * F5: transactional e-mail dispatcher. With CD1_NOTIFICATION_DELIVERY_STATE on,
+ * the send is tracked in NotificationDelivery with Resend's Idempotency-Key
+ * (msg.idempotencyKey required); off, the legacy untracked call is used.
+ */
+async function sendTransactionalEmail(msg = {}, opts = {}) {
+  const env = opts.env || process.env;
+  if (require('./notification-delivery-state').deliveryStateEnabled(env)) {
+    return require('./email-delivery').sendTrackedEmail(msg, { prisma: opts.prisma, env });
+  }
+  return sendResendEmail(msg);
+}
+
+function claimStatusFor(result) {
+  if (!result) return 'failed';
+  if (result.sent) return 'sent';
+  if (result.ambiguous) return 'suppressed'; // final for every release; see markChannelResult
+  if (result.skipped) return 'suppressed';
+  return 'failed';
+}
+
 async function sendResendEmail({ to, subject, text, html }) {
   const { RESEND_API_KEY, RESEND_FROM, ADMIN_EMAIL } = process.env;
   if (!RESEND_API_KEY) return { sent: false, skipped: true, reason: 'email_not_configured' };
@@ -1290,7 +1327,8 @@ async function emitBookingNotification(booking, eventType, opts = {}) {
 
     const phoneDigits = normalizeUsPhoneDigits(working.phone || working.customerPhone || '');
     // Do not revoke an already-emailed link when only retrying a failed SMS channel.
-    const supersede = !(emailDone || smsDone);
+    // F5: an ambiguous e-mail may hold the current link; do not revoke it either.
+    const supersede = !(emailDone || smsDone || channelAmbiguous(ledger, emailKey));
     let access = { token: null, accessUrl: '', expiresAt: null };
     try {
       access = await createAppointmentAccessToken({
@@ -1332,22 +1370,25 @@ async function emitBookingNotification(booking, eventType, opts = {}) {
         ledger = markChannelResult(ledger, emailKey, delivery.email);
         await completeChannelClaim(emailClaim.claimKey, 'suppressed');
       } else {
-        delivery.email = await sendResendEmail({
+        delivery.email = await sendTransactionalEmail({
           to: working.email,
           subject: emailContent.subject,
           text: emailContent.text,
           html: emailContent.html,
-        });
+          idempotencyKey: emailKey,
+          bookingId,
+          templateKey: eventType,
+          audience: 'customer',
+        }, { prisma: opts.prisma, env: opts.env });
         ledger = markChannelResult(ledger, emailKey, delivery.email);
-        await completeChannelClaim(
-          emailClaim.claimKey,
-          delivery.email.sent ? 'sent' : (delivery.email.skipped ? 'suppressed' : 'failed')
-        );
+        await completeChannelClaim(emailClaim.claimKey, claimStatusFor(delivery.email));
       }
     } else {
       delivery.email = emailDone
         ? { sent: true, skipped: true, reason: 'already_sent' }
-        : { sent: false, skipped: true, reason: ledger[emailKey]?.reason || 'suppressed' };
+        : (channelAmbiguous(ledger, emailKey)
+          ? { sent: false, skipped: true, ambiguous: true, reason: 'delivery_unknown' }
+          : { sent: false, skipped: true, reason: ledger[emailKey]?.reason || 'suppressed' });
     }
 
     if (!smsTerminal) {
@@ -1502,6 +1543,8 @@ module.exports = {
   resendIdempotencyKey,
   getNotificationLedger,
   channelAlreadySent,
+  channelTerminal,
+  markChannelResult,
   buildEmailContent,
   buildPaymentReceivedEmail,
   buildSmsBody,
@@ -1512,6 +1555,8 @@ module.exports = {
   assistedAccountConsentEligible,
   sendCustomerSms,
   sendResendEmail,
+  sendTransactionalEmail,
+  claimStatusFor,
   resendEmailConfigured,
   emitBookingNotification,
   emitRequestReceived,

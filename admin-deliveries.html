@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Deliveries · Cardetail1 Admin</title>
+<style>
+  :root{--bg:#f6f7f8;--card:#fff;--ink:#111;--mu:#5b656c;--line:#e3e6e8;--brand:#00a86b;--bad:#b3261e;--warn:#8a4b00}
+  *{box-sizing:border-box;min-width:0}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  header{background:var(--card);border-bottom:1px solid var(--line);padding:10px 14px}
+  header .t{font-weight:800;font-size:18px}
+  header .s{font-size:14px;color:var(--mu)}
+  nav{display:flex;gap:8px;padding:10px 12px}
+  nav button{min-height:40px;padding:0 16px;border-radius:20px;border:1px solid var(--line);background:var(--card);font:600 15px inherit;font-family:inherit;cursor:pointer}
+  nav button[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+  #counts{display:flex;flex-wrap:wrap;gap:6px 12px;padding:0 12px;font-size:13px;color:var(--mu)}
+  main{padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px}
+  .state{font-weight:700;font-size:14px}
+  .state.ambiguous{color:var(--warn)}
+  .state.failed{color:var(--bad)}
+  .state.delivered{color:#00593a}
+  .meta{font-size:13px;color:var(--mu)}
+  select,button.res{min-height:40px;border-radius:10px;border:1px solid #c8cfd3;font:15px inherit;font-family:inherit;margin-top:6px}
+  button.res{background:var(--brand);color:#fff;border:0;padding:0 14px;cursor:pointer}
+  button:focus-visible,select:focus-visible{outline:3px solid #ff8fab;outline-offset:2px}
+  .empty{color:var(--mu);text-align:center;margin-top:24px}
+  #err{color:var(--bad);font-size:14px;padding:0 12px;min-height:1em}
+  .note{font-size:13px;color:var(--mu);padding:0 12px}
+</style>
+</head>
+<body>
+<header>
+  <div class="t">Notification deliveries</div>
+  <div class="s">Texts and e-mails that need a decision. Resolving records what you did; it never sends anything.</div>
+</header>
+<nav>
+  <button type="button" data-view="attention" aria-pressed="true">Needs attention</button>
+  <button type="button" data-view="recent" aria-pressed="false">Last 7 days</button>
+</nav>
+<p class="note">"Accepted by provider" means Twilio or Resend took the message. It is not a confirmed delivery. "Unknown" means the message may have been sent: confirm with the customer before sending anything again.</p>
+<div id="counts"></div>
+<div id="err" role="alert"></div>
+<main id="list" aria-live="polite"><p class="empty">Loading…</p></main>
+
+<script src="/netlify/lib/admin-session-client.js"></script>
+<script>
+(function () {
+  'use strict';
+  var API = '/.netlify/functions/admin-notification-deliveries';
+  var LABELS = {
+    queued: 'Queued',
+    accepted_by_provider: 'Accepted by provider (not confirmed delivered)',
+    delivered: 'Delivered',
+    failed: 'Failed',
+    ambiguous: 'Unknown: may have been sent',
+    retry_scheduled: 'Retry scheduled (inside the safe window)',
+    suppressed: 'Not sent (opt-out or consent)',
+    resolved_manually: 'Resolved manually'
+  };
+  var ERRORS = {
+    not_enabled: 'Delivery tracking is not enabled.',
+    unauthorized: 'Your admin session ended. Sign in again.',
+    not_resolvable: 'This item changed. Reload.',
+    network: 'Network error. Try again.'
+  };
+  var view = 'attention';
+  var resolutions = {};
+
+  function el(id) { return document.getElementById(id); }
+  function text(node, value) { node.textContent = value == null ? '' : String(value); }
+  function headers() {
+    var h = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    try { var t = CD1AdminSession.getToken(); if (t) h['x-admin-key'] = t; } catch (_) {}
+    return h;
+  }
+  async function call(method, query, payload) {
+    var res;
+    try {
+      res = await fetch(API + (query || ''), { method: method, credentials: 'same-origin', headers: headers(), body: payload ? JSON.stringify(payload) : undefined });
+    } catch (_) { return { status: 0, data: { ok: false, error: 'network' } }; }
+    var data = {}; try { data = await res.json(); } catch (_) {}
+    return { status: res.status, data: data };
+  }
+  function showError(code) {
+    if (code === 'unauthorized') {
+      try { sessionStorage.setItem('cd1_admin_return', '/admin-deliveries.html'); } catch (_) {}
+      location.replace('/admin');
+      return;
+    }
+    text(el('err'), ERRORS[code] || 'Something went wrong.');
+  }
+  function when(isoValue) {
+    if (!isoValue) return '';
+    try { return new Date(isoValue).toLocaleString(); } catch (_) { return isoValue; }
+  }
+  function card(item) {
+    var c = document.createElement('div'); c.className = 'card';
+    var top = document.createElement('div'); top.className = 'row';
+    var st = document.createElement('span'); st.className = 'state ' + item.state; text(st, LABELS[item.state] || item.state);
+    var ch = document.createElement('span'); ch.className = 'meta';
+    text(ch, (item.channel === 'sms' ? 'Text' : 'E-mail') + (item.recipientLast4 ? ' to …' + item.recipientLast4 : ''));
+    top.appendChild(st); top.appendChild(ch); c.appendChild(top);
+    var m = document.createElement('div'); m.className = 'meta';
+    var parts = [item.templateKey, item.bookingId ? 'booking ' + item.bookingId : '', when(item.createdAt)];
+    if (item.errorCode) parts.push('code ' + item.errorCode);
+    if (item.resolution) parts.push('resolved: ' + (resolutions[item.resolution] || item.resolution));
+    text(m, parts.filter(Boolean).join(' · '));
+    c.appendChild(m);
+    if ((item.state === 'ambiguous' || item.state === 'failed' || item.state === 'retry_scheduled') && !item.resolvedAt) {
+      var sel = document.createElement('select'); sel.setAttribute('aria-label', 'Resolution');
+      Object.keys(resolutions).forEach(function (k) { var o = document.createElement('option'); o.value = k; text(o, resolutions[k]); sel.appendChild(o); });
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'res'; text(b, 'Record resolution');
+      b.addEventListener('click', async function () {
+        if (!confirm('Record "' + resolutions[sel.value] + '"? Nothing will be sent.')) return;
+        b.disabled = true;
+        var r = await call('POST', '', { action: 'resolve', channel: item.channel, id: item.id, resolution: sel.value });
+        if (!r.data.ok) { b.disabled = false; showError(r.data.error); return; }
+        load();
+      });
+      c.appendChild(sel); c.appendChild(document.createTextNode(' ')); c.appendChild(b);
+    }
+    return c;
+  }
+  async function load() {
+    text(el('err'), '');
+    var r = await call('GET', '?view=' + view);
+    var list = el('list'); list.textContent = '';
+    if (!r.data.ok) { showError(r.data.error); return; }
+    resolutions = r.data.resolutions || {};
+    var counts = el('counts'); counts.textContent = '';
+    Object.keys(r.data.counts || {}).forEach(function (k) {
+      var s = document.createElement('span'); text(s, (LABELS[k] || k) + ': ' + r.data.counts[k]); counts.appendChild(s);
+    });
+    if (!r.data.items.length) {
+      var p = document.createElement('p'); p.className = 'empty'; text(p, view === 'attention' ? 'Nothing needs attention.' : 'No deliveries in this period.');
+      list.appendChild(p); return;
+    }
+    r.data.items.forEach(function (item) { list.appendChild(card(item)); });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('nav button'), function (b) {
+    b.addEventListener('click', function () {
+      view = b.getAttribute('data-view');
+      Array.prototype.forEach.call(document.querySelectorAll('nav button'), function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      load();
+    });
+  });
+  load();
+})();
+</script>
+</body>
+</html>

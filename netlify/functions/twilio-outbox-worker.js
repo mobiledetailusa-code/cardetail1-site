@@ -6,6 +6,19 @@ const { outboundTwilioPolicy } = require('../lib/twilio-runtime-policy');
 const { enforcePublicRateLimit } = require('../lib/public-rate-limit');
 
 let processOverride = null;
+let emailOverride = null;
+
+// F5: scheduled e-mail step (inert unless CD1_NOTIFICATION_DELIVERY_STATE=true).
+// Runs whether or not Twilio is configured; never throws into the SMS drain.
+async function runEmailStep() {
+  const run = emailOverride || require('../lib/email-delivery').processEmailDeliveries;
+  try {
+    return await run({ limit: 10 });
+  } catch (err) {
+    console.warn('[twilio-outbox-worker] email step failed', String((err && (err.code || err.name)) || 'error').slice(0, 32));
+    return { ok: false, error: 'email_step_failed', processed: 0 };
+  }
+}
 
 const NEXT_RUN_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
@@ -79,8 +92,13 @@ const runJob = async (event = {}) => {
     safeWorkerLog({ statusCode: 400, error: 'invalid_next_run', processed: 0 });
     return response;
   }
+  const email = await runEmailStep();
   const policy = outboundTwilioPolicy(process.env);
   if (!policy.ok) {
+    if (email.ok === false) {
+      safeWorkerLog({ statusCode: 503, error: 'email_step_failed', processed: 0 });
+      return json(503, { ok: false, error: 'email_step_failed', processed: 0 });
+    }
     const response = json(200, {
       ok: true,
       disabled: true,
@@ -118,18 +136,20 @@ const runJob = async (event = {}) => {
   }
   const runOutbox = processOverride || processSmsOutbox;
   const result = await runOutbox({ limit: 10 });
-  const response = json(result.ok ? 200 : 503, {
-    ok: result.ok,
+  const allOk = result.ok && email.ok !== false;
+  const response = json(allOk ? 200 : 503, {
+    ok: allOk,
     disabled: !!result.disabled,
     reason: result.reason || null,
     processed: result.processed || 0,
+    ...(email.skipped ? {} : { emailProcessed: email.processed || 0 }),
   });
   safeWorkerLog({
     disabled: !!result.disabled,
     reason: result.reason || result.error || null,
     processed: result.processed || 0,
-    statusCode: result.ok ? 200 : 503,
-    error: result.ok ? null : (result.error || 'outbox_failed'),
+    statusCode: allOk ? 200 : 503,
+    error: allOk ? null : (result.error || email.error || 'outbox_failed'),
   });
   return response;
 };
@@ -150,5 +170,8 @@ exports.__test = {
   runJob,
   setProcessOverride(fn) {
     processOverride = typeof fn === 'function' ? fn : null;
+  },
+  setEmailOverride(fn) {
+    emailOverride = typeof fn === 'function' ? fn : null;
   },
 };

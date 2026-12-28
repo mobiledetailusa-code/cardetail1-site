@@ -642,6 +642,7 @@ async function cancelPendingFollowUps(bookingId, reason, opts = {}) {
       templateKey: { in: [FOLLOWUP_TEMPLATE, TEMPLATE_KEYS.REVIEW_REQUESTED] },
       status: 'accepted',
       providerMessageSid: null,
+      submitStartedAt: null,
       OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
     },
     data: { status: 'failed', failedAt: now, lastErrorCode: code, leaseToken: null, leaseExpiresAt: null },

@@ -68,13 +68,16 @@ function matchesWhere(row, where) {
   for (const [key, expected] of Object.entries(where)) {
     if (key === 'OR') continue;
     if (expected && typeof expected === 'object' && !Array.isArray(expected)) {
+      // Prisma `not` (F5 filters { not: null }); a missing field reads as null.
+      if (Object.prototype.hasOwnProperty.call(expected, 'not')
+        && (expected.not === null ? row[key] == null : row[key] === expected.not)) return false;
       if (Object.prototype.hasOwnProperty.call(expected, 'lte')
         && new Date(row[key]) > new Date(expected.lte)) return false;
       if (Object.prototype.hasOwnProperty.call(expected, 'lt')
         && !(row[key] && new Date(row[key]) < new Date(expected.lt))) return false;
       continue;
     }
-    if (row[key] !== expected) return false;
+    if (expected === null ? row[key] != null : row[key] !== expected) return false;
   }
   return true;
 }

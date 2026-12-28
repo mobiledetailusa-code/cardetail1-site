@@ -209,6 +209,29 @@ describe('technician job link texts against PostgreSQL', { skip }, () => {
     assert.equal(sent.length, 1);
   });
 
+  it('F5 (D2): an ambiguous technician text is resent only after the owner confirms it was not received', async () => {
+    failStatus = 400;
+    await A.assignQuickOpsTech(await current(), { ...opts(), techId: 'sam' });
+    failStatus = 0;
+    const [row] = await rows();
+    // Stored as failed + ambiguousAt: the release before F5 reads it as a failure.
+    await prisma.smsOutbox.update({ where: { id: row.id }, data: { ambiguousAt: new Date(), lastErrorCode: 'submit_interrupted' } });
+    const unknown = await A.retryQuickOpsTechNotification(await current(), opts());
+    assert.equal(unknown.sms.reason, 'delivery_unknown');
+    for (const resolution of ['confirmed_received', 'contacted_customer', 'no_action_needed']) {
+      await prisma.smsOutbox.update({ where: { id: row.id }, data: { resolvedAt: new Date(), resolution } });
+      const r = await A.retryQuickOpsTechNotification(await current(), opts());
+      assert.equal(r.sms.reason, 'delivery_resolved', resolution);
+    }
+    assert.equal(sent.length, 0);
+    await prisma.smsOutbox.update({ where: { id: row.id }, data: { resolution: 'confirmed_not_received' } });
+    await Promise.all(Array.from({ length: 4 }, async () => A.retryQuickOpsTechNotification(await current(), opts())));
+    assert.equal(sent.length, 1);
+    const [after] = await rows();
+    assert.equal(after.ambiguousAt, null, 'the resend starts a new, unambiguous attempt');
+    assert.equal(after.resolution, null);
+  });
+
   it('the queued text of a replaced link is closed and never sent', async () => {
     failStatus = 503;
     await A.assignQuickOpsTech(await current(), { ...opts(), techId: 'sam' });

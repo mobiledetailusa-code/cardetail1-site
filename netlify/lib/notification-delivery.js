@@ -67,6 +67,7 @@ async function sendNotificationsDecoupled(booking, senders) {
       || cur.status === 'sent'
       || cur.status === 'delivered'
       || cur.status === 'suppressed'
+      || cur.status === 'ambiguous'
     );
   }
 

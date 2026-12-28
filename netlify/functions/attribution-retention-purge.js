@@ -62,9 +62,17 @@ async function runWithOpsRetention(event, context) {
     now: deps && deps.now ? new Date(deps.now) : new Date(),
     ignorePreview: !!(deps && deps.ignorePreview),
   });
+  // F5: 180-day notification retention (inert unless CD1_NOTIFICATION_DELIVERY_STATE is true).
+  const notices = await require('../lib/notification-retention').runNotificationRetention({
+    env: (deps && deps.env) || process.env,
+    prisma: deps && deps.prisma,
+    now: deps && deps.now ? new Date(deps.now) : new Date(),
+    ignorePreview: !!(deps && deps.ignorePreview),
+  });
   const res = await runJob(event, context);
   if (!opsOk && res && res.statusCode < 400) return json(503, { ok: false, reason: 'ops_event_purge_failed' });
   if (!sms.ok && res && res.statusCode < 400) return json(503, { ok: false, reason: 'sms_conversation_purge_failed' });
+  if (!notices.ok && res && res.statusCode < 400) return json(503, { ok: false, reason: 'notification_retention_failed' });
   return res;
 }
 
