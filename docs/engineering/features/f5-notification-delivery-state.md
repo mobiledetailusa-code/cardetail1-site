@@ -76,10 +76,23 @@ Targets, in order:
 Validated 2026-12-28 by running the release before F5 (`0aa0925d`) against a database migrated by this PR and holding F5 records: ambiguous SMS read/drained/claimed/re-enqueued/cancelled with no error and no send; late callbacks change nothing; the ambiguous e-mail ledger and claim are final (re-emission sends nothing); an in-flight row IS resent and a manual technician retry IS resent (why the gate and the rule above exist).
 
 ## Acceptance (owner-approved criteria)
-1. Exact-head CI 6/6 and the PostgreSQL tests green.
-2. Migration applied with zero drift and a same-day backup (separate authorization).
-3. Event criteria under release-policy.md (T4; cap 14 days). A time span or a send count is never acceptance by itself. Paths that do not run for real close as "not exercised" and become permanent daily checks (duplicate SMS/e-mail query, open ambiguous list).
-4. The deliveries page shows the states without personal data beyond the last 4 digits.
-5. The retention step ran and was verified.
-6. Gate off verified in production (reversal without a deploy).
-7. Roadmap: F5 = Active. Together with F4 this unblocks the owner's decision on CRM assisted writes.
+The criteria are split by when they can be checked. None of the "after activation" tests can run while the gate is absent, and none of them replaces a "before activation" criterion.
+
+### Before activation (gate absent, deploy `6b31c140` or later)
+1. Exact-head CI 6/6 and the PostgreSQL tests green. **Met.**
+2. Migration applied with zero drift and a same-day backup (separate authorization). **Met** 2026-12-28.
+3. Event observation under release-policy.md (T4), opened 2026-12-28 02:12Z, **cap 2027-01-11**. A time span or a send count is never acceptance by itself. Paths that do not run for real close as "not exercised" and become permanent daily checks:
+   - first real SMS with a `delivered` callback;
+   - first real transactional e-mail;
+   - first real Quick Ops action (retry, arrival or payment link);
+   - `attribution-retention-purge` run after the release (**met** 2026-12-28 09:17Z);
+   - every day: 0 duplicate SMS/e-mail, 0 rows with `submitStartedAt` or `ambiguousAt` (daily check, still running).
+4. Same-day `SUMMARY COMPLETE` backup on the activation day, and separate owner authorization.
+
+### After controlled activation (gate on; each is a test of its own, in this order)
+1. Attempt identity written before the provider call on the first real SMS and the first real e-mail; 0 duplicates.
+2. The deliveries page shows the states with no personal data beyond the last 4 digits.
+3. Tracked e-mail: a retry, if one is needed, stays inside the provider's 24 h idempotency window.
+4. The 180-day retention step ran and was verified.
+5. Gate off verified in production: gate absent, then the usual republish; new sends take the legacy path, nothing pending is sent (see Rollback).
+6. Roadmap: F5 = Active. Together with F4, this unblocks the owner decision on CRM assisted writes.
