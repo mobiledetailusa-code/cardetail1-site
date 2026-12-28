@@ -48,3 +48,7 @@
 3. Prepare F4 conflict-safe cross-store account linking before changing identity behavior; see `f4-customer-identity-linking.md`.
 
 Owner-facing details: `docs/crm-verbal-sms-consent.md` (on #466). PR descriptions of #465 and #466 hold the full change logs.
+
+## Mandatory prerequisite before reactivation (recorded 2026-12-28)
+
+CRM contact matching must follow the same two-factor contact rule the conflict-safe link and the appointment-link session use (an existing account is matched only when email **and** phone belong to it). Matching on phone **or** email alone is not acceptable for reactivation, with or without F4. This is in addition to F4 active, F5 minimum active and explicit owner authorization.
