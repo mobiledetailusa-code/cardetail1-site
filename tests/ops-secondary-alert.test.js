@@ -125,3 +125,100 @@ test('the sweep reaches the secondary route and its status does not depend on it
   assert.match(src, /if \(attention\) \{[\s\S]*?return false;/);
   assert.doesNotMatch(src, /notifySecondaryAlert[\s\S]{0,400}degraded/);
 });
+
+// ---- Controlled drill (operator record in the ops events store; no endpoint, no business data) ----
+
+const T0 = Date.parse('2026-12-29T15:00:00Z');
+const MIN = 60_000;
+
+function drillHarness({ env = ENV, productionAllowed = true, record } = {}) {
+  let now = T0;
+  const fetchImpl = fakeFetch();
+  const store = createCasMemoryStore();
+  const opts = () => ({ env, fetchImpl, store, productionAllowed, now: () => now });
+  const h = {
+    fetchImpl, store,
+    at(ms) { now = T0 + ms; },
+    async setDrill(value) { await store.setJSON(alert.DRILL_KEY, value); },
+    async clearDrill() { await store.delete(alert.DRILL_KEY); },
+    run: () => alert.runSecondaryAlertDrill(opts()),
+    realAlert: (attention) => alert.notifySecondaryAlert({ kind: 'booking_reconciliation_attention', attention, detail: 'real' }, opts()),
+    subjects: () => fetchImpl.calls.map((c) => c.body.subject),
+  };
+  return h;
+}
+
+const drill = (startMin, endMin) => ({ drill: true, startedAt: new Date(T0 + startMin * MIN).toISOString(), expiresAt: new Date(T0 + endMin * MIN).toISOString() });
+
+test('drill: one alert across several sweep runs, then one recovery, owner only', async () => {
+  const h = drillHarness();
+  await h.setDrill(drill(0, 60));
+  for (const m of [0, 15, 30, 45]) { h.at(m * MIN); await h.run(); }
+  assert.equal(h.fetchImpl.calls.length, 1, 'duplicate protection: one alert for 4 runs');
+  h.at(60 * MIN); const rec = await h.run();
+  assert.equal(rec.kind, 'ops_secondary_alert_drill_recovered');
+  h.at(75 * MIN); await h.run();
+  assert.equal(h.fetchImpl.calls.length, 2, 'exactly one alert and one recovery');
+  for (const c of h.fetchImpl.calls) assert.deepEqual(c.body.to, ['owner@example.test']);
+  assert.match(h.subjects()[0], /ops_secondary_alert_drill/);
+  assert.match(h.fetchImpl.calls[0].body.text, /Synthetic drill/);
+});
+
+test('drill: deleting the record early ends it with one recovery e-mail', async () => {
+  const h = drillHarness();
+  await h.setDrill(drill(0, 90));
+  await h.run();
+  await h.clearDrill();
+  h.at(15 * MIN);
+  assert.equal((await h.run()).kind, 'ops_secondary_alert_drill_recovered');
+  assert.equal(h.fetchImpl.calls.length, 2);
+});
+
+test('drill: flag off or non-production runtime sends nothing', async () => {
+  for (const args of [{ env: { ...ENV, CD1_OPS_SECONDARY_ALERT_EMAIL: '' } }, { productionAllowed: false }]) {
+    const h = drillHarness(args);
+    await h.setDrill(drill(0, 60));
+    assert.equal((await h.run()).reason, 'off');
+    assert.equal(h.fetchImpl.calls.length, 0);
+  }
+});
+
+test('drill: malformed, over-long or not-yet-started records are ignored', async () => {
+  for (const value of [{ drill: 'yes', startedAt: drill(0, 60).startedAt, expiresAt: drill(0, 60).expiresAt }, drill(0, 180), drill(30, 20), drill(30, 60), 'not json']) {
+    const h = drillHarness();
+    await h.setDrill(value);
+    await h.run();
+    assert.equal(h.fetchImpl.calls.length, 0, JSON.stringify(value));
+  }
+});
+
+test('drill: no interference with real alerts in either direction', async () => {
+  const h = drillHarness();
+  await h.realAlert(true); // a real alert is already open
+  const realKey = alert.KEY_PREFIX + 'booking_reconciliation_attention';
+  const before = await h.store.get(realKey, { type: 'json' });
+  await h.setDrill(drill(0, 30));
+  await h.run();
+  h.at(30 * MIN); await h.run(); // drill recovery
+  assert.deepEqual(await h.store.get(realKey, { type: 'json' }), before, 'drill never touches the real marker');
+  assert.equal((await h.realAlert(false)).kind, 'booking_reconciliation_attention_recovered', 'the real recovery still fires');
+  assert.equal(h.subjects().filter((s) => /ops_secondary_alert_drill/.test(s)).length, 2);
+  assert.equal(h.subjects().filter((s) => /booking_reconciliation_attention/.test(s)).length, 2);
+});
+
+test('drill: a real alert raised during a drill is not throttled by it', async () => {
+  const h = drillHarness();
+  await h.setDrill(drill(0, 60));
+  await h.run();
+  h.at(5 * MIN);
+  assert.equal((await h.realAlert(true)).sent, true);
+});
+
+test('the route and the drill are independent of Healthchecks and of the sweep status', () => {
+  const fs = require('node:fs');
+  const lib = fs.readFileSync(require.resolve('../netlify/lib/ops-secondary-alert.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(lib, /hc-ping|CD1_HC_PING_KEY|job-heartbeat/);
+  const sweep = fs.readFileSync(require.resolve('../netlify/functions/request-expiry-sweep.js'), 'utf8');
+  assert.match(sweep, /\r?\n {2}await require\('\.\.\/lib\/ops-secondary-alert'\)\.runSecondaryAlertDrill\(\);\r?\n/, 'result is discarded');
+  assert.doesNotMatch(sweep, /degraded\.push\([^)]*drill/i);
+});

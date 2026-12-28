@@ -187,6 +187,8 @@ test('Netlify Function changes vs production master are limited to approved RevO
     'netlify/lib/notification-delivery-state.js',
     'netlify/lib/notification-delivery-admin.js',
     'netlify/lib/notification-retention.js',
+    // Secondary owner e-mail alert route (CD1_OPS_SECONDARY_ALERT_EMAIL, default off).
+    'netlify/lib/ops-secondary-alert.js',
     'netlify/functions/ai-chat.js',
     'netlify/functions/revenue-event.js',
     'netlify/functions/garage-plan-submit.js',

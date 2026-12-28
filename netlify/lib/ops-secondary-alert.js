@@ -86,4 +86,50 @@ async function notifySecondaryAlert({ kind, attention, detail = '', meta = null 
   }
 }
 
-module.exports = { FLAG, THROTTLE_MS, STORE, KEY_PREFIX, secondaryAlertEnabled, notifySecondaryAlert };
+/**
+ * Controlled drill of this route, with no endpoint and no business data.
+ *
+ * The operator writes DRILL_KEY in the ops events store (CLI `blobs:set`):
+ * {"drill":true,"startedAt":"<ISO>","expiresAt":"<ISO>"}, at most 2 h long.
+ * While the drill is active, each sweep run raises DRILL_KIND. The usual
+ * throttle allows one e-mail. When it expires or the record is deleted,
+ * the next run sends one recovery e-mail. DRILL_KIND has its own marker, so
+ * the drill never shares or resets the state of a real alert kind. It does
+ * not touch bookings, customers, the caller's status, `degraded` or the
+ * Healthchecks heartbeat. A malformed or over-long record is ignored.
+ */
+const DRILL_KEY = 'alert-drill/v1';
+const DRILL_KIND = 'ops_secondary_alert_drill';
+const DRILL_MAX_MS = 2 * 60 * 60 * 1000;
+
+function activeDrill(record, now) {
+  if (!record || typeof record !== 'object' || record.drill !== true) return false;
+  const start = Date.parse(record.startedAt);
+  const end = Date.parse(record.expiresAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > DRILL_MAX_MS) return false;
+  return now >= start && now < end;
+}
+
+async function runSecondaryAlertDrill(opts = {}) {
+  const env = opts.env || process.env;
+  if (!secondaryAlertEnabled(env, opts)) return { sent: false, skipped: true, reason: 'off' };
+  try {
+    const now = typeof opts.now === 'function' ? opts.now() : Date.now();
+    const store = await markerStore(opts);
+    let record = null;
+    try { record = await store.get(DRILL_KEY, { type: 'json', consistency: 'strong' }); } catch { record = null; }
+    return await notifySecondaryAlert({
+      kind: DRILL_KIND,
+      attention: activeDrill(record, now),
+      detail: 'Synthetic drill of the secondary e-mail route. No booking, customer or business data is involved',
+      meta: { drill: true, expiresAt: record && record.expiresAt },
+    }, { ...opts, store, now: () => now });
+  } catch {
+    return { sent: false, reason: 'error' };
+  }
+}
+
+module.exports = {
+  FLAG, THROTTLE_MS, STORE, KEY_PREFIX, DRILL_KEY, DRILL_KIND, DRILL_MAX_MS,
+  secondaryAlertEnabled, notifySecondaryAlert, activeDrill, runSecondaryAlertDrill,
+};

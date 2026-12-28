@@ -126,10 +126,24 @@ The app's scheduled tasks never started on the operator PC (`start_failed`), so 
 - **Primary route, proven.** A reconciliation alert (failed, conflict, retry, identity pending, retry overflow, listing limit, hard timeout, no progress, pending ≥ 30 min) adds `reconciliation` to the sweep's `degraded` list, so the run sends `/fail` to Healthchecks (`cd1-job-request-expiry-sweep`), which e-mails the owner (F10). A real `/fail` took the same path on 2026-12-16 (`degraded=occupancy`, F1). The F2 reason itself has not fired in production: 0 reconciliation alerts in the 72 h window.
 - **Secondary route, missing.** `request-expiry-sweep` calls `reportOpsStabilityAlert` with `email: false, sms: false`, so the only other trace is the `[ops-stability-alert]` line in the function log (Netlify keeps 7 days) and the `job.run` event (90 days, no push). If Healthchecks or its e-mail fails, nobody is told.
 
-### Secondary e-mail route (implemented in a draft PR, flag off, not proven)
+### Secondary e-mail route (implemented in a draft PR, flag off, not proven; drill below)
 `netlify/lib/ops-secondary-alert.js`, called by `request-expiry-sweep` for every reconciliation summary. It follows the plan below. Flag `CD1_OPS_SECONDARY_ALERT_EMAIL` (absent = off). It needs the production runtime (`runtime-isolation`), so previews and branch deploys can never send. Throttle markers live in `cd1-ops-events` under `alert-state/v1/`, which the event purge never lists. The sweep's status, `degraded` list and heartbeat do not depend on the result. Tests: `tests/ops-secondary-alert.test.js`.
 
-**Proof, still to do:** the plan below called for a proof in a non-production context, but the production-runtime gate makes that impossible. The owner must choose a proof before activation: either an admin-only synthetic trigger (new code) or the first real reconciliation alert after activation (event-based). A Healthchecks `/fail` cannot prove this route, because the route is independent of Healthchecks by design.
+**Proof: controlled drill (no new endpoint, no business data).** The route is gated to the production runtime, so the proof runs in production, right after an owner-authorized activation. The trigger is an operator record in the existing `cd1-ops-events` store. The drill raises its own alert kind, `ops_secondary_alert_drill`, with its own marker: it cannot reset or throttle a real alert, and real alerts cannot affect it. The drill touches no booking, customer or commercial record, and never changes the sweep's status, `degraded` list or Healthchecks heartbeat.
+
+1. **Before:** the Healthchecks `request-expiry-sweep` check is UP; note the time.
+2. **Start** (owner-authorized), with a window of about 50 min (≤ 2 h; longer or malformed records are ignored):
+   `netlify blobs:set cd1-ops-events alert-drill/v1 '{"drill":true,"startedAt":"<now ISO>","expiresAt":"<now+50 min ISO>"}'`
+3. **Expected, one item per criterion:**
+   - *Owner only:* one e-mail "Ops alert — ops_secondary_alert_drill" at the next sweep run (≤ 15 min), addressed to `ADMIN_EMAIL` alone.
+   - *Independent of Healthchecks:* the sweep check stays UP for the whole drill, with no `/fail` and no DOWN e-mail.
+   - *No duplicates:* the next 2–3 runs inside the window send nothing.
+   - *Recovery:* the first run after `expiresAt` sends one "…_drill_recovered" e-mail.
+   - *No interference:* `alert-state/v1/booking_reconciliation_attention` is unchanged (`blobs:get` before and after); sweep logs show 200 with no `degraded`.
+4. **Clean up:** `netlify blobs:delete cd1-ops-events alert-drill/v1`. Deleting the record early ends the drill with the recovery e-mail. The `alert-state/v1/ops_secondary_alert_drill` marker may stay.
+5. **Failure:** if no drill e-mail arrives within 2 runs, the route is not proven. Turn the flag off (republish) and investigate. A Resend failure does not affect the sweep.
+
+Tests: `tests/ops-secondary-alert.test.js` simulates this sequence, plus flag off, non-production runtime, malformed, over-long and future records, and real alerts during a drill.
 
 ### Plan: secondary e-mail route (original, 2026-12-24)
 Reuse what exists; no new provider, credential or customer-facing path.

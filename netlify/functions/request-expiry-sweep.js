@@ -91,6 +91,8 @@ const runJob = async () => {
     }
   }
   if (!(await runReconciliation())) degraded.push('reconciliation');
+  // Secondary-route drill (operator record, off with the flag). Never affects status, degraded or heartbeat.
+  await require('../lib/ops-secondary-alert').runSecondaryAlertDrill();
   // F10: partial failures keep the status (no behavior change) but block a success heartbeat.
   if (degraded.length && response.statusCode < 400) {
     response = json(response.statusCode, { ...JSON.parse(response.body), degraded });
