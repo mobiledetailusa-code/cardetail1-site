@@ -24,3 +24,43 @@ The flag is OFF by default. Mixed writers from older deployments cannot particip
 An appointment-link session carries an account only when the booking contact matches that account on both email and phone, the rule the conflict-safe link uses; otherwise it is scoped to its own booking. Notification-time resolution applies the same rule before linking a booking or recording account consent. Session records written before sessions carried a `basis` keep their account only when the account profile matches both of their contact factors, and are otherwise refused (the visitor signs in again). Regression: `tests/portal-link-scope-postgres.test.js` (local or CI disposable PostgreSQL), with the flag on and off.
 
 A new account never takes over a contact factor that another account already holds: the phone is left out of the new profile (`customer_account.created` audit carries `phoneWithheld`). Regression: `tests/profile-contact-uniqueness-postgres.test.js`. Every session-minting caller is listed in `tests/customer-session-callers.test.js` and must state its `basis`.
+
+## Two-store verification (disposable, 2026-12-28)
+
+`tests/f4-two-store-postgres.test.js` runs the conflict-safe link with the flag on in the test process only, against an in-memory Blob booking store and a real PostgreSQL schema (all migrations through `20261228120000`), with synthetic `@example.com` contacts. After each case, both stores agree on the owner, or the booking is withheld from every account. It is opt-in: it runs only when `F4_TWO_STORE_TEST_DATABASE_URL` names a local disposable database (loopback host, `*_ci`/`*test*` name), because it empties the identity tables of that database first. CI skips it.
+
+| Case | Result |
+|---|---|
+| New link | Same owner in Blob and SQL, marker `linked`, one SQL link audit; relinking is idempotent |
+| Existing SQL owner | Never replaced, Blob untouched, booking withheld from both accounts |
+| Ambiguous contact (another account holds the phone) | Nothing written in either store |
+| One-factor contact (no e-mail) | Nothing written |
+| 6 concurrent links (5 matching, 1 not) | One owner, one SQL write; the non-matching account never wins |
+| Acknowledgement lost after the SQL write | Marker `pending`, withheld from both accounts, the other account is refused, reconciliation rolls forward to one owner |
+| Contact changed after the fence | `quarantined`, SQL link kept (not unlinked), withheld from every account, relink refused |
+| Owner account no longer active | Withheld |
+
+Run on 2026-12-28: 8/8, five consecutive runs 40/40, skip without the variable.
+
+```
+F4_TWO_STORE_TEST_DATABASE_URL=postgresql://postgres@localhost:55432/<name>_test \
+  node --require ./tests/support/test-isolation.cjs --test tests/f4-two-store-postgres.test.js
+```
+
+Still open before activation: the read-only paired production inventory (`scripts/booking-identity-dry-run.js`, PR #489 draft, conflicting with master since 2026-12-19) needs a fresh authorized run.
+
+## Link reversal procedure (required before activation)
+
+PostgreSQL has no operation-ID column, so nothing reverses a link automatically. Owner authorization is needed for each step after step 1. Run one booking at a time, on a day with a same-day `SUMMARY COMPLETE` backup.
+
+1. **Stop new links.** Remove `CD1_CONFLICT_SAFE_ACCOUNT_LINK` (or set it to `false`) and republish per runbooks §3. Links already written stay. Nothing is unlinked by turning the flag off.
+2. **Inventory, read-only.** Links made while the flag was on are the Blob records whose `accountLinkReconciliation.status` is `linked` with `queuedAt` after the activation time. Pair each one with `Booking.customerAccountId` and the `customer_account.booking_linked` audit event (actor, `createdBookingRow`). Also list `pending` and `quarantined` markers.
+3. **Classify each link.** Keep a link when both contact factors still match exactly one active account and both stores agree. Reverse only links the owner judges wrong. Never reassign a booking to another account automatically.
+4. **Reverse one booking (fail-closed order):**
+   1. Blob CAS (expected ETag and `bookingVersion`): set the marker to `quarantined`, reason `owner_reversal`. The booking is then withheld from every session right away.
+   2. SQL conditional update: set `Booking.customerAccountId` back to its value before the link (`null` when `createdBookingRow` is true), only where it still equals the linked account. Write an audit event for the reversal. Never delete `Booking` rows or audit events.
+   3. Blob CAS: remove `customerAccountId` and `customerAccountLinkedAt`, and keep the marker `quarantined`. The booking stays withheld until the owner reviews it. A later relink needs a new two-factor match.
+5. **Sessions.** Revoke (`revoked: true`) any customer session of the wrongly linked account that lists the booking.
+6. **Verify.** Re-run the paired inventory. Both stores must agree for every reversed booking, with no live session reaching it. Record the counts in the owner-private record.
+
+There is no reversal script yet. If activation is authorized, a dry-run-by-default tool for steps 2–6 should exist before the first link. Until then the steps above are manual and done one booking at a time.
