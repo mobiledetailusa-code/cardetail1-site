@@ -332,8 +332,20 @@ function familySeed(tag) {
 for (const f4 of [false, true]) {
   test(`shared phone: each customer reaches only their own bookings, conflict-safe linking ${f4 ? 'on' : 'off'}`, { skip }, async (t) => {
     const fam = familySeed(f4 ? 'SN' : 'SF');
+    const priorUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = TEST_URL;
     const h = harness({ bookings: fam.bookings, f4 });
-    t.after(() => h.restore());
+    t.after(() => {
+      h.restore();
+      if (priorUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = priorUrl;
+    });
+    // Production keeps every booking in the Postgres mirror (F2): mirror the seed
+    // so history reads take the same path with or without a global DATABASE_URL.
+    const { upsertBookingMirror } = require(path.join(ROOT, 'netlify/lib/booking-prisma-mirror'));
+    for (const booking of Object.values(fam.bookings)) {
+      const mirrored = await upsertBookingMirror(booking, { prisma: h.prisma });
+      assert.ok(mirrored && mirrored.ok, 'seed booking mirrored');
+    }
     const first = [fam.ids.h1, fam.ids.h2];
     const second = [fam.ids.m1, fam.ids.m2];
     const none = (ids, list, msg) => assert.ok(!list.some((id) => ids.includes(id)), msg);
