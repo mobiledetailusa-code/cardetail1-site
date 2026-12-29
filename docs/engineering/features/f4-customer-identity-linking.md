@@ -51,7 +51,21 @@ F4_TWO_STORE_TEST_DATABASE_URL=postgresql://postgres@localhost:55432/<name>_test
   node --require ./tests/support/test-isolation.cjs --test tests/f4-two-store-postgres.test.js
 ```
 
-Still open before activation: the read-only paired production inventory (`scripts/booking-identity-dry-run.js`, PR #489 draft, conflicting with master since 2026-12-19) needs a fresh authorized run.
+## Paired production inventory (read-only, 2026-12-29)
+
+Run 2026-12-29 01:34–01:36Z with the PR #489 inventory (`scripts/f2-f4-production-inventory.js`, overlaid on master `9232a287` and removed afterwards; per-run HMAC at the source, counts only). Two consecutive reads of each store matched (stable paired read).
+
+| Measure | Count |
+|---|---|
+| Blob booking records (non-internal) | 501 (7 active, 494 archived/test/draft) |
+| SQL `Booking` rows / `BookingRecord` rows / accounts | 9,108 / 8,759 / 17 |
+| Account-link markers (pending, linked, quarantined, other) | 0 |
+| Active Blob records with a verified two-store pair | 7 of 7 |
+| Blob-only owner, SQL-only owner on an active Blob record, conflicting owner, ambiguous or one-factor contact | 0 |
+| Active Blob records potentially withheld when F4 is on | 0 |
+| SQL-owned rows with no Blob record but an active mirror (portal history at risk) | 164, in 2 active accounts, both of which would lose all known linked history |
+
+The 164 rows were classified read-only on 2026-12-29: all 164 are test/QA fixtures (0 commercial, 0 paid or completed, 0 inconclusive; all 164 have no Blob record). 163 are package-index test fixtures linked by an early backfill and 1 is a synthetic `example.com` booking of a synthetic account. They are SQL-only legacy history (no Blob record, so F4 would withhold them from the portal as one-sided). They sit in 2 accounts; the per-account split is kept in the owner-private record. Before activation the owner decides, per account, whether that history is real customer history (then a reviewed plan is needed; no backfill without authorization) or test history that can stay withheld. The PR #489 inventory script itself is still unmerged and conflicting.
 
 ## Link reversal procedure (required before activation)
 
@@ -67,4 +81,15 @@ PostgreSQL has no operation-ID column, so nothing reverses a link automatically.
 5. **Sessions.** Revoke (`revoked: true`) any customer session of the wrongly linked account that lists the booking.
 6. **Verify.** Re-run the paired inventory. Both stores must agree for every reversed booking, with no live session reaching it. Record the counts in the owner-private record.
 
-There is no reversal script yet. If activation is authorized, a dry-run-by-default tool for steps 2–6 should exist before the first link. Until then the steps above are manual and done one booking at a time.
+### Reversal tool
+
+`scripts/f4-link-reversal.js` implements steps 2–6. It is read-only unless told otherwise:
+
+- `inventory --since <activation time> [--detail]`: step 2 and the mechanical part of step 3. It lists `linked` markers queued after the activation time plus every `pending` and `quarantined` marker, paired with the SQL owner and the latest link audit (`createdBookingRow`). A link is a `keep_candidate` only when both stores and the marker name the same owner and both contact factors still match exactly that active account; everything else is `review`. The owner still decides.
+- `plan --booking <id> --account <id>`: what `apply` would do for one booking, and how many live sessions it would revoke.
+- `apply` (one booking): requires `--operator`, `--confirm <same booking id>`, `--flag-confirmed-off`, `--backup-confirmed` and `--production-write-authorized`. It runs step 4 in the fail-closed order (marker `quarantined` / `owner_reversal` first, then the SQL conditional update with a `customer_account.booking_link_reversed` audit in the same transaction, then the Blob owner removal), step 5 for sessions of that account listing the booking, and step 6 verification, recorded as `customer_account.booking_link_reversal_verified`. Booking rows and audit events are never deleted.
+- **Prior state.** When a link operation starts, its marker records `prior`: the owner each store held at that moment (`null` or the same account, never another one) and the earlier `customerAccountLinkedAt`. Reversal restores exactly that state. A legacy owner that existed only in Blob or only in SQL is kept, and only the half written by the operation is undone. The SQL owner is cleared only when that operation's own link audit (same actor, after the fence) proves it wrote it. The tool refuses with `prior_state_unknown` when a marker has no `prior` (markers written before this change), with `sql_link_not_attributable` when the evidence disagrees, and with `prior_owner_other_account` when the prior state names another account. In those cases the manual procedure applies, with owner review. The booking stays withheld (marker `quarantined`) after every reversal until the owner reviews it. A booking owned by another account is refused. Each step re-reads, so an interrupted run resumes by repeating the command. A CAS conflict stops the run with no retry.
+
+The tool prints booking and account ids, never contact data. Keep its output in the owner-private record.
+
+Disposable verification: `tests/f4-link-reversal-postgres.test.js`, with the same opt-in variable as the two-store test. On 2026-12-29 it passed 12/12 PostgreSQL cases five consecutive times, and all 12 skip without the variable. The cases cover: read-only inventory and plan, review classification after a contact change, refusal without every acknowledgement, a full reversal with history kept and the session revoked, a pre-existing row, another account's booking refused, resume after an interrupted SQL step with a single reversal audit, a concurrent Blob write stopping the run before SQL changes, a legacy Blob-only owner restored with its original link time, a legacy SQL-only owner kept, and refusal (nothing written) for a marker without `prior` and for an SQL owner the operation cannot be proven to have written. One gate test runs in CI without a database.
