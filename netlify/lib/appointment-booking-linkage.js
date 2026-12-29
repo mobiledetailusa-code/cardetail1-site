@@ -252,7 +252,12 @@ async function executeAccountLink(id, accountId, { actor, prisma, operationId, r
       return linkRefused();
     }
     if (marker?.status !== 'pending') {
-      marker = { operationId: randomUUID(), accountId, actor, status: 'pending', queuedAt: new Date().toISOString() };
+      // `prior` is the owner state this operation starts from (each side is
+      // null or this account), so an owner reversal can restore it exactly.
+      marker = {
+        operationId: randomUUID(), accountId, actor, status: 'pending', queuedAt: new Date().toISOString(),
+        prior: { blobOwner, blobLinkedAt: current.raw.customerAccountLinkedAt || null, sqlOwner: postgresOwner },
+      };
       if (!(await saveAccountLink(id, current, marker, {}, signal)).ok) return linkPending();
     }
 

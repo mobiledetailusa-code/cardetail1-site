@@ -75,7 +75,7 @@ function booking(id, c) {
 }
 
 /** One booking, linked by the real conflict-safe link, plus session stores. */
-async function linkedFixture(t, { sqlRowFirst = false } = {}) {
+async function linkedFixture(t, { sqlRowFirst = false, sqlOwnerFirst = false, blobOwnerFirst = null } = {}) {
   const before = process.env.CD1_CONFLICT_SAFE_ACCOUNT_LINK;
   process.env.CD1_CONFLICT_SAFE_ACCOUNT_LINK = 'true';
   t.after(() => {
@@ -85,11 +85,16 @@ async function linkedFixture(t, { sqlRowFirst = false } = {}) {
   const c = contact();
   const accountId = await account(c);
   const id = `bk_f4r_${randomUUID().slice(0, 8)}`;
-  const store = createCasMemoryStore({ [id]: booking(id, c) });
+  const seed = booking(id, c);
+  if (blobOwnerFirst) Object.assign(seed, { customerAccountId: accountId, customerAccountLinkedAt: blobOwnerFirst });
+  const store = createCasMemoryStore({ [id]: seed });
   repo.setBookingStoreOverride(store);
   setOpsStoreOverride(store);
   if (sqlRowFirst) {
     await db().booking.create({ data: { id, status: 'submitted', isDraft: false } });
+  }
+  if (sqlOwnerFirst) {
+    await db().booking.create({ data: { id, status: 'submitted', isDraft: false, customerAccountId: accountId } });
   }
   const linked = await identity.linkBookingToAccountDurably({ bookingId: id, customerAccountId: accountId, prisma: db() });
   assert.equal(linked.ok, true, 'fixture link succeeds');
@@ -131,7 +136,7 @@ test('inventory and plan never write', { skip }, async (t) => {
   assert.equal(inv.counts.keepCandidate, 1);
   assert.equal(inv.entries[0].linkAudit.createdBookingRow, true);
   const plan = await tool.main(['plan', '--booking', f.id, '--account', f.accountId], f.deps);
-  assert.deepEqual(plan.steps, { quarantineMarker: true, clearSqlOwner: true, clearBlobOwner: true, revokeSessions: 1 });
+  assert.deepEqual(plan.steps, { quarantineMarker: true, clearSqlOwner: true, restoreBlobOwner: true, revokeSessions: 1 });
   assert.deepEqual(await snapshot(f.store, f.id), before);
   assert.equal(JSON.stringify([...f.sessions._data.entries()]), sessionsBefore);
 });
@@ -177,7 +182,7 @@ test('apply reverses one link fail-closed, audits it and keeps history', { skip 
   const relink = await identity.linkBookingToAccountDurably({ bookingId: f.id, customerAccountId: f.accountId, prisma: db() });
   assert.equal(relink.ok, false, 'a reversed booking is not silently relinked');
   const again = await tool.main(['plan', '--booking', f.id, '--account', f.accountId], f.deps);
-  assert.deepEqual(again.steps, { quarantineMarker: false, clearSqlOwner: false, clearBlobOwner: false, revokeSessions: 0 });
+  assert.deepEqual(again.steps, { quarantineMarker: false, clearSqlOwner: false, restoreBlobOwner: false, revokeSessions: 0 });
 });
 
 test('a pre-existing Booking row returns to an unowned row', { skip }, async (t) => {
@@ -239,4 +244,55 @@ test('a concurrent Blob write stops the run before SQL changes', { skip }, async
   const s = await snapshot(f.store, f.id);
   assert.equal(s.sqlOwner, f.accountId, 'SQL untouched');
   assert.equal(await db().auditEvent.count({ where: { bookingId: f.id, action: tool.AUDIT_REVERSED } }), 0);
+});
+
+test('a legacy Blob-only owner is restored, not removed', { skip }, async (t) => {
+  const f = await linkedFixture(t, { blobOwnerFirst: '2026-06-01T12:00:00.000Z' });
+  const marker = (await f.store.get(f.id, { type: 'json' })).accountLinkReconciliation;
+  assert.deepEqual(marker.prior, { blobOwner: f.accountId, blobLinkedAt: '2026-06-01T12:00:00.000Z', sqlOwner: null });
+  const out = await tool.main(['apply', '--booking', f.id, '--account', f.accountId, ...APPLY_FLAGS, '--confirm', f.id], f.deps);
+  assert.deepEqual(out.steps, ['marker_quarantined', 'sql_owner_cleared', 'blob_owner_restored', 'sessions_revoked']);
+  const s = await snapshot(f.store, f.id);
+  assert.equal(s.raw.customerAccountId, f.accountId, 'prior Blob owner kept');
+  assert.equal(s.raw.customerAccountLinkedAt, '2026-06-01T12:00:00.000Z', 'prior link time restored');
+  assert.equal(s.sqlOwner, null, 'SQL owner written by the link is removed');
+  assert.equal(identity.ownershipAllows(f.accountId, await identity.verifiedOwnership(f.id, { prisma: db() })), false, 'still withheld for review');
+});
+
+test('a legacy SQL-only owner is kept, only the Blob half is reversed', { skip }, async (t) => {
+  const f = await linkedFixture(t, { sqlOwnerFirst: true });
+  const out = await tool.main(['apply', '--booking', f.id, '--account', f.accountId, ...APPLY_FLAGS, '--confirm', f.id], f.deps);
+  assert.deepEqual(out.steps, ['marker_quarantined', 'blob_owner_cleared', 'sessions_revoked']);
+  const s = await snapshot(f.store, f.id);
+  assert.equal(s.sqlOwner, f.accountId, 'prior SQL owner kept');
+  assert.equal(s.raw.customerAccountId, undefined);
+  assert.equal(await db().auditEvent.count({ where: { bookingId: f.id, action: tool.AUDIT_REVERSED } }), 0, 'no SQL reversal happened');
+  const verified = await db().auditEvent.findFirst({ where: { bookingId: f.id, action: tool.AUDIT_VERIFIED } });
+  assert.equal(verified.detail.prior.sqlOwner, f.accountId);
+});
+
+test('a marker without a recorded prior state is refused and untouched', { skip }, async (t) => {
+  const f = await linkedFixture(t);
+  const raw = await f.store.get(f.id, { type: 'json' });
+  delete raw.accountLinkReconciliation.prior;
+  await f.store.setJSON(f.id, raw);
+  const before = await snapshot(f.store, f.id);
+  await assert.rejects(tool.main(['plan', '--booking', f.id, '--account', f.accountId], f.deps), { safeCode: 'prior_state_unknown' });
+  await assert.rejects(
+    tool.main(['apply', '--booking', f.id, '--account', f.accountId, ...APPLY_FLAGS, '--confirm', f.id], f.deps),
+    { safeCode: 'prior_state_unknown' }
+  );
+  assert.deepEqual(await snapshot(f.store, f.id), before);
+});
+
+test('an SQL owner this operation cannot be proven to have written is refused', { skip }, async (t) => {
+  const f = await linkedFixture(t);
+  // Disposable database only: simulate an owner written outside this link operation.
+  await db().auditEvent.deleteMany({ where: { bookingId: f.id, action: 'customer_account.booking_linked' } });
+  const before = await snapshot(f.store, f.id);
+  await assert.rejects(
+    tool.main(['apply', '--booking', f.id, '--account', f.accountId, ...APPLY_FLAGS, '--confirm', f.id], f.deps),
+    { safeCode: 'sql_link_not_attributable' }
+  );
+  assert.deepEqual(await snapshot(f.store, f.id), before);
 });

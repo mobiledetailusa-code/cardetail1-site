@@ -9,11 +9,17 @@
  * with every acknowledgement flag plus `--confirm <bookingId>`:
  *
  *   1. Blob CAS: marker -> quarantined / owner_reversal (booking withheld now).
- *   2. SQL: Booking.customerAccountId -> null only where it still equals the
- *      linked account, with a reversal audit event in the same transaction.
+ *   2. SQL: Booking.customerAccountId back to the owner it had before the
+ *      link (null only when this operation wrote it, proven by its link
+ *      audit), with a reversal audit event in the same transaction.
  *      Booking rows and audit events are never deleted.
- *   3. Blob CAS: remove customerAccountId / customerAccountLinkedAt, marker
- *      stays quarantined until the owner reviews it.
+ *   3. Blob CAS: customerAccountId / customerAccountLinkedAt back to their
+ *      values before the link; the marker stays quarantined until review.
+ *
+ * The prior state comes from the marker's `prior` field, written when the
+ * link operation started. Without it, or when the evidence disagrees, the
+ * tool refuses (prior_state_unknown / sql_link_not_attributable): it never
+ * guesses a legitimate earlier owner away.
  *   4. Revoke live sessions of that account that list the booking.
  *   5. Verify both stores and the portal authority, and audit the result.
  *
@@ -71,6 +77,24 @@ async function linkAudit(prisma, id) {
     createdBookingRow: row.detail?.createdBookingRow === true,
     at: row.createdAt.toISOString(),
   };
+}
+
+function priorOf(marker) {
+  const prior = marker && marker.prior;
+  if (!prior || typeof prior !== 'object') return null;
+  if (!['blobOwner', 'sqlOwner'].every((k) => Object.hasOwn(prior, k))) return null;
+  return { blobOwner: prior.blobOwner || null, blobLinkedAt: prior.blobLinkedAt || null, sqlOwner: prior.sqlOwner || null };
+}
+
+/** The SQL owner was written by this link operation (its own audit, after the fence). */
+async function sqlWriteAttributable(prisma, id, marker, accountId) {
+  // Margin for clock skew between the function (queuedAt) and the database (createdAt).
+  const since = new Date((Date.parse(marker.queuedAt || '') || 0) - 5 * 60_000);
+  const rows = await prisma.auditEvent.findMany({
+    where: { bookingId: id, action: LINK_AUDIT, createdAt: { gte: since } },
+    select: { actor: true, detail: true },
+  });
+  return rows.some((r) => r.actor === marker.actor && r.detail?.customerAccountId === accountId);
 }
 
 function isOwnerReversal(marker) {
@@ -153,8 +177,15 @@ async function planReversal({ prisma, bookingId, accountId, sessionStore, listSe
   const inProgress = isOwnerReversal(marker) && marker.reversal?.accountId === account;
   if (!blob && !sql.owner && !inProgress) fail('not_linked_to_account');
   if (isOwnerReversal(marker) && !inProgress) fail('reversal_for_other_account');
+  const prior = priorOf(marker);
+  if (!prior) fail('prior_state_unknown');
+  if ([prior.blobOwner, prior.sqlOwner].some((o) => o && o !== account)) fail('prior_owner_other_account');
+  if (sql.owner === account && !prior.sqlOwner && !await sqlWriteAttributable(prisma, id, marker, account)) {
+    fail('sql_link_not_attributable');
+  }
   const sessions = await liveSessions({ sessionStore, listSessionKeys, accountId: account, bookingId: id, now });
   const audit = await linkAudit(prisma, id);
+  const blobLinkedAt = current.raw.customerAccountLinkedAt || null;
   return {
     bookingId: id,
     accountId: account,
@@ -162,10 +193,11 @@ async function planReversal({ prisma, bookingId, accountId, sessionStore, listSe
     markerStatus: marker?.status || null,
     reversalId: inProgress ? marker.reversal.reversalId : null,
     createdBookingRow: audit ? audit.createdBookingRow : null,
+    prior,
     steps: {
       quarantineMarker: !isOwnerReversal(marker),
-      clearSqlOwner: sql.owner === account,
-      clearBlobOwner: blob === account || !!current.raw.customerAccountLinkedAt,
+      clearSqlOwner: sql.owner === account && !prior.sqlOwner,
+      restoreBlobOwner: blob !== prior.blobOwner || blobLinkedAt !== (prior.blobOwner ? prior.blobLinkedAt : null),
       revokeSessions: sessions.keys.length,
     },
     sessionsChecked: sessions.checked,
@@ -223,7 +255,7 @@ async function applyReversal({
   // 2. SQL owner back to null, only where it still names this account.
   const sql = await sqlOwner(prisma, id);
   if (sql.owner && sql.owner !== account) fail('owned_by_other_account');
-  if (sql.owner === account) {
+  if (sql.owner === account && !before.prior.sqlOwner) {
     const cleared = await prisma.$transaction(async (tx) => {
       const updated = await tx.booking.updateMany({
         where: { id, customerAccountId: account },
@@ -235,7 +267,7 @@ async function applyReversal({
           bookingId: id,
           actor,
           action: AUDIT_REVERSED,
-          detail: { customerAccountId: account, reversalId, createdBookingRow: before.createdBookingRow === true },
+          detail: { customerAccountId: account, reversalId, createdBookingRow: before.createdBookingRow === true, restoredSqlOwner: null },
         },
       });
       return 1;
@@ -244,22 +276,28 @@ async function applyReversal({
     done.push('sql_owner_cleared');
   }
 
-  // 3. Blob owner removed; the marker stays quarantined for owner review.
+  // 3. Blob owner back to its prior value; the marker stays quarantined.
+  const { prior } = before;
   const afterSql = await repo.getBookingRecord(id, { requireStrong: true });
   const blobOwner = ownerOf(afterSql.raw);
   if (blobOwner && blobOwner !== account) fail('owned_by_other_account');
-  if (blobOwner === account || afterSql.raw.customerAccountLinkedAt) {
+  const wantLinkedAt = prior.blobOwner ? prior.blobLinkedAt : null;
+  if (blobOwner !== prior.blobOwner || (afterSql.raw.customerAccountLinkedAt || null) !== wantLinkedAt) {
     await casWrite(id, (raw) => {
       const next = { ...raw };
       delete next.customerAccountId;
       delete next.customerAccountLinkedAt;
+      if (prior.blobOwner) {
+        next.customerAccountId = prior.blobOwner;
+        if (prior.blobLinkedAt) next.customerAccountLinkedAt = prior.blobLinkedAt;
+      }
       next.accountLinkReconciliation = {
         ...raw.accountLinkReconciliation,
         reversal: { ...raw.accountLinkReconciliation.reversal, blobClearedAt: new Date(now()).toISOString() },
       };
       return next;
     });
-    done.push('blob_owner_cleared');
+    done.push(prior.blobOwner ? 'blob_owner_restored' : 'blob_owner_cleared');
   }
 
   // 4. Sessions of that account that list the booking.
@@ -272,27 +310,28 @@ async function applyReversal({
   if (sessions.keys.length) done.push('sessions_revoked');
 
   // 5. Verify, then audit the verified result.
-  const verification = await verifyReversal({ prisma, bookingId: id, accountId: account, sessionStore, listSessionKeys, now });
+  const verification = await verifyReversal({ prisma, bookingId: id, accountId: account, prior, sessionStore, listSessionKeys, now });
   if (!verification.ok) fail('verification_failed', { verification });
   await prisma.auditEvent.create({
     data: {
       bookingId: sql.exists ? id : null,
       actor,
       action: AUDIT_VERIFIED,
-      detail: { customerAccountId: account, reversalId, sessionsRevoked: sessions.keys.length, steps: done },
+      detail: { customerAccountId: account, reversalId, sessionsRevoked: sessions.keys.length, steps: done, prior },
     },
   });
   return { mode: 'apply', bookingId: id, reversalId, steps: done, sessionsRevoked: sessions.keys.length, verification };
 }
 
-async function verifyReversal({ prisma, bookingId, accountId, sessionStore, listSessionKeys, now }) {
+async function verifyReversal({ prisma, bookingId, accountId, prior, sessionStore, listSessionKeys, now }) {
   const current = await repo.getBookingRecord(bookingId, { requireStrong: true });
   const sql = await sqlOwner(prisma, bookingId);
   const ownership = await identity.verifiedOwnership(bookingId, { prisma });
   const sessions = await liveSessions({ sessionStore, listSessionKeys, accountId, bookingId, now });
   const checks = {
-    blobOwnerCleared: !ownerOf(current.raw) && !current.raw?.customerAccountLinkedAt,
-    sqlOwnerCleared: !sql.owner,
+    blobOwnerRestored: ownerOf(current.raw) === prior.blobOwner
+      && (current.raw?.customerAccountLinkedAt || null) === (prior.blobOwner ? prior.blobLinkedAt : null),
+    sqlOwnerRestored: (sql.owner || null) === prior.sqlOwner,
     markerQuarantined: isOwnerReversal(current.raw?.accountLinkReconciliation),
     withheldFromAccount: !identity.ownershipAllows(accountId, ownership),
     noLiveSession: sessions.keys.length === 0,
