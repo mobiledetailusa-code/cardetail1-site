@@ -55,9 +55,12 @@ function inventoryIdentity({ bookings, ownershipRows, accounts }) {
     const blobOwner = booking.customerAccountId || null;
     const sqlOwner = sql.get(id)?.customerAccountId || null;
     const owners = [blobOwner, sqlOwner].filter(Boolean);
-    const contacts = new Set([...(email.get(booking.emailFingerprint) || []), ...(phone.get(booking.phoneFingerprint) || [])]);
-    if (contacts.size > 1) report.ambiguousContact++;
-    if (!booking.emailFingerprint || !booking.phoneFingerprint || contacts.size === 0) {
+    const emailMatches = email.get(booking.emailFingerprint) || new Set();
+    const phoneMatches = phone.get(booking.phoneFingerprint) || new Set();
+    const contacts = new Set([...emailMatches, ...phoneMatches]);
+    const twoFactorMatches = new Set([...emailMatches].filter((accountId) => phoneMatches.has(accountId)));
+    if (contacts.size > 1 || twoFactorMatches.size > 1) report.ambiguousContact++;
+    if (!booking.emailFingerprint || !booking.phoneFingerprint || twoFactorMatches.size !== 1) {
       report.singleFactorOrUnmatchedContact++;
     }
 
