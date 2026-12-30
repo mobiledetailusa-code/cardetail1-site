@@ -61,6 +61,11 @@
     const stablePollMs = positiveMs(options.stablePollMs || options.pollMs, DEFAULT_POLL_MS);
     const maxBackoffMs = positiveMs(options.maxBackoffMs, DEFAULT_MAX_BACKOFF_MS);
     const requestTimeoutMs = positiveMs(options.requestTimeoutMs, 25000);
+    // When true, a refresh asked for while one is running never aborts it to
+    // start another: an aborted fetch keeps running on the server, so the
+    // restart would put two requests in flight. The ask is kept and runs as
+    // soon as the current one settles, so freshness is not lost.
+    const serializeRequests = options.serializeRequests === true;
 
     let inflight = null;
     let abortController = null;
@@ -171,6 +176,11 @@
       }
 
       if (inflight && !supersede) return inflight;
+      if (inflight && serializeRequests) {
+        coalesceRequested = true;
+        coalesceReason = why;
+        return inflight;
+      }
       if (inflight) {
         const lifecycleReasons = why === 'focus' || why === 'visibility' || why === 'online' || why === 'poll';
         // Protect the first primary load: coalesce lifecycle/poll instead of aborting.
@@ -286,7 +296,9 @@
         if (!visible()) {
           stopTimer();
           // Never abort an unfinished first primary load on backgrounding.
-          if (abortController && primaryReady()) {
+          if (serializeRequests) {
+            // Let the running request finish; a return to the tab asks again.
+          } else if (abortController && primaryReady()) {
             try { abortController.abort(); } catch (_) { /* ignore */ }
           } else if (inflight && !primaryReady()) {
             coalesceRequested = true;
