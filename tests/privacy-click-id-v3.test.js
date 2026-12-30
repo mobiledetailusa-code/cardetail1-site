@@ -68,7 +68,8 @@ describe('build: policy and consent version follow the click-ID switch', () => {
 
   it('switch on: live retention and backup retention are stated separately', () => {
     assert.match(policyOn, /up to 120 days after the booking request in our live booking records/);
-    assert.match(policyOn, /remain inside those encrypted backups until they expire, at most 70 days after the backup was made/);
+    assert.match(policyOn, /Each backup copy is deleted at most 70 days after that copy was made: the 70 days are counted from the date of each copy, not from the date the click identifier was first collected/);
+    assert.match(policyOn, /can therefore remain inside older encrypted copies for up to 70 more days/);
     assert.match(policyOn, /when we restore one, click identifiers are removed from the restored bookings/);
   });
 
