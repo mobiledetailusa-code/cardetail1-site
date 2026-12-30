@@ -140,18 +140,17 @@ describe('pooled TCP slow-connection behaviour (disposable PostgreSQL)', { skip:
   let refuse = false;
   let proxyPort;
   let admin;
-  const clients = [];
+  // Own schema: processSmsOutbox drains every claimable row, so on the shared public tables it
+  // would claim rows that suites running in parallel create and delete (P2025 on update).
+  const SCHEMA = `txw_${Date.now().toString(36)}_${process.pid}`;
+  let db;
 
+  // Through the delaying proxy, bound to the private schema; same construction as prisma.js
+  // buildPrismaClient for postgres:// URLs (adapter + poolOptions).
   function client() {
     const u = new URL(DB_URL);
     u.port = String(proxyPort);
-    // Same construction as prisma.js buildPrismaClient for postgres:// URLs (adapter + poolOptions).
-    require('../netlify/lib/test-isolation').assertDatabaseAllowed(u.toString());
-    const { PrismaClient } = require('@prisma/client');
-    const { PrismaPg } = require('@prisma/adapter-pg');
-    const c = new PrismaClient({ adapter: new PrismaPg({ connectionString: u.toString(), ...require('../netlify/lib/prisma').poolOptions(u.toString()) }) });
-    clients.push(c);
-    return c;
+    return db.client(u.toString());
   }
 
   async function enqueue(n) {
@@ -199,14 +198,13 @@ describe('pooled TCP slow-connection behaviour (disposable PostgreSQL)', { skip:
     });
     await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
     proxyPort = proxy.address().port;
-    admin = require('../netlify/lib/prisma').createIsolatedPrismaClient(DB_URL);
-    await admin.smsOutbox.deleteMany({ where: { idempotencyKey: { startsWith: RUN } } });
+    db = await require('./helpers/private-outbox-schema').createPrivateOutboxSchema(SCHEMA);
+    admin = db.client();
   });
 
   after(async () => {
-    await admin.smsOutbox.deleteMany({ where: { idempotencyKey: { startsWith: RUN } } });
-    await Promise.all([...clients, admin].map((c) => c.$disconnect().catch(() => {})));
-    await new Promise((r) => proxy.close(r));
+    if (db) await db.drop();
+    if (proxy) await new Promise((r) => proxy.close(r));
   });
 
   it('a 3 s connection open fails the Prisma default (2 s) but succeeds for the claim', async () => {
