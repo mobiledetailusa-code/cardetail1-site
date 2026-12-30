@@ -95,3 +95,23 @@ The tool prints booking and account ids, never contact data. Keep its output in 
 Disposable verification: `tests/f4-link-reversal-postgres.test.js`, with the same opt-in variable as the two-store test. On 2026-12-29 it passed 12/12 PostgreSQL cases five consecutive times, and all 12 skip without the variable. The cases cover: read-only inventory and plan, review classification after a contact change, refusal without every acknowledgement, a full reversal with history kept and the session revoked, a pre-existing row, another account's booking refused, resume after an interrupted SQL step with a single reversal audit, a concurrent Blob write stopping the run before SQL changes, a legacy Blob-only owner restored with its original link time, a legacy SQL-only owner kept, and refusal (nothing written) for a marker without `prior` and for an SQL owner the operation cannot be proven to have written. One gate test runs in CI without a database.
 
 Released 2026-12-29 as master `0305f597` (deploy `6b33a901`, rollback `6b32e31f`) with `CD1_CONFLICT_SAFE_ACCOUNT_LINK` still false. The release changes runtime code in `netlify/lib/appointment-booking-linkage.js`, deployed but inactive until the flag is on: markers created after a future activation will carry `prior`. Activation remains a separate owner decision.
+
+## Activation 2026-12-30, rollback and portal latency fix
+
+F4 was activated in production on 2026-12-30 (deploy `6b35403a`, 17:50Z) and rolled back the same day (23:07Z) by restoring `6b33a901` and unsetting the flag in the production context, after the portal latency limit (p90 ≤ 12 s on the reference account) was breached repeatedly. No link was created during the observation; nothing needed reverting. Exposure checks, the sweep and the inventory stayed clean throughout.
+
+Read-only diagnosis:
+
+- The 13–17 s reads were cold function instances. My Garage aborted a running portal read on focus, visibility, online or payment settlement and started another; the aborted request kept running on the server, so two were in flight and the second needed a new instance (~9.4 s server time plus start-up).
+- With the flag on, every candidate booking got its own strong Blob read plus one to three Postgres queries, in sequential groups of 8: about +1 s per warm call on a test-heavy account (~200 candidates, mostly hidden test records).
+- Independent of F4, every garage read lists and reads the whole booking store (~5.5 s base on that account). Not changed here.
+
+Fix (PR after #527, not yet released):
+
+- `verifiedOwnershipMany` decides with the same rules as `verifiedOwnership` (one shared precheck/finish pair) and keeps one strong Blob read per id, issued together with the Postgres read; rows and account statuses come from one query each per group. No strong read is replaced by an older one.
+- The portal verifies every candidate it could show. A candidate that the same request's strong listing shows as hidden can never become a row; it only feeds the cache-reset flag, so groups made only of such candidates are skipped once that flag is set. With no conflict every candidate is still verified. Residual difference, availability only: a hidden-to-visible change landing between the listing and the verification appears on the next refresh, and a transient read failure on a skipped hidden candidate no longer marks the response incomplete.
+- My Garage sends one account request at a time: the refresh controller queues instead of aborting (opt-in, My Garage only), and mutation follow-ups wait for a running read before sending their own.
+
+Synthetic benchmark (disposable Postgres, in-memory Blobs with production-like latencies, three runs each): reference-like account with the flag on, p50 2.96 s → 1.57 s, Postgres queries per call 403 → 11, verification Blob reads 200 → 32; flag-off and small accounts unchanged; responses identical in every run. Tests: `tests/f4-portal-batch-postgres.test.js`, `tests/my-garage-request-serialization.test.js`.
+
+Reactivation needs a new owner authorization after this fix is released, with the same latency method on the reference account, plus a series taken while the page refreshes on its own.
