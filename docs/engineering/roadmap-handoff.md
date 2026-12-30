@@ -161,6 +161,14 @@ Each item still needs its own owner authorization. Inside a milestone, items are
 6. **#505 owner quick reply**, once the keyword mismatch is resolved or accepted.
 7. **CRM assisted writes**, after F4 and F5 are active and two-factor contact matching is in place.
 8. **Owner Studio** activation and the first authenticated catalog read.
+9. **Click-id capture** (`CD1_AD_ATTRIBUTION_CLICK_IDS=on`), moved up from M3 by the owner on 2026-12-30, **before** any Ads resumption. A click with no stored id can never be attributed later, and Google accepts imports only up to 90 days after the click.
+   - No dependency on F6: storing the id on the booking does not touch the ledger.
+   - Sequence, each step with its own authorization:
+     1. privacy policy release (T1-privacy): saving click ids is disclosed, offline reporting stays "not in use yet";
+     2. env-only republish with the flag on (T3: personal data, Sec M);
+     3. synthetic proof: a QA booking with Marketing consent stores the id, one without Marketing or with GPC stores none;
+     4. 120-day purge and admin withdrawal confirmed.
+   - Coverage is partial (Marketing consent only); reports always show coverage.
 
 ### M3 — Commercial intelligence and growth
 1. **Review volume.** Google has 13 reviews, against 100–260 for the local leaders. Review requests need a consent version and a campaign update (owner decision).
@@ -171,7 +179,10 @@ Each item still needs its own owner authorization. Inside a milestone, items are
    - the unified channel, funnel and revenue panel;
    - v2 reassessment at 30 or more consented starts;
    - requires F6.
-4. **Click-id capture and offline conversion export** (`CD1_AD_ATTRIBUTION_CLICK_IDS` / `_EXPORT`), after a privacy review.
+4. **Offline conversion export** (`CD1_AD_ATTRIBUTION_EXPORT`), after a privacy policy update.
+   - "Booking confirmed" uses only the booking event log, so it does not need F6.
+   - "Service paid" with value, conversion adjustments, and official CAC/ROAS need F6.
+   - Capture moved to M2.9.
 5. **Organic:**
    - #503 (submit telemetry, truck SEO);
    - #496 (similarity brief);

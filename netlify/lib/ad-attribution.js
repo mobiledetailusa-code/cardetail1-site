@@ -45,9 +45,10 @@ function captureEnabled(env = process.env) {
 
 // Internal attribution (campaign tags, landing page, timestamps) and Google
 // click IDs are separate decisions. CD1_AD_ATTRIBUTION_CAPTURE=on alone stores
-// campaign tags only; the Privacy Policy says click IDs are not saved with
-// bookings until it is updated. Click IDs are stored only when this second gate
-// is also on (and the visitor gave Marketing consent, without GPC).
+// campaign tags only. The Privacy Policy (updated 2026-12-30) discloses saving
+// click IDs with bookings; offline reporting to Google stays "not in use yet".
+// Click IDs are stored only when this second gate is also on (and the visitor
+// gave Marketing consent, without GPC).
 function clickIdStorageEnabled(env = process.env) {
   return String(env.CD1_AD_ATTRIBUTION_CLICK_IDS || '').trim().toLowerCase() === 'on';
 }
