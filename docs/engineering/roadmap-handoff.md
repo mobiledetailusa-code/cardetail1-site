@@ -113,6 +113,12 @@ Each item still needs its own owner authorization. Inside a milestone, items are
    - Only after the F4 and F5 observations close, on a day with no release.
    - Criteria R1a–R1e and the plan are in owner-private storage.
    - Then, one window each: remove local plaintext copies, revoke the remaining legacy strings, rotate the deploy token, rotate the remaining secret families.
+   - **Provisional window (owner, 2026-12-30): 2027-01-14, 10:30–11:15 ET.** It is a placeholder, not an authorization. Execution needs all of:
+     - the F4 and F5 observations formally closed;
+     - R1 preconditions revalidated on the day;
+     - no concurrent operation;
+     - the owner's express authorization.
+   - The end of F4's 14-day cap closes its observation as "not exercised" if the real-booking criteria have not run. That is **not** validation of F4 (release-policy.md §3).
 4. **Account security** (owner checklist, private):
    - MFA on every provider account with admin reach;
    - every credential-type deployment variable marked as secret;
