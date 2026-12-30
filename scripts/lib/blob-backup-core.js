@@ -226,21 +226,30 @@ function verify({ manifest, entries }) {
  * dryRun (default true): counts what would be written, writes nothing.
  * rename(name) maps source store name -> target store name.
  */
-async function restore({ entries, storeFor, stores, mode = 'missing-only', dryRun = true, rename = (n) => n }) {
+/**
+ * transform(storeName, key, Buffer) may return a replacement Buffer (or null to
+ * keep the value). The CLI passes the click-ID restore guard
+ * (scripts/lib/restore-click-id-scrub.js); report.transformed counts the rows.
+ */
+async function restore({ entries, storeFor, stores, mode = 'missing-only', dryRun = true, rename = (n) => n, transform = null }) {
   if (!['missing-only', 'overwrite'].includes(mode)) throw new Error(`invalid mode ${mode}`);
   const report = {};
   for (const name of stores || Object.keys(entries)) {
     const rows = entries[name];
     if (!rows) throw new Error(`store ${name} is not in the backup`);
     const target = storeFor(rename(name));
-    const r = { target: rename(name), total: rows.length, written: 0, skippedExisting: 0 };
+    const r = { target: rename(name), total: rows.length, written: 0, skippedExisting: 0, transformed: 0 };
     for (const row of rows) {
+      let buf = Buffer.from(row.d, 'base64');
+      if (typeof transform === 'function') {
+        const replaced = transform(name, row.k, buf);
+        if (replaced && Buffer.isBuffer(replaced)) { buf = replaced; r.transformed += 1; }
+      }
       if (dryRun) {
         if (mode === 'missing-only' && (await target.getMetadata(row.k))) r.skippedExisting += 1;
         else r.written += 1;
         continue;
       }
-      const buf = Buffer.from(row.d, 'base64');
       const opts = mode === 'missing-only' ? { metadata: row.m, onlyIfNew: true } : { metadata: row.m };
       const res = await target.set(row.k, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length), opts);
       if (mode === 'missing-only' && res && res.modified === false) r.skippedExisting += 1;

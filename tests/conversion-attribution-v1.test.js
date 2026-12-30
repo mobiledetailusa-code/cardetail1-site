@@ -37,7 +37,7 @@ function rawAttribution(overrides = {}) {
     gclid: GCLID, gbraid: null, wbraid: null,
     first_touch: { utm_source: 'bing', utm_medium: 'cpc', utm_campaign: 'other-camp', landing_page: '/hudson-county-hub', first_seen_at: '2026-11-01T10:00:00.000Z' },
     last_touch: { utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'cd1-p1-hudson', landing_page: '/hudson-county-hub', gclid: GCLID, seen_at: '2026-11-20T10:00:00.000Z' },
-    consent: { analytics: true, marketing: true, version: '2026-12-privacy-v2' },
+    consent: { analytics: true, marketing: true, version: '2026-12-privacy-v3' },
     ...overrides,
   };
 }
@@ -90,12 +90,12 @@ describe('capture: server sanitizer and consent at capture', () => {
   });
 
   it('drops every click ID without Marketing, and stores nothing without any consent', () => {
-    const r = stored({ consent: { analytics: true, marketing: false, version: '2026-12-privacy-v2' } });
+    const r = stored({ consent: { analytics: true, marketing: false, version: '2026-12-privacy-v3' } });
     assert.equal(r.gclid, null);
     assert.equal(r.lastTouch.gclid, null);
     assert.equal(r.consent.adUserData, 'denied');
     assert.equal(r.attributionClass, 'utm');
-    for (const consent of [undefined, { marketing: 'true' }, { analytics: true }, { analytics: false, marketing: false, version: '2026-12-privacy-v2' }]) {
+    for (const consent of [undefined, { marketing: 'true' }, { analytics: true }, { analytics: false, marketing: false, version: '2026-12-privacy-v3' }]) {
       assert.equal(stored({ consent }), null, JSON.stringify(consent));
     }
   });
@@ -122,7 +122,7 @@ describe('capture: server sanitizer and consent at capture', () => {
   });
 
   it('stores only allowlisted UTM, landing and referrer values, never free text from a link', () => {
-    const consent = { analytics: true, marketing: true, version: '2026-12-privacy-v2' };
+    const consent = { analytics: true, marketing: true, version: '2026-12-privacy-v3' };
     const hostile = {
       utm_source: 'Google', utm_medium: 'CPC', utm_campaign: 'jane.doe@gmail.com',
       utm_content: GCLID, utm_term: '(551) 389-0000 jane doe',
@@ -158,7 +158,7 @@ describe('capture: server sanitizer and consent at capture', () => {
     const locs = [...read('sitemap.xml').matchAll(/<loc>https?:\/\/[^/<]+(\/[^<]*)<\/loc>/g)].map((m) => m[1].replace(/\/$/, '') || '/');
     assert.ok(locs.length > 30);
     locs.forEach((p) => assert.ok(attr.LANDING_PATHS.has(p), p));
-    assert.equal(attr.sanitizeBookingAttribution({ consent: { analytics: true, version: '2026-12-privacy-v2' }, landing_page: '/index.html' }, { now: NOW }).landingPage, '/');
+    assert.equal(attr.sanitizeBookingAttribution({ consent: { analytics: true, version: '2026-12-privacy-v3' }, landing_page: '/index.html' }, { now: NOW }).landingPage, '/');
   });
 
   it('returns null for unusable input and never throws', () => {
@@ -225,7 +225,7 @@ describe('capture: server sanitizer and consent at capture', () => {
 
   it('submit-booking takes attribution before the client strip and persists only the sanitized value', () => {
     const src = read('netlify/functions/submit-booking.js');
-    const take = src.indexOf('const adAttribution = takeBookingAttribution(b);');
+    const take = src.indexOf('const adAttribution = takeBookingAttribution(b, { headers: event.headers });');
     const strip = src.indexOf('for (const f of CLIENT_BLOCKED_FIELDS) delete b[f];');
     assert.ok(take > 0 && strip > take);
     assert.match(src, /\.\.\.\(adAttribution \? \{ adAttribution \} : \{\}\),/);
@@ -492,7 +492,7 @@ describe('Data Manager export safety', () => {
   });
 
   it('excludes consent denial, withdrawal and missing attribution', () => {
-    const denied = item({ ...DONE, id: 'bk_1', adAttribution: stored({ consent: { analytics: true, marketing: false, version: '2026-12-privacy-v2' } }) });
+    const denied = item({ ...DONE, id: 'bk_1', adAttribution: stored({ consent: { analytics: true, marketing: false, version: '2026-12-privacy-v3' } }) });
     const withdrawn = item({ ...DONE, id: 'bk_2', adAttribution: attr.recordConsentWithdrawal(stored(), { now: NOW }) });
     const none = item({ ...DONE, id: 'bk_3', adAttribution: null });
     const out = gx.buildDataManagerExport([denied, withdrawn, none], { now: NOW, ...WINDOW });
@@ -618,7 +618,7 @@ describe('admin attribution report', () => {
     // Same person (phone matches bk_click), paid through a UTM-only visit.
     booking({
       id: 'bk_utm', email: 'different@example.com',
-      adAttribution: stored({ consent: { analytics: true, marketing: false, version: '2026-12-privacy-v2' } }),
+      adAttribution: stored({ consent: { analytics: true, marketing: false, version: '2026-12-privacy-v3' } }),
       eventLog: [{ action: 'booking_confirmed', at: '2026-11-22T09:00:00.000Z' }],
       ledger: { approvedCents: 20000, entries: [settle('t', 20000, '2026-11-26T08:00:00.000Z')] },
     }),

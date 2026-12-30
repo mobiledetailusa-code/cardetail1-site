@@ -169,6 +169,7 @@ After the first real export the owner runs `verify` on the file (decrypt + every
 4. `missing-only` (default) re-creates deleted keys and never touches newer ones. `--mode overwrite` replaces existing keys: owner decision, per store.
 5. Apply: `$env:CD1_RESTORE_PRODUCTION_APPROVED='<first 12 hex of the file sha256>'`, then add `--apply --target-production`.
 6. Reconcile: `node scripts/backfill-slot-index.js` (dry run); `--apply` only if holds are missing. Blob restore does not touch Postgres.
+7. Click IDs: the restore removes every advertising click ID from the values it writes (the report prints "click IDs removed from N"), so expired or withdrawn IDs never come back. Campaign tags stay. After a **Postgres** restore, mirror payloads may still carry click IDs: reconcile the mirror from the Blob records (F2 sweep) and confirm with a read-only count that no mirrored payload has one before any export.
 
 **Cross-store limitations (know before restoring):**
 - Stores are read one after another, so a booking written during the read window can exist in `cd1-bookings` but not in `cd1-slot-index` (or the reverse). Restore `cd1-bookings` first, then reconcile holds with `backfill-slot-index.js`.

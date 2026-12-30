@@ -1317,7 +1317,7 @@ exports.handler = async (event) => {
   // Conversion Attribution V1: always remove the raw browser object so it can
   // never be spread into a record unsanitized. It is stored (sanitized) only at
   // finalize and only when CD1_AD_ATTRIBUTION_CAPTURE=on. Never throws.
-  const adAttribution = takeBookingAttribution(b);
+  const adAttribution = takeBookingAttribution(b, { headers: event.headers });
 
   // C-1: Strip all fields the browser must never control.
   for (const f of CLIENT_BLOCKED_FIELDS) delete b[f];

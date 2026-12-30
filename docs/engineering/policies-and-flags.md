@@ -33,7 +33,8 @@ These are deployment variables, frozen into each deploy. The automatic-confirmat
 | `CD1_CAPACITY_LANES` | off | Multi-team lanes |
 | `CD1_CAPACITY_ENGINE_MODE`, `CD1_ALTERNATIVE_OFFERS`, `CD1_CERAMIC_DEPOSITS`, `CD1_POSTGRES_PAYMENT` | UNVERIFIED (treat as off) | Check `netlify env:list` before relying on them |
 | `CD1_AD_ATTRIBUTION_CAPTURE`, `_REPORT`, `_RETENTION_PURGE` | on | Internal attribution (`docs/privacy-and-consent.md`) |
-| `CD1_AD_ATTRIBUTION_CLICK_IDS`, `_EXPORT` | off | Need owner/legal review |
+| `CD1_AD_ATTRIBUTION_CLICK_IDS`, `_EXPORT` | off | Need owner/legal review. `CLICK_IDS` also switches the published Privacy Policy text and consent version (v2 ↔ v3) at build time, so it changes only by env-only republish |
+| `CD1_PRIVACY_CLICK_IDS_EFFECTIVE_DATE` | absent | YYYY-MM-DD shown as "Last updated" on the v3 policy; required when `CD1_AD_ATTRIBUTION_CLICK_IDS=on` (the build fails without it) |
 | `STRIPE_PRODUCTION_CUSTOMER_PAYMENTS_ENABLED` | absent (off) | — |
 | `OWNER_STUDIO_ENABLED` | `false` | Owner Studio catalog API; migrations applied 2026-12-27, activation not authorized |
 | `TWILIO_OUTBOX_ENABLED`, `TWILIO_ENABLED`, `CUSTOMER_TRANSACTIONAL_SMS_ENABLED`, `TWILIO_PRODUCTION_SENDS_ENABLED` | `true` (read 2026-12-30); the worker also requires a production build context (`BRANCH=master`, runbooks §3 step 5a) | `twilio-runtime-policy.js` |

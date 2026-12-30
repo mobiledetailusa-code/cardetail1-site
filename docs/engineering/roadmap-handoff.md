@@ -161,6 +161,15 @@ Each item still needs its own owner authorization. Inside a milestone, items are
 6. **#505 owner quick reply**, once the keyword mismatch is resolved or accepted.
 7. **CRM assisted writes**, after F4 and F5 are active and two-factor contact matching is in place.
 8. **Owner Studio** activation and the first authenticated catalog read.
+9. **Click-id capture** (`CD1_AD_ATTRIBUTION_CLICK_IDS=on`), moved up from M3 by the owner on 2026-12-30, **before** any Ads resumption. A click with no stored id can never be attributed later, and Google accepts imports only up to 90 days after the click.
+   - No dependency on F6: storing the id on the booking does not touch the ledger.
+   - Policy text and consent version follow the flag at build time (#525, consent V3): with the flag off the published policy is unchanged; turning it on renews only Marketing.
+   - Sequence, each step with its own authorization:
+     1. code release with the flag absent (T2): the published policy is byte-identical to today's; adds `Sec-GPC` and the restore guard;
+     2. prerequisite: Shared Drive backup retention ≤ 70 days enforced;
+     3. env-only republish with the flag on and `CD1_PRIVACY_CLICK_IDS_EFFECTIVE_DATE` (T3: personal data, Sec M): server gate, v3 policy and V3 consent change together;
+     4. proof without production QA bookings (owner decision on method), then the 120-day purge and admin withdrawal confirmed on real traffic.
+   - Coverage is partial (Marketing consent only); reports always show coverage.
 
 ### M3 — Commercial intelligence and growth
 1. **Review volume.** Google has 13 reviews, against 100–260 for the local leaders. Review requests need a consent version and a campaign update (owner decision).
@@ -171,7 +180,10 @@ Each item still needs its own owner authorization. Inside a milestone, items are
    - the unified channel, funnel and revenue panel;
    - v2 reassessment at 30 or more consented starts;
    - requires F6.
-4. **Click-id capture and offline conversion export** (`CD1_AD_ATTRIBUTION_CLICK_IDS` / `_EXPORT`), after a privacy review.
+4. **Offline conversion export** (`CD1_AD_ATTRIBUTION_EXPORT`), after a privacy policy update.
+   - "Booking confirmed" uses only the booking event log, so it does not need F6.
+   - "Service paid" with value, conversion adjustments, and official CAC/ROAS need F6.
+   - Capture moved to M2.9.
 5. **Organic:**
    - #503 (submit telemetry, truck SEO);
    - #496 (similarity brief);

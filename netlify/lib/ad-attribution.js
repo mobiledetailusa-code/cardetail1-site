@@ -31,9 +31,17 @@ const HOST_RE = /^[a-z0-9.-]{1,253}$/;
 const MAX_PATH = 200;
 const MAX_FUTURE_SKEW_MS = 10 * 60 * 1000;
 const MAX_AGE_MS = 400 * 24 * 60 * 60 * 1000;
-// Privacy & Consent V2: click IDs are accepted only under a consent version
-// whose banner and Privacy Policy disclose offline ad attribution.
-const ACCEPTED_CONSENT_VERSIONS = Object.freeze(['2026-12-privacy-v2']);
+// Privacy & Consent V2: campaign attribution is accepted only under a consent
+// version whose banner and Privacy Policy disclose offline ad attribution.
+// V3 is published only while CD1_AD_ATTRIBUTION_CLICK_IDS=on (the policy then
+// says click IDs are saved with bookings; see scripts/lib/click-id-build-state.js).
+// A V3 choice stays valid after the switch is turned off again.
+const CONSENT_VERSION_V2 = '2026-12-privacy-v2';
+const CONSENT_VERSION_V3 = '2026-12-privacy-v3';
+const ACCEPTED_CONSENT_VERSIONS = Object.freeze([CONSENT_VERSION_V2, CONSENT_VERSION_V3]);
+// Click IDs are saved only under V3: a V2 Marketing choice was made while the
+// policy said saving was "not in use yet", so it must be renewed first.
+const CLICK_ID_CONSENT_VERSIONS = Object.freeze([CONSENT_VERSION_V3]);
 // Retention: click IDs stored on a booking are kept at most 120 days after
 // capture. After that they are never used and can be purged.
 const BOOKING_CLICK_ID_RETENTION_DAYS = 120;
@@ -45,9 +53,10 @@ function captureEnabled(env = process.env) {
 
 // Internal attribution (campaign tags, landing page, timestamps) and Google
 // click IDs are separate decisions. CD1_AD_ATTRIBUTION_CAPTURE=on alone stores
-// campaign tags only; the Privacy Policy says click IDs are not saved with
-// bookings until it is updated. Click IDs are stored only when this second gate
-// is also on (and the visitor gave Marketing consent, without GPC).
+// campaign tags only. Click IDs are stored only when this second gate is also
+// on (and the visitor gave V3 Marketing consent, without GPC). The published
+// Privacy Policy and consent version follow this same switch at build time
+// (scripts/lib/click-id-build-state.js), so they change in the same deploy.
 function clickIdStorageEnabled(env = process.env) {
   return String(env.CD1_AD_ATTRIBUTION_CLICK_IDS || '').trim().toLowerCase() === 'on';
 }
@@ -156,12 +165,25 @@ function cleanTouch(raw, nowMs, allowClickIds) {
   return hasAny ? touch : null;
 }
 
-function consentFrom(raw) {
+/**
+ * True when the request carries the Global Privacy Control header (Sec-GPC: 1).
+ * Header names are matched case-insensitively.
+ */
+function gpcHeaderPresent(headers) {
+  if (!headers || typeof headers !== 'object') return false;
+  for (const key of Object.keys(headers)) {
+    if (String(key).toLowerCase() === 'sec-gpc') return String(headers[key]).trim() === '1';
+  }
+  return false;
+}
+
+function consentFrom(raw, { gpcSignal = false } = {}) {
   const c = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const version = typeof c.version === 'string' && c.version.length <= 40 ? c.version : null;
   // Marketing given under an older banner did not cover offline attribution.
-  // Global Privacy Control is an advertising opt-out: no click IDs.
-  const gpc = c.gpc === true;
+  // Global Privacy Control is an advertising opt-out: no click IDs. Either the
+  // browser's own report or the request header is enough.
+  const gpc = c.gpc === true || gpcSignal === true;
   const marketing = c.marketing === true && !gpc && ACCEPTED_CONSENT_VERSIONS.includes(version);
   return {
     marketing,
@@ -177,7 +199,7 @@ function consentFrom(raw) {
  * Build the stored attribution record from the untrusted browser object.
  * Returns null when there is nothing usable or the input is malformed.
  */
-function sanitizeBookingAttribution(raw, { now = new Date(), storeClickIds = true } = {}) {
+function sanitizeBookingAttribution(raw, { now = new Date(), storeClickIds = true, gpcSignal = false } = {}) {
   try {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     let size = 0;
@@ -186,11 +208,12 @@ function sanitizeBookingAttribution(raw, { now = new Date(), storeClickIds = tru
     const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
     if (!Number.isFinite(nowMs)) return null;
 
-    const consent = consentFrom(raw.consent);
-    // Campaign attribution needs Analytics or Marketing under the current
-    // consent version; click IDs need Marketing.
+    const consent = consentFrom(raw.consent, { gpcSignal });
+    // Campaign attribution needs Analytics or Marketing under an accepted
+    // consent version; click IDs need Marketing under V3.
     if (!consent.analytics && !consent.marketing) return null;
-    const allowClickIds = consent.marketing && storeClickIds === true;
+    const allowClickIds = consent.marketing && CLICK_ID_CONSENT_VERSIONS.includes(consent.version)
+      && storeClickIds === true;
     const record = {
       schemaVersion: SCHEMA_VERSION,
       source: 'checkout_finalize',
@@ -353,10 +376,31 @@ function recordConsentWithdrawal(record, { now = new Date() } = {}) {
 }
 
 /**
- * submit-booking hook. Reads and removes the client field, then returns the
- * value to persist (null when off or unusable). Never throws.
+ * Restoring a backup must never bring back click IDs: the backup may predate
+ * the 120-day purge or a consent withdrawal. Removes every click ID from a
+ * stored attribution (UTMs stay). Returns null when there is none.
  */
-function takeBookingAttribution(body, { env = process.env, now = new Date() } = {}) {
+function stripClickIdsForRestore(record, { now = new Date() } = {}) {
+  if (!record || typeof record !== 'object' || !anyStoredClickId(record)) return null;
+  const at = (now instanceof Date ? now : new Date(now)).toISOString();
+  const next = { ...record, clickIdsPurgedAt: at, clickIdsPurgeReason: 'restored_from_backup', clickSeenAt: null };
+  CLICK_ID_KEYS.forEach((key) => { next[key] = null; });
+  ['firstTouch', 'lastTouch'].forEach((touchKey) => {
+    if (next[touchKey]) {
+      next[touchKey] = { ...next[touchKey] };
+      CLICK_ID_KEYS.forEach((key) => { next[touchKey][key] = null; });
+    }
+  });
+  next.attributionClass = classifyAttribution(next);
+  return next;
+}
+
+/**
+ * submit-booking hook. Reads and removes the client field, then returns the
+ * value to persist (null when off or unusable). Never throws. headers: the
+ * request headers, for Sec-GPC.
+ */
+function takeBookingAttribution(body, { env = process.env, now = new Date(), headers = null } = {}) {
   let raw = null;
   try {
     if (body && typeof body === 'object') {
@@ -365,7 +409,9 @@ function takeBookingAttribution(body, { env = process.env, now = new Date() } = 
     }
   } catch { return null; }
   if (!captureEnabled(env)) return null;
-  return sanitizeBookingAttribution(raw, { now, storeClickIds: clickIdStorageEnabled(env) });
+  let gpcSignal = false;
+  try { gpcSignal = gpcHeaderPresent(headers); } catch { gpcSignal = true; }
+  return sanitizeBookingAttribution(raw, { now, storeClickIds: clickIdStorageEnabled(env), gpcSignal });
 }
 
 module.exports = {
@@ -391,6 +437,11 @@ module.exports = {
   purgeExpiredClickIds,
   anyStoredClickId,
   ACCEPTED_CONSENT_VERSIONS,
+  CLICK_ID_CONSENT_VERSIONS,
+  CONSENT_VERSION_V2,
+  CONSENT_VERSION_V3,
+  gpcHeaderPresent,
+  stripClickIdsForRestore,
   BOOKING_CLICK_ID_RETENTION_DAYS,
   attributionTouch,
   touchClickId,
