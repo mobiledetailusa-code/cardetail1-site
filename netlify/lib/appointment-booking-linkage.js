@@ -161,31 +161,99 @@ async function readRowOwner(prisma, id) {
   return accountIdOf(row);
 }
 
+// The ownership rules, shared by the single and the batched read so they cannot drift.
+// First half: what the Blob record and its Postgres row decide on their own.
+function ownershipPrecheck(current, postgresOwner) {
+  const blobOwner = accountIdOf(current.raw);
+  if (!current.exists) return { done: { ok: false, reason: 'missing' } };
+  const marker = current.raw.accountLinkReconciliation;
+  if (accountLinkBlocked(current.raw) || (blobOwner && postgresOwner && blobOwner !== postgresOwner)
+    || (marker?.status === 'linked' && (!blobOwner || blobOwner !== postgresOwner || blobOwner !== marker.accountId))) {
+    return { done: { ok: false, reason: 'restricted' } };
+  }
+  return { blobOwner, owner: blobOwner || postgresOwner };
+}
+
+// Second half: the owning account's status, read only when there is an owner.
+function ownershipFinish(current, pre, postgresOwner, accountStatus) {
+  const { blobOwner, owner } = pre;
+  if (owner) {
+    if (accountStatus !== 'active') return { ok: false, reason: 'restricted' };
+    if (blobOwner !== postgresOwner) {
+      // A signed appointment link can start reconciliation of a legacy link.
+      // Portal projections and general authorization must deny meanwhile.
+      return { ok: false, reason: 'one_sided', booking: current.booking, owner };
+    }
+  }
+  return { ok: true, booking: current.booking, raw: current.raw, owner };
+}
+
 async function verifiedOwnership(id, { prisma = require('./prisma').tryGetPrisma() } = {}) {
   try {
     if (!prisma) return { ok: false, reason: 'unavailable' };
     const [current, postgresOwner] = await Promise.all([
       getBookingRecord(id, { requireStrong: true }), readRowOwner(prisma, id),
     ]);
-    const blobOwner = accountIdOf(current.raw);
-    if (!current.exists) return { ok: false, reason: 'missing' };
-    const marker = current.raw.accountLinkReconciliation;
-    if (accountLinkBlocked(current.raw) || (blobOwner && postgresOwner && blobOwner !== postgresOwner)
-      || (marker?.status === 'linked' && (!blobOwner || blobOwner !== postgresOwner || blobOwner !== marker.accountId))) {
-      return { ok: false, reason: 'restricted' };
+    const pre = ownershipPrecheck(current, postgresOwner);
+    if (pre.done) return pre.done;
+    let status = null;
+    if (pre.owner) {
+      const account = await prisma.customerAccount.findUnique({ where: { id: pre.owner }, select: { status: true } });
+      status = account?.status;
     }
-    const owner = blobOwner || postgresOwner;
-    if (owner) {
-      const account = await prisma.customerAccount.findUnique({ where: { id: owner }, select: { status: true } });
-      if (account?.status !== 'active') return { ok: false, reason: 'restricted' };
-      if (blobOwner !== postgresOwner) {
-        // A signed appointment link can start reconciliation of a legacy link.
-        // Portal projections and general authorization must deny meanwhile.
-        return { ok: false, reason: 'one_sided', booking: current.booking, owner };
-      }
-    }
-    return { ok: true, booking: current.booking, raw: current.raw, owner };
+    return ownershipFinish(current, pre, postgresOwner, status);
   } catch { return { ok: false, reason: 'unavailable' }; }
+}
+
+/**
+ * verifiedOwnership for several ids with the same rules and the same reads:
+ * every id still gets its own strong Blob read, issued together with the
+ * Postgres row read exactly as in the single version, but the rows and the
+ * account statuses come from one query each instead of one per id.
+ * A failed read makes only the ids that depended on it 'unavailable'.
+ */
+async function verifiedOwnershipMany(ids, { prisma = require('./prisma').tryGetPrisma() } = {}) {
+  const out = new Map();
+  const unique = [...new Set((ids || []).filter(Boolean))];
+  const unavailable = () => ({ ok: false, reason: 'unavailable' });
+  if (!unique.length) return out;
+  if (!prisma) {
+    for (const id of unique) out.set(id, unavailable());
+    return out;
+  }
+  try {
+    const [reads, rows] = await Promise.all([
+      Promise.all(unique.map((id) => getBookingRecord(id, { requireStrong: true })
+        .then((current) => ({ current }), () => ({ failed: true })))),
+      prisma.booking.findMany({ where: { id: { in: unique } }, select: { id: true, customerAccountId: true } })
+        .then((found) => ({ found }), () => ({ failed: true })),
+    ]);
+    const rowOwner = rows.failed ? null : new Map(rows.found.map((row) => [row.id, accountIdOf(row)]));
+    const waiting = [];
+    unique.forEach((id, i) => {
+      if (reads[i].failed || rows.failed) { out.set(id, unavailable()); return; }
+      const postgresOwner = rowOwner.get(id) || null;
+      const pre = ownershipPrecheck(reads[i].current, postgresOwner);
+      if (pre.done) { out.set(id, pre.done); return; }
+      waiting.push({ id, current: reads[i].current, pre, postgresOwner });
+    });
+    const owners = [...new Set(waiting.map((w) => w.pre.owner).filter(Boolean))];
+    let statusOf = new Map();
+    let statusFailed = false;
+    if (owners.length) {
+      try {
+        const accounts = await prisma.customerAccount.findMany({ where: { id: { in: owners } }, select: { id: true, status: true } });
+        statusOf = new Map(accounts.map((account) => [account.id, account.status]));
+      } catch { statusFailed = true; }
+    }
+    for (const w of waiting) {
+      if (w.pre.owner && statusFailed) { out.set(w.id, unavailable()); continue; }
+      out.set(w.id, ownershipFinish(w.current, w.pre, w.postgresOwner, w.pre.owner ? statusOf.get(w.pre.owner) : null));
+    }
+  } catch {
+    for (const id of unique) if (!out.has(id)) out.set(id, unavailable());
+  }
+  return out;
 }
 
 function ownershipAllows(sessionAccountId, ownership) {
@@ -316,6 +384,7 @@ module.exports = {
   contactBelongsToAccount,
   accountLinkBlocked,
   verifiedOwnership,
+  verifiedOwnershipMany,
   ownershipAllows,
   reconcileAccountLink,
   LINK_RESULT,

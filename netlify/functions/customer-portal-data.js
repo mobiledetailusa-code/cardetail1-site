@@ -234,6 +234,9 @@ async function buildCandidateBookings(session, sessionBookingIds, linkedAccountB
     emailHash: session.emailHash,
   }, { completeWithBlobs: true }).catch(() => ({ bookings: [], complete: false }));
   for (const booking of contact.bookings || []) add(booking);
+  // 'mirror+blobs' is the complete garage read: every contact candidate is the
+  // Blob record from this request's strong listing, not an older mirror row.
+  const strongSnapshotIds = new Set(contact.source === 'mirror+blobs' ? [...byId.keys()] : []);
 
   const ids = [...new Set([...sessionBookingIds, ...linkedAccountBookingIds])]
     .filter((id) => !byId.has(id));
@@ -245,6 +248,7 @@ async function buildCandidateBookings(session, sessionBookingIds, linkedAccountB
   return {
     bookings: [...byId.values()],
     contactComplete: contact.complete !== false,
+    strongSnapshotIds,
   };
 }
 
@@ -607,15 +611,14 @@ async function handlePortalData(event, body) {
   let resetBookingCache = secureIdentity && !ownershipComplete;
   const verified = new Map();
   if (secureIdentity) {
-    for (let i = 0; i < all.length; i += 8) {
-      await Promise.all(all.slice(i, i + 8).map(async (candidate) => {
-        const id = normalizeBookingId(candidate.id || candidate.bookingId);
-        if (!id) return;
-        const authority = await identity.verifiedOwnership(id);
+    const verifyChunk = async (chunk) => {
+      const authorities = await identity.verifiedOwnershipMany(chunk.map(([id]) => id));
+      for (const [id, candidate] of chunk) {
+        const authority = authorities.get(id) || { ok: false, reason: 'unavailable' };
         if (!identity.ownershipAllows(session.customerAccountId, authority)) {
           resetBookingCache = true;
           ownershipComplete = authority.reason !== 'unavailable' && ownershipComplete;
-          return;
+          continue;
         }
         const { mirrorDigest } = require('../lib/booking-prisma-mirror');
         const { sourceAuthority, ...snapshot } = candidate;
@@ -625,7 +628,27 @@ async function handlePortalData(event, body) {
           && mirrorDigest(adapted.booking) === mirrorDigest(snapshot);
         const financialSource = sourceAuthority === undefined ? {} : { sourceAuthority: sameMirror ? 'postgres' : 'blob' };
         verified.set(id, { booking: { ...authority.booking, ...financialSource }, owner: authority.owner });
-      }));
+      }
+    };
+    // Every candidate the portal could show is verified first. A candidate
+    // that this request's strong listing shows as hidden from customers is
+    // deferred: it cannot become a row of this response, and it only feeds the
+    // cache-reset flag. Deferred candidates fill the last group of visible ones,
+    // and a group made only of deferred candidates is skipped once that flag is
+    // already set.
+    const primary = [];
+    const deferred = [];
+    const strongIds = candidates.strongSnapshotIds || new Set();
+    for (const candidate of all) {
+      const id = normalizeBookingId(candidate.id || candidate.bookingId);
+      if (!id) continue;
+      const hiddenInStrongRead = strongIds.has(id) && !isVisibleCustomerBooking(candidate);
+      (hiddenInStrongRead ? deferred : primary).push([id, candidate]);
+    }
+    const ordered = [...primary, ...deferred];
+    for (let i = 0; i < ordered.length; i += 8) {
+      if (i >= primary.length && resetBookingCache) break;
+      await verifyChunk(ordered.slice(i, i + 8));
     }
   }
   // A capped mirror whose blob union failed is a short list, not the full history.
