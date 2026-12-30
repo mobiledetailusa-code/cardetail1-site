@@ -256,16 +256,6 @@ test('Drive: a revoked refresh token is a non-retried re-consent error; tokens a
   assert.match(bodies[0], /grant_type=refresh_token&client_id=c&client_secret=s&refresh_token=r/);
 });
 
-test('Drive: retention moves only the runner\'s old files to trash', async () => {
-  const calls = [];
-  const replies = [res(200, { files: [{ id: 'F', createdTime: '2026-01-01T00:00:00Z' }] }), res(200, { files: [{ id: 'old1' }, { id: 'old2' }] }), res(200, {}), res(200, {})];
-  const drive = driveClient({ token: async () => 't', fetchImpl: async (url, init) => { calls.push({ url, init }); return replies.shift(); } });
-  assert.equal(await drive.prune(35, new Date('2026-12-15T00:00:00Z')), 2);
-  assert.match(decodeURIComponent(calls[1].url), /'F' in parents and trashed=false and createdTime < '2026-11-10T00:00:00.000Z'/);
-  assert.equal(calls[2].init.method, 'PATCH');
-  assert.equal(calls[2].init.body, '{"trashed":true}');
-});
-
 test('R2 compare-and-swap: If-Match on takeover; a bucket-locked object reports locked', async () => {
   const seen = [];
   const replies = [res(200, {}, { etag: '"e2"' }), res(409, {})];
@@ -300,13 +290,13 @@ test('backup never deletes or trashes in any destination (writer identity has no
   assert.equal((await Runner.runBackup(d)).code, 0);
 });
 
-test('drive-retention is a separate job with its own identity and a 35-day floor', async () => {
-  const env = { CD1_DRIVE_SHARED_ID: '0ABCdefGHIjklMNOpq', CD1_DRIVE_RETENTION: 'cd1-drive-retention@p.iam.gserviceaccount.com' };
-  assert.equal((await Runner.JOBS['drive-retention']({ env: { ...env, CD1_DRIVE_RETENTION_DAYS: '7' } })).code, 2);
-  let asked = null;
-  const r = await Runner.JOBS['drive-retention']({ env: { ...env, CD1_DRIVE_RETENTION_DAYS: '35' }, retentionDrive: { prune: async (days) => { asked = days; return 3; } } });
-  assert.equal(r.code, 0);
-  assert.equal(asked, 35);
+test('drive-retention is a separate job with its own identity and a 35-day floor (rules: tests/drive-retention-a7b.test.js)', async () => {
+  const env = { CD1_DRIVE_SHARED_ID: '0ABCdefGHIjklMNOpq', CD1_DRIVE_RETENTION: 'cd1-drive-retention@p.iam.gserviceaccount.com', CD1_R2_CREDENTIALS: '{}', CD1_DRIVE_RETENTION_MODE: 'delete' };
+  const retention = { now: () => new Date('2027-03-01T18:00:00Z'), drive: {}, control: {}, log: () => {} };
+  const r = await Runner.JOBS['drive-retention']({ env: { ...env, CD1_DRIVE_RETENTION_DAYS: '7' }, retention }, []);
+  assert.equal(r.code, 2);
+  assert.match(r.summary, /below the 35-day floor/);
+  assert.equal((await Runner.JOBS['drive-retention']({ env: { CD1_DRIVE_RETENTION_DAYS: '60' } }, [])).code, 2);
 });
 
 test('keyless impersonation: generateAccessToken for the target only, requested scope, no key material', async () => {

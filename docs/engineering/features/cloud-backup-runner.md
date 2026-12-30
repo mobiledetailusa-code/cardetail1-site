@@ -42,7 +42,7 @@ healthchecks.io: alerts by e-mail when a ping is missing (grace 2 h) or a fail p
 |---|---|---|
 | `job` (Cloud Run job identity) | Per-secret `secretAccessor`; `serviceAccountTokenCreator` on `drive-writer` only | Any Drive access of its own |
 | `drive-writer` | **Contributor** on the backup Shared Drive only | Trash, delete, change membership |
-| `drive-retention` (optional, §5 A7b) | Content manager on the backup Shared Drive; impersonable only by the separate `drive-retention` job's identity | Permanent delete (Manager only) |
+| `drive-retention` (A7b, prepared, not created) | Mode `trash`: Content manager; mode `delete`: Manager, of the backup Shared Drive only; impersonable only by the separate `job-retention` identity | Anything outside that drive; mode `trash` cannot delete permanently |
 | Owner | Manager of the Shared Drive | — |
 
 **How the runner gets a Drive token.**
@@ -79,9 +79,31 @@ healthchecks.io: alerts by e-mail when a ping is missing (grace 2 h) or a fail p
 
 | Destination | Retention | Protection |
 |---|---|---|
-| Drive (Shared Drive) | None by the writer (Contributor cannot trash). Optional separate `drive-retention` job (A7b), ≥ 35 d, to trash (kept 30 d) | Writer cannot delete; only the owner (Manager) can purge trash |
+| Drive (Shared Drive) | **None today.** A7b (`drive-retention` job, prepared, not created): ≥ 35 d floor, ≤ 70 d from each copy's creation (§2a) | Writer cannot delete; only the owner (Manager) can purge trash |
 | R2 | Lifecycle deletes after 35 days | Bucket lock on `blob/`, `pg/` and `manifest/` for 30 days: no credential can delete or overwrite a recovery point younger than 30 days. Not on `control/` |
 | Windows PC | 30 days (unchanged) | Local, BitLocker folder |
+
+### 2a. A7b Drive retention (prepared 2026-12-30, development only; no job, identity or permission exists)
+
+Why: the click-ID privacy text promises that every backup copy is gone at most 70 days after that copy was made. R2 (35 d) and Windows/OneDrive (30 d) already comply; the Shared Drive keeps everything.
+
+Code: `scripts/cloud-backup/lib/drive-retention.js` (rules), job `runner.js drive-retention [--apply] [--out <file>]`, tests `tests/drive-retention-a7b.test.js`.
+
+| Rule | How |
+|---|---|
+| Floor 35 d, ceiling 70 d from each copy's creation | Age = now − the earlier of the name timestamp and Drive `createdTime`. Config refused when the worst case passes 70 d |
+| Two modes | `delete` (Manager; permanent `files.delete`), retention 35–63 d, operational **60** (worst case 67 d). `trash` (Content manager), retention 35–**38** d: the Shared Drive trash keeps files 30 more days, so 38 + 30 + 2 = 70 |
+| Only recognized backups | Exact runner names (`blobs-*.cd1bak`, `pg-*.cd1pg`, `manifest-*.json`), matching `cd1Key` and SHA-256 appProperties, Drive checksum, sole parent = the one backup folder, never modified after upload, dates real and inside the runner's lifetime. Anything else is an anomaly: reported, never touched, and it blocks every removal |
+| Verify before removing | Newest blob and pg < 26 h, listed in a manifest with the same SHA-256, re-hashed on download, byte-identical in R2, decrypt + verify when the passphrase is configured; ≥ 7 complete days stay; a manifest stays while it lists a kept object |
+| No concurrency | Refuses 05:00–08:30 ET daily and Sun 07:45–09:30 ET; skips while the backup lease is held (never takes it, so a backup is never skipped); own lease `control/locks/retention.lock`; re-reads metadata before each removal |
+| Bounded, audited, alerting | Dry run by default; apply needs `--apply` **and** `CD1_DRIVE_RETENTION_APPLY=1` and `CD1_HEARTBEAT_RETENTION_URL`. At most 12 removals per run, oldest first: a backlog drains 9/day net (3 new files/day); a plan that would remove most copies at once is refused. Plan manifest written to R2 `control/retention/` before the first removal, result manifest after the last; an interrupted run is reported by the next one, and removal is idempotent |
+| Preventive alerts | Retention heartbeat: **warn** at retention + 1 d (one missed run), **critical** about 3 days before the limit (delete-60: 67 d; trash-38: 40 d), copies in trash at 69 d. Healthchecks period 1 day: a run that never pings success alerts the next day. **Independent watchdog** in the daily backup (`CD1_DRIVE_OLDEST_ALERT_DAYS`, e.g. 63 for delete-60, 39 for trash-38) fails the retention check when the oldest Drive copy is too old, so a dead or paused retention job is caught even if its own check is misconfigured |
+| Read-only inventory | `scripts/cloud-backup/drive-inventory.js` (token file with `drive.readonly`): applies the same rules, removes nothing, writes the report outside the repository |
+| Trash | Mode `delete` also purges recognized copies already in trash once past retention; mode `trash` leaves them to Google's 30-day purge and alerts if one is still there after 70 d |
+
+**Owner checks before activation (read-only):** Workspace edition and Google Vault. If the edition includes Vault, check that no retention rule or hold covers the backup Shared Drive or its OU (a Vault rule keeps deleted items beyond 70 days and would make the policy text wrong). Record the result in the private recovery report.
+
+**Activation (separate owner authorization, not done):** create `job-retention` + `drive-retention` (keyless), grant the drive role for the chosen mode, secret access for the R2 credential and the passphrase, a third healthchecks check, then a read-only dry run with `--out`, review, and only then `--apply` on a schedule (daily 14:00 ET). Enabling it deletes the oldest backups: never before that authorization.
 
 - **RPO target:** 24 h nominal, alert at 26 h (daily ping period 24 h + grace 2 h).
 - **RTO target:** 4 h (runbooks §6).
@@ -223,6 +245,6 @@ Rules for every step:
 | Entry points | `scripts/cloud-backup/runner.js` (`backup`, `verify-remote`), `scripts/cloud-backup/drive-consent.js` (Google One fallback only; unused for Workspace), `scripts/cloud-backup/Dockerfile` |
 | Dependencies | Node 22, PostgreSQL 17 client, `@netlify/blobs`; HTTP only to Netlify, Prisma Postgres, Google OAuth/Drive, R2, healthchecks.io |
 | Data ownership | Writes only backup objects + `manifest/` + `control/` in its own destinations; reads production read-only |
-| Parameters | `CD1_DRIVE_SHARED_ID`, `CD1_DRIVE_WRITER` (impersonated writer), `CD1_DRIVE_SCOPE` (drive.file), `CD1_DRIVE_RETENTION` + `CD1_DRIVE_RETENTION_DAYS` (retention job only), `CD1_BACKUP_DESTINATIONS` (drive,r2), `CD1_CONTROL` (r2), `CD1_DRIVE_FOLDER`, `CD1_SITE_ID`, retries 3, lease 4 h, max age 26 h, Drive retention 35 d |
-| Tests | `node --require ./tests/support/test-isolation.cjs --test tests/cloud-backup.test.js tests/blob-backup.test.js tests/pg-backup.test.js` (synthetic; no network) |
+| Parameters | `CD1_DRIVE_SHARED_ID`, `CD1_DRIVE_WRITER` (impersonated writer), `CD1_DRIVE_SCOPE` (drive.file), `CD1_DRIVE_RETENTION`, `CD1_DRIVE_RETENTION_MODE`, `CD1_DRIVE_RETENTION_DAYS`, `CD1_DRIVE_RETENTION_MAX_DELETE`, `CD1_DRIVE_RETENTION_APPLY`, `CD1_HEARTBEAT_RETENTION_URL` (retention job only, §2a), `CD1_BACKUP_DESTINATIONS` (drive,r2), `CD1_CONTROL` (r2), `CD1_DRIVE_FOLDER`, `CD1_SITE_ID`, retries 3, lease 4 h, max age 26 h, Drive retention 35 d |
+| Tests | `node --require ./tests/support/test-isolation.cjs --test tests/cloud-backup.test.js tests/drive-retention-a7b.test.js tests/pg-click-id-scrub.test.js tests/blob-backup.test.js tests/pg-backup.test.js` (synthetic; no network; the PG parity cases need `CD1_PG_SCRUB_TEST_DATABASE_URL` on a local disposable database) |
 | Known limitations | Blob export is a read window, not a point-in-time snapshot (unchanged). Drive create-only is check-then-create, which the lease makes safe. Cloud Run Jobs free-tier applicability is unverified. The image is not built in CI yet |
