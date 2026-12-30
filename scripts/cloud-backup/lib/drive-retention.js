@@ -17,7 +17,9 @@
  *     manifest with the same SHA-256, byte-identical on download, identical in R2, and (when the
  *     passphrase is configured) decrypts and verifies. Enough complete days remain after removal.
  *   - Never during the backup or verify-remote windows, never while the backup lease is held, never
- *     two retention runs at once (own lease), never more than maxDelete removals per run.
+ *     two retention runs at once (own lease). At most maxDelete removals per run, oldest first (a backlog
+ *     drains over several runs); a plan that would remove most of the copies at once is refused.
+ *   - Preventive alerts (alertLevels): warn one day past retention, critical about 3 days before the limit.
  *   - Dry run is the default. Apply needs --apply AND CD1_DRIVE_RETENTION_APPLY=1. The plan manifest is
  *     written to R2 before the first removal, the result manifest after the last; a run interrupted in
  *     between is detected and reported by the next run. Removal is idempotent (404 = already gone).
@@ -37,7 +39,7 @@ const FRESH_HOURS = 26;
 const RUNNER_START = Date.parse('2026-12-01T00:00:00Z'); // no runner object can be older than this
 const CREATE_LAG = { beforeMs: 10 * 60000, afterMs: 6 * 3600000 }; // createdTime vs name timestamp
 const MODIFY_TOLERANCE_MS = 10 * 60000;
-const DEFAULT_MAX_DELETE = 12; // a normal daily run removes 3 (blob, pg, manifest)
+const DEFAULT_MAX_DELETE = 12; // per run, oldest first; a normal day adds 3 (blob, pg, manifest), so a backlog drains 9/day
 const DEFAULT_MIN_COMPLETE_DAYS = 7;
 const BACKUP_LOCK_KEY = 'control/locks/backup.lock';
 const RETENTION_LOCK_KEY = 'control/locks/retention.lock';
@@ -75,7 +77,36 @@ function checkConfig({ mode, retentionDays, maxDelete = DEFAULT_MAX_DELETE, minC
     if (retentionDays < FLOOR_DAYS) errors.push(`retentionDays ${retentionDays} is below the ${FLOOR_DAYS}-day floor`);
     if (worstCaseDays > MAX_DAYS) errors.push(`retentionDays ${retentionDays} in mode ${mode} can keep a copy ${worstCaseDays} days (> ${MAX_DAYS})${mode === 'trash' ? ': trash keeps files 30 more days' : ''}`);
   }
-  return { ok: errors.length === 0, errors, policy: { mode, retentionDays, floorDays: FLOOR_DAYS, maxDays: MAX_DAYS, worstCaseDays, maxDelete, minCompleteDays } };
+  return { ok: errors.length === 0, errors, policy: { mode, retentionDays, floorDays: FLOOR_DAYS, maxDays: MAX_DAYS, worstCaseDays, maxDelete, minCompleteDays, alerts: alertLevels({ mode, retentionDays }) } };
+}
+
+/**
+ * Preventive alert thresholds (days since the copy was made), all before the 70-day limit:
+ *   warn      retentionDays + 1: one daily run was missed or blocked;
+ *   critical  max(warn + 1, deadline - 3): about three days left;
+ *   deadline  the last age at which a live copy can still be removed in time (delete: 70; trash: 70 - 30 = 40).
+ * Copies already in trash are critical at 69 days (Google's purge is late).
+ */
+function alertLevels({ mode, retentionDays }) {
+  if (!Number.isInteger(retentionDays)) return null;
+  const deadline = mode === 'trash' ? MAX_DAYS - TRASH_HOLD_DAYS : MAX_DAYS;
+  const warn = retentionDays + 1;
+  return { warn, critical: Math.max(warn + 1, deadline - 3), deadline, trashCritical: MAX_DAYS - 1 };
+}
+
+/** Alerts for the copies that are still present (not removed in this run). */
+function alertsFor(decisions, policy, removedIds = new Set()) {
+  const lv = policy.alerts;
+  const out = [];
+  for (const d of decisions) {
+    if (removedIds.has(d.id)) continue;
+    let level = null;
+    if (d.where === 'trash') { if (d.ageDays >= lv.trashCritical) level = 'critical'; }
+    else if (d.ageDays >= lv.critical) level = 'critical';
+    else if (d.ageDays >= lv.warn) level = 'warn';
+    if (level) out.push({ level, name: d.name, where: d.where, ageDays: d.ageDays, daysLeft: Math.round(((d.where === 'trash' ? MAX_DAYS : lv.deadline) - d.ageDays) * 100) / 100 });
+  }
+  return out;
 }
 
 /**
@@ -135,6 +166,16 @@ function inProtectedWindow(now) {
   return null;
 }
 
+/** [exit code, summary, heartbeat kind]: critical fails the run; warn keeps exit 0 but alerts. */
+function verdict(alerts, base) {
+  const crit = alerts.filter((a) => a.level === 'critical');
+  const warn = alerts.filter((a) => a.level === 'warn');
+  const least = alerts.length ? Math.min(...alerts.map((a) => a.daysLeft)) : null;
+  if (crit.length) return [1, `${base}; CRITICAL ${crit.length} cop${crit.length === 1 ? 'y' : 'ies'} within 3 days of the limit (${least} d left)`, 'fail'];
+  if (warn.length) return [0, `${base}; WARN ${warn.length} cop${warn.length === 1 ? 'y' : 'ies'} past retention (${least} d left)`, 'fail'];
+  return [0, base, 'success'];
+}
+
 async function leaseHeld(control, key, now) {
   const raw = await control.get(key);
   if (!raw) return null;
@@ -188,8 +229,7 @@ function plan({ live, trashed, folderId, now, policy }) {
   const completeDays = Object.values(byDay).filter((s) => s.has('blob') && s.has('pg')).length;
   const newest = {};
   for (const comp of ['blob', 'pg']) newest[comp] = items.filter((i) => i.component === comp).sort((a, b) => a.madeAt.localeCompare(b.madeAt)).pop() || null;
-  const overdue = decisions.filter((d) => (d.where === 'live' && d.ageDays > policy.retentionDays + 2) || (d.where === 'trash' && d.ageDays > MAX_DAYS));
-  return { decisions, anomalies, candidates, items, completeDays, newest, overdue, keys };
+  return { decisions, anomalies, candidates, items, completeDays, newest, keys };
 }
 
 /** Manifests listing an object that is kept must be kept too (they are the integrity record). */
@@ -257,7 +297,7 @@ async function runRetention(deps, opts) {
   const runId = `${stamp(now)}-${crypto.randomBytes(3).toString('hex')}`;
   const cfg = checkConfig(opts);
   const apply = opts.apply === true && opts.applyEnv === true;
-  const manifest = { schema: SCHEMA, runId, at: now.toISOString(), run: apply ? 'apply' : 'dry-run', policy: cfg.policy, gates: [], anomalies: [], decisions: [], counts: {}, removed: [], result: null };
+  const manifest = { schema: SCHEMA, runId, at: now.toISOString(), run: apply ? 'apply' : 'dry-run', policy: cfg.policy, gates: [], anomalies: [], decisions: [], alerts: [], counts: {}, removed: [], result: null };
   const finish = async (code, summary, kind) => {
     manifest.result = summary;
     log(summary);
@@ -298,28 +338,36 @@ async function runRetention(deps, opts) {
     const gates = await verifyRecent(p, { ...deps, now, manifestsByKey });
     gates.push({ gate: 'no unknown or invalid items', ok: p.anomalies.length === 0, detail: `${p.anomalies.length} anomal${p.anomalies.length === 1 ? 'y' : 'ies'}` });
     gates.push({ gate: 'complete days kept', ok: p.completeDays >= cfg.policy.minCompleteDays, detail: `${p.completeDays} complete day(s) remain (minimum ${cfg.policy.minCompleteDays})` });
-    gates.push({ gate: 'removals within the per-run cap', ok: p.candidates.length <= cfg.policy.maxDelete, detail: `${p.candidates.length} planned (cap ${cfg.policy.maxDelete})` });
+    // Mass-removal guard: a backlog is drained maxDelete per run (oldest first), but a plan that would remove
+    // most of the recognized copies at once means something is wrong (clock, folder, metadata): stop.
+    gates.push({ gate: 'removals are a minority of the copies', ok: p.candidates.length <= Math.floor(p.items.length / 2), detail: `${p.candidates.length} due of ${p.items.length} recognized` });
+    p.candidates.sort((a, b) => a.madeAt.localeCompare(b.madeAt));
+    for (const c of p.candidates.slice(cfg.policy.maxDelete)) { c.decision = 'defer'; c.reason = `due, deferred by the per-run cap (${cfg.policy.maxDelete})`; }
+    const due = p.candidates.length;
+    p.candidates = p.candidates.slice(0, cfg.policy.maxDelete);
     manifest.gates.push(...gates);
     manifest.anomalies = p.anomalies;
     manifest.decisions = p.decisions;
     manifest.counts = {
       live: live.length, trash: trashed.length, recognized: p.items.length, anomalies: p.anomalies.length,
-      keep: p.decisions.filter((d) => d.decision === 'keep').length, planned: p.candidates.length,
-      manifestsHeld: held.length, completeDaysKept: p.completeDays, overdue: p.overdue.length,
+      keep: p.decisions.filter((d) => d.decision === 'keep').length, due, planned: p.candidates.length, deferred: due - p.candidates.length,
+      manifestsHeld: held.length, completeDaysKept: p.completeDays,
       oldestLiveDays: p.items.length ? Math.max(...p.items.map((i) => i.ageDays)) : null,
     };
     const blocked = manifest.gates.filter((g) => !g.ok);
+    manifest.alerts = alertsFor(p.decisions, cfg.policy);
+    const alertText = verdict(manifest.alerts, '')[1];
     if (!apply) {
-      const what = `${p.candidates.length} planned, ${p.decisions.filter((d) => d.decision === 'keep').length} kept, ${p.anomalies.length} anomalies`;
-      if (blocked.length) return await finish(1, `RETENTION DRY-RUN BLOCKED ${blocked.map((g) => g.gate).join('; ')} (${what})`, 'fail');
-      return await finish(p.overdue.length ? 1 : 0, `RETENTION DRY-RUN OK ${what}${p.overdue.length ? `; ${p.overdue.length} overdue` : ''}`, p.overdue.length ? 'fail' : 'success');
+      const what = `${p.candidates.length} planned, ${due - p.candidates.length} deferred, ${p.decisions.filter((d) => d.decision === 'keep').length} kept, ${p.anomalies.length} anomalies`;
+      if (blocked.length) return await finish(1, `RETENTION DRY-RUN BLOCKED ${blocked.map((g) => g.gate).join('; ')} (${what})${alertText}`, 'fail');
+      return await finish(...verdict(manifest.alerts, `RETENTION DRY-RUN OK ${what}`));
     }
-    if (blocked.length) return await finish(1, `RETENTION BLOCKED ${blocked.map((g) => `${g.gate}: ${g.detail}`).join('; ')}`, 'fail');
+    if (blocked.length) return await finish(1, `RETENTION BLOCKED ${blocked.map((g) => `${g.gate}: ${g.detail}`).join('; ')}${alertText}`, 'fail');
     if (await leaseHeld(deps.control, BACKUP_LOCK_KEY, deps.now())) return await finish(0, 'RETENTION SKIPPED backup started during planning', 'log');
 
     const planKey = `${AUDIT_PREFIX}${runId}-plan.json`;
     await deps.control.put(planKey, Buffer.from(JSON.stringify(manifest, null, 2)), { ifAbsent: true });
-    for (const c of p.candidates.sort((a, b) => a.madeAt.localeCompare(b.madeAt))) {
+    for (const c of p.candidates) {
       const fresh = await deps.drive.meta(c.id);
       if (!fresh) { manifest.removed.push({ id: c.id, name: c.name, outcome: 'already-gone' }); continue; }
       const again = classify(fresh, { folderId, now: deps.now(), trashed: fresh.trashed === true });
@@ -330,10 +378,12 @@ async function runRetention(deps, opts) {
       log(`RETENTION ${c.decision.toUpperCase()} ${c.name} age ${c.ageDays} d`);
     }
     const n = manifest.removed.filter((r) => r.outcome === 'deleted' || r.outcome === 'trashed').length;
-    const summary = `RETENTION OK ${n} ${cfg.policy.mode === 'delete' ? 'deleted' : 'trashed'}, ${manifest.counts.keep} kept${p.overdue.length ? `; ${p.overdue.length} were overdue` : ''}`;
+    const gone = new Set(manifest.removed.filter((x) => ['deleted', 'trashed', 'already-gone'].includes(x.outcome)).map((x) => x.id));
+    manifest.alerts = alertsFor(p.decisions, cfg.policy, gone);
+    const [code, summary, kind] = verdict(manifest.alerts, `RETENTION OK ${n} ${cfg.policy.mode === 'delete' ? 'deleted' : 'trashed'}, ${manifest.counts.keep} kept`);
     manifest.result = summary;
     await deps.control.put(`${AUDIT_PREFIX}${runId}-result.json`, Buffer.from(JSON.stringify(manifest, null, 2)), { ifAbsent: true });
-    return await finish(0, summary, 'success');
+    return await finish(code, summary, kind);
   } catch (err) {
     return await finish(1, `RETENTION FAIL ${String((err && err.message) || err).slice(0, 200)}`, 'fail');
   } finally {
@@ -342,6 +392,6 @@ async function runRetention(deps, opts) {
 }
 
 module.exports = {
-  runRetention, plan, classify, checkConfig, inProtectedWindow, easternClock, nameTime,
+  runRetention, plan, classify, checkConfig, alertLevels, alertsFor, readManifests, holdManifests, verifyRecent, inProtectedWindow, easternClock, nameTime,
   FLOOR_DAYS, MAX_DAYS, TRASH_HOLD_DAYS, DELETE_SLACK_DAYS, TRASH_SLACK_DAYS, BACKUP_LOCK_KEY, RETENTION_LOCK_KEY, AUDIT_PREFIX,
 };

@@ -313,10 +313,11 @@ test('too few complete days left, too many removals, or not exactly one backup f
   assert.match(r1.summary, /complete days kept/);
   assert.deepEqual(removals(d1.drive), []);
 
-  const big = world({ start: '2026-12-01' });
+  // Mass-removal guard: most recognized copies due at once (here: everything newer was never written).
+  const big = world({ start: '2026-12-01', end: '2027-01-10' });
   const d2 = rdeps(big);
   const r2 = await R.runRetention(d2, { ...OPTS, apply: true, applyEnv: true });
-  assert.match(r2.summary, /removals within the per-run cap: \d+ planned \(cap 12\)/);
+  assert.match(r2.summary, /removals are a minority of the copies: 93 due of 123 recognized/);
   assert.deepEqual(removals(d2.drive), []);
 
   for (const folders of [[], [{ id: 'A' }, { id: 'B' }]]) {
@@ -412,11 +413,65 @@ test('a file changed between plan and removal is skipped (fresh metadata re-chec
   assert.equal(w.items.find((i) => i.name.startsWith('blobs-20261230')).gone, undefined);
 });
 
-test('overdue copies (past retention + 2 days, or in trash past 70 days) raise the alert', async () => {
-  const w = world({ start: '2026-12-25' });
-  const r = await R.runRetention(rdeps(w), { ...OPTS, maxDelete: 30 });
+test('alert levels: warn one day past retention, critical about 3 days before the limit', () => {
+  assert.deepEqual(R.alertLevels({ mode: 'delete', retentionDays: 60 }), { warn: 61, critical: 67, deadline: 70, trashCritical: 69 });
+  assert.deepEqual(R.alertLevels({ mode: 'trash', retentionDays: 38 }), { warn: 39, critical: 40, deadline: 40, trashCritical: 69 });
+});
+
+test('a backlog is drained 12 per run, oldest first, with a WARN while copies are past retention', async () => {
+  const w = world({ start: '2026-12-25' }); // 7 days due = 21 files at 2027-03-01
+  const d = rdeps(w);
+  const r = await R.runRetention(d, { ...OPTS, apply: true, applyEnv: true });
+  assert.equal(r.code, 0, r.summary);
+  assert.match(r.summary, /^RETENTION OK 12 deleted.*; WARN 6 copies past retention \(7\.69 d left\)/);
+  assert.equal(d.pings.at(-1).kind, 'fail');
+  const gone = w.items.filter((i) => i.gone).map((i) => i.name).sort();
+  assert.ok(gone.every((n) => /20261225|20261226|20261227|20261228/.test(n)));
+  assert.equal(r.manifest.counts.deferred, 9);
+  // Next day: the rest goes, the alert clears.
+  const next = new Date(NOW.getTime() + 86400000);
+  const w2 = { items: w.items, r2: w.r2 };
+  const day2 = world({ start: '2027-03-02', end: '2027-03-02' });
+  for (const it of day2.items) { it.id = `N${it.id}`; w2.items.push(it); }
+  for (const [k, v] of day2.r2.map) w2.r2.map.set(k, v);
+  const r2 = await R.runRetention(rdeps(w2, { now: next, drive: fakeDrive(w2.items) }), { ...OPTS, apply: true, applyEnv: true });
+  assert.match(r2.summary, /^RETENTION OK 12 deleted, \d+ kept$/);
+});
+
+test('critical alert fails the run even in dry run; blocked runs still report it', async () => {
+  const w = world({ start: '2026-12-21' }); // oldest 70.3 d
+  const r = await R.runRetention(rdeps(w), { ...OPTS, maxDelete: 50 });
   assert.equal(r.code, 1);
-  assert.match(r.summary, /overdue/);
+  assert.match(r.summary, /CRITICAL \d+ copies within 3 days of the limit/);
+  w.items.push(item('U9', 'stray.bin', 'x', Buffer.from('?'), Date.parse('2027-01-05T00:00:00Z')));
+  const b = await R.runRetention(rdeps(w), { ...OPTS, apply: true, applyEnv: true });
+  assert.match(b.summary, /RETENTION BLOCKED .*CRITICAL/);
+});
+
+test('backup watchdog: the daily backup fails the retention heartbeat when the oldest Drive copy is too old', async () => {
+  const pings = [];
+  const drive = { name: 'drive', list: async () => ['blob/2026/12/blobs-20261215T103001Z.cd1bak', 'pg/2027/02/pg-20270210T111101Z.cd1pg'] };
+  const base = { destinations: [drive], now: () => NOW, log: () => {}, fetchImpl: async (url, init) => { pings.push({ url, body: init.body }); return { ok: true }; } };
+  assert.equal(await Runner.retentionWatch({ ...base, env: {} }), null);
+  const age = await Runner.retentionWatch({ ...base, env: { CD1_DRIVE_OLDEST_ALERT_DAYS: '63', CD1_HEARTBEAT_RETENTION_URL: 'https://hb.invalid/ret' } });
+  assert.equal(age, 76.3);
+  assert.equal(pings[0].url, 'https://hb.invalid/ret/fail');
+  assert.match(pings[0].body, /RETENTION WATCH oldest Drive copy 76.3 d \(alert at 63 d\)/);
+  const broken = await Runner.retentionWatch({ ...base, destinations: [{ name: 'drive', list: async () => { throw new Error('HTTP 500'); } }], env: { CD1_DRIVE_OLDEST_ALERT_DAYS: '63' } });
+  assert.equal(broken, null);
+});
+
+test('read-only inventory: never trashes or removes, reports counts, R2 left unchecked', async () => {
+  const { inventory } = require('../scripts/cloud-backup/drive-inventory');
+  const w = world();
+  const drive = fakeDrive(w.items);
+  drive.trash = drive.remove = async () => { throw new Error('must not be called'); };
+  const r = await inventory({ drive, mode: 'delete', days: 60, now: NOW });
+  assert.equal(r.code, 0, r.summary);
+  assert.match(r.summary, /^INVENTORY 186 recognized, 0 anomalies, 0 in trash, 6 due now, oldest 2026-12-30/);
+  assert.deepEqual(removals(drive), []);
+  assert.ok(r.manifest.gates.filter((g) => /R2/.test(g.gate)).every((g) => g.ok === null));
+  assert.deepEqual(r.manifest.counts.filesPerDay, { min: 3, max: 3, mean: 3 });
 });
 
 test('the run manifest carries no personal data: names, ids, sizes, ages and short digests only', async () => {
