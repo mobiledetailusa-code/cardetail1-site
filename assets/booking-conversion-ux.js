@@ -1481,14 +1481,29 @@
       };
     }
 
+    // The review runtime (Cardetail1BookingReview.submit) calls its own private
+    // showSuccess and reports guard rejections as a returned { ok:false } result,
+    // so neither path reaches the window.showSuccess wrapper or the catch below.
+    // Track the outcome from the submit result too, once per attempt.
+    let submitSuccessTracked = false;
+    const trackSubmitSucceeded = () => {
+      if (submitSuccessTracked) return;
+      submitSuccessTracked = true;
+      track('booking_submit_succeeded', {
+        funnel_step: 'success',
+        device_type: deviceType(),
+        flexibility_mode: document.getElementById('f-flexibility')?.value || 'exact',
+      });
+    };
+    const submitFailureCode = (code) => {
+      const c = String(code || '').toLowerCase();
+      return /^[a-z0-9_]{1,64}$/.test(c) ? c : 'rejected';
+    };
+
     const origShowSuccess = window.showSuccess;
     if (typeof origShowSuccess === 'function') {
       window.showSuccess = function () {
-        track('booking_submit_succeeded', {
-          funnel_step: 'success',
-          device_type: deviceType(),
-          flexibility_mode: document.getElementById('f-flexibility')?.value || 'exact',
-        });
+        trackSubmitSucceeded();
         return origShowSuccess.apply(this, arguments);
       };
     }
@@ -1496,13 +1511,24 @@
     const origSubmit = window.submitBooking;
     if (typeof origSubmit === 'function') {
       window.submitBooking = async function () {
+        submitSuccessTracked = false;
         track('booking_submit_attempted', {
           funnel_step: 'submit',
           device_type: deviceType(),
           flexibility_mode: document.getElementById('f-flexibility')?.value || 'exact',
         });
         try {
-          return await origSubmit.apply(this, arguments);
+          const result = await origSubmit.apply(this, arguments);
+          if (result && result.ok === true && result.kind === 'persisted') {
+            trackSubmitSucceeded();
+          } else if (result && result.ok === false && result.kind === 'rejected') {
+            track('booking_submit_failed', {
+              funnel_step: 'submit',
+              error_code: submitFailureCode(result.code),
+              device_type: deviceType(),
+            });
+          }
+          return result;
         } catch (err) {
           track('booking_submit_failed', {
             funnel_step: 'submit',
