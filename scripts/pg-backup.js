@@ -10,12 +10,18 @@
  *   node scripts/pg-backup.js server-version                             (env CD1_PG_BACKUP_URL; prints the server version only)
  *   node scripts/pg-backup.js verify       --in <file.cd1pg>
  *   node scripts/pg-backup.js restore-test --in <file.cd1pg> --target <postgres URL on localhost only>
+ *   node scripts/pg-backup.js scrub-click-ids [--apply]                 (env CD1_PG_SCRUB_URL = a RESTORED database, never production)
  *
  * Env: CD1_BACKUP_PASSPHRASE (>= 20 chars). Optional CD1_PG_BIN (folder with pg_dump/pg_restore/psql).
  * The plaintext dump never touches disk: pg_dump -> memory -> AES-256-GCM file; pg_restore reads stdin.
  * Connection details reach pg_dump/pg_restore/psql only as PG* environment variables of the child
  * process, never as command-line arguments (visible in process lists).
  * Prints sizes, digests and object counts only; never the URL or data.
+ *
+ * Click IDs (privacy policy: restored bookings never bring advertising click IDs back): restore-test loads the
+ * archive, removes every click ID and checks that none is left, all in ONE transaction, so the restored rows are
+ * visible only after the scrub, or never. scrub-click-ids does the same for a provider snapshot restored into a
+ * new database, before anything is pointed at it (runbooks §6.4). SQL: scripts/lib/pg-click-id-scrub.js.
  *
  * Identity guard: before dumping (and when verifying) the database must hold the Cardetail1 production
  * schema: every table in CD1_PG_REQUIRED_TABLES (default below) and at least CD1_PG_MIN_TABLES (20) tables,
@@ -28,6 +34,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const Core = require('./lib/blob-backup-core');
+const Scrub = require('./lib/pg-click-id-scrub');
 
 const KIND = 'pg_dump';
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -245,7 +252,8 @@ function cmdRestoreTest(a) {
   const target = pgEnv(a.target);
   const sql = portableSql(run('pg_restore', ['--no-owner', '--no-privileges', '--file=-'], data));
   run('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-c', 'drop schema if exists public cascade', '-c', 'create schema public'], undefined, target);
-  run('psql', ['-q', '-v', 'ON_ERROR_STOP=1'], sql, target);
+  // One transaction: restore, scrub, check. A remaining click ID raises and rolls everything back.
+  run('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '--single-transaction'], Scrub.restoreScript(sql, new Date()), target);
   const q = (text) => String(run('psql', ['-tA', '-F', '|', '-c', text], undefined, target)).trim();
   const tables = q("select coalesce(string_agg(table_name, ',' order by table_name), '') from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'").split(',').filter(Boolean);
   const id = checkIdentity(tables, { migrations: tables.includes('_prisma_migrations') ? Number(q('select count(*) from "_prisma_migrations"')) : 0 });
@@ -256,9 +264,39 @@ function cmdRestoreTest(a) {
   const moneyCols = lines(money);
   const totals = {};
   for (const c of moneyCols) { const [t, col] = c.split('.'); totals[c] = q(`select coalesce(sum("${col}"), 0) from public."${t}"`); }
-  console.log(JSON.stringify({ created: header.createdAt, tables: tables.length, identity: id.ok ? 'production schema' : id.reason, rows, totals }));
+  const clickIds = tables.includes('BookingRecord') ? Number(String(run('psql', ['-tA', '-q'], Scrub.countSql(), target)).trim().split(/\r?\n/).pop()) : 0;
+  console.log(JSON.stringify({ created: header.createdAt, tables: tables.length, identity: id.ok ? 'production schema' : id.reason, rows, totals, bookingRecordsWithClickIds: clickIds }));
+  if (clickIds !== 0) fail('click IDs present after the restore scrub', 3);
   if (!id.ok) fail(`restored archive is not the production schema: ${id.reason}`, 3);
   console.log('restore-test: OK');
+}
+
+/** Target token for scrub-click-ids --apply: binds the approval to one database (no URL printed). */
+function scrubToken(fp, conn) {
+  return crypto.createHash('sha256').update(`${fp.systemId}|${conn.PGHOST}|${conn.PGDATABASE}`).digest('hex').slice(0, 12);
+}
+
+function cmdScrubClickIds(a) {
+  const url = process.env.CD1_PG_SCRUB_URL || '';
+  if (!/^postgres(ql)?:\/\//.test(url)) fail('set CD1_PG_SCRUB_URL to the RESTORED database (postgres:// URL; never an argument)');
+  const conn = pgEnv(url);
+  const { tables, migrations } = sourceIdentity(conn);
+  const id = checkIdentity(tables, { migrations });
+  if (!id.ok) fail(`not a Cardetail1 schema: ${id.reason}`, 3);
+  const fp = fingerprint(conn);
+  const pinned = (process.env.CD1_PG_EXPECT_SYSID || '').trim();
+  if (pinned && pinned === String(fp.systemId)) fail('this is the pinned production database: scrub-click-ids runs only on a restored copy before anything points at it', 3);
+  const count = () => Number(String(run('psql', ['-tA', '-q'], Scrub.countSql(), conn)).trim().split(/\r?\n/).pop());
+  const before = count();
+  const token = scrubToken(fp, conn);
+  console.log(`target: BookingRecord=${fp.bookingRecords} latest=${fp.latestBookingRecord} lastMigration=${fp.lastMigration}; with click IDs: ${before}; approval token ${token}`);
+  if (!a.apply) { console.log('dry run: nothing written. Apply with CD1_PG_SCRUB_APPROVED=<token> and --apply.'); return; }
+  if ((process.env.CD1_PG_SCRUB_APPROVED || '') !== token) fail('set CD1_PG_SCRUB_APPROVED to the approval token printed by the dry run for THIS database');
+  run('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '--single-transaction'], `${Scrub.scrubSql(new Date())}\n${Scrub.checkSql()}\n`, conn);
+  const after = count();
+  console.log(`scrubbed: ${before} -> ${after} BookingRecord rows with click IDs`);
+  if (after !== 0) fail('click IDs remain after the scrub', 3);
+  console.log('scrub-click-ids: OK');
 }
 
 function cmdIdentity() {
@@ -280,11 +318,11 @@ function cmdServerVersion() {
 
 function main() {
   const a = args(process.argv.slice(2));
-  const cmd = { dump: cmdDump, identity: cmdIdentity, 'server-version': cmdServerVersion, verify: cmdVerify, 'restore-test': cmdRestoreTest }[a._[0]];
-  if (!cmd) fail('usage: dump | identity | server-version | verify | restore-test (see header of scripts/pg-backup.js)');
+  const cmd = { dump: cmdDump, identity: cmdIdentity, 'server-version': cmdServerVersion, verify: cmdVerify, 'restore-test': cmdRestoreTest, 'scrub-click-ids': cmdScrubClickIds }[a._[0]];
+  if (!cmd) fail('usage: dump | identity | server-version | verify | restore-test | scrub-click-ids (see header of scripts/pg-backup.js)');
   cmd(a);
 }
 
 if (require.main === module) main();
 
-module.exports = { lines, checkPin, portableSql, isLoopbackUrl, tocSummary, tocTables, insideRepo, pgEnv, checkIdentity, identityRules, REQUIRED_TABLES };
+module.exports = { scrubToken, lines, checkPin, portableSql, isLoopbackUrl, tocSummary, tocTables, insideRepo, pgEnv, checkIdentity, identityRules, REQUIRED_TABLES };

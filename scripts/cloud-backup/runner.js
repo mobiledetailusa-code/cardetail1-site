@@ -25,6 +25,7 @@ const { spawn } = require('child_process');
 const Storage = require('./lib/storage');
 const { lease, LockHeld } = require('./lib/lock');
 const { driveClient } = require('./lib/drive');
+const Retention = require('./lib/drive-retention');
 
 const REPO = path.resolve(__dirname, '..', '..');
 const PRODUCTION_SITE_ID = 'd7e5f77c-1f0b-4209-a9df-3d6aae380dd0';
@@ -255,6 +256,65 @@ async function runVerifyRemote(deps, o = {}) {
 }
 
 /**
+ * A7b Drive retention job (lib/drive-retention.js holds the rules). Configuration:
+ *   CD1_DRIVE_SHARED_ID, CD1_DRIVE_RETENTION (identity to impersonate: Manager for "delete", Content manager
+ *   for "trash"), CD1_DRIVE_RETENTION_MODE (delete|trash), CD1_DRIVE_RETENTION_DAYS, CD1_R2_CREDENTIALS (leases,
+ *   audit manifests, cross-copy check), optional CD1_DRIVE_RETENTION_MAX_DELETE, CD1_DRIVE_RETENTION_MIN_COMPLETE_DAYS,
+ *   CD1_BACKUP_PASSPHRASE (adds decrypt + verify of the newest copies), CD1_HEARTBEAT_RETENTION_URL (required to apply).
+ * argv: [--apply] [--out <file>] (writes the run manifest locally, outside the repository).
+ */
+function retentionDeps(deps) {
+  const env = deps.env;
+  if (deps.retention) return deps.retention;
+  const missing = ['CD1_DRIVE_SHARED_ID', 'CD1_DRIVE_RETENTION', 'CD1_R2_CREDENTIALS'].filter((k) => !env[k]);
+  if (missing.length) return { missing };
+  const c = config(env);
+  const r2 = Storage.r2Client(c.r2);
+  const drive = driveClient({ sharedDriveId: env.CD1_DRIVE_SHARED_ID, impersonate: env.CD1_DRIVE_RETENTION, scope: 'https://www.googleapis.com/auth/drive', folderName: env.CD1_DRIVE_FOLDER || undefined });
+  const log = deps.log || ((x) => console.log(clean(x)));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cd1r-'));
+  const verifyFile = env.CD1_BACKUP_PASSPHRASE ? async (comp, name, buf) => {
+    const file = path.join(tmp, name);
+    fs.writeFileSync(file, buf, { mode: 0o600 });
+    try {
+      const res = await execNode([COMPONENTS[comp].script, 'verify', '--in', file], { env: childEnv({ ...env, CD1_PG_BACKUP_URL: '', NETLIFY_AUTH_TOKEN: '' }, comp), timeoutMs: DEFAULTS.childTimeoutMs });
+      return res.code === 0 ? true : lastError(res);
+    } finally { fs.rmSync(file, { force: true }); }
+  } : null;
+  const owner = env.CLOUD_RUN_EXECUTION || `local-${process.pid}`;
+  return {
+    drive, control: r2, r2, verifyFile, log, tmp, now: () => new Date(),
+    heartbeat: heartbeat(env.CD1_HEARTBEAT_RETENTION_URL, fetch, log),
+    lease: (key) => lease(r2, key, { ttlMs: 2 * 3600 * 1000, owner, now: () => Date.now() }),
+  };
+}
+
+async function runDriveRetention(deps, argv = []) {
+  const env = deps.env;
+  const rd = retentionDeps(deps);
+  if (rd.missing) return { code: 2, summary: `drive-retention: missing configuration: ${rd.missing.join(', ')}` };
+  const apply = argv.includes('--apply');
+  if (apply && !env.CD1_HEARTBEAT_RETENTION_URL) return { code: 2, summary: 'drive-retention: --apply needs CD1_HEARTBEAT_RETENTION_URL (alerting)' };
+  const int = (v, d) => (v === undefined || v === '' ? d : Number(v));
+  try {
+    const r = await Retention.runRetention(rd, {
+      mode: env.CD1_DRIVE_RETENTION_MODE, retentionDays: int(env.CD1_DRIVE_RETENTION_DAYS, NaN),
+      maxDelete: int(env.CD1_DRIVE_RETENTION_MAX_DELETE, 12), minCompleteDays: int(env.CD1_DRIVE_RETENTION_MIN_COMPLETE_DAYS, 7),
+      apply, applyEnv: env.CD1_DRIVE_RETENTION_APPLY === '1',
+    });
+    const out = argv.includes('--out') ? argv[argv.indexOf('--out') + 1] : null;
+    if (out) {
+      const rel = path.relative(REPO, path.resolve(out));
+      if (!rel.startsWith('..') && !path.isAbsolute(rel)) return { code: 2, summary: 'drive-retention: --out must be outside the repository' };
+      fs.writeFileSync(out, JSON.stringify(r.manifest, null, 2), { flag: 'wx', mode: 0o600 });
+    }
+    return { code: r.code, summary: r.summary, manifest: r.manifest };
+  } finally {
+    if (rd.tmp) fs.rmSync(rd.tmp, { recursive: true, force: true });
+  }
+}
+
+/**
  * Job registry. Future scheduled imports (Google Ads, Search Console) register here and reuse the same
  * image, lease, heartbeat and storage clients. They are deliberately NOT implemented: each needs its own
  * owner approval, a read-only OAuth credential in Secret Manager, and a destination design.
@@ -262,15 +322,8 @@ async function runVerifyRemote(deps, o = {}) {
 const JOBS = {
   backup: (deps, argv) => runBackup(deps, { force: argv.includes('--force') }),
   'verify-remote': (deps) => runVerifyRemote(deps),
-  // Separate job, separate identity (CD1_DRIVE_RETENTION = Content manager); not scheduled unless approved.
-  'drive-retention': async (deps) => {
-    const days = Number(deps.env.CD1_DRIVE_RETENTION_DAYS || 0);
-    if (!Number.isInteger(days) || days < DEFAULTS.minRetentionDays) return { code: 2, summary: `drive-retention: CD1_DRIVE_RETENTION_DAYS must be an integer >= ${DEFAULTS.minRetentionDays}` };
-    if (!deps.env.CD1_DRIVE_SHARED_ID || !deps.env.CD1_DRIVE_RETENTION) return { code: 2, summary: 'drive-retention: CD1_DRIVE_SHARED_ID and CD1_DRIVE_RETENTION required' };
-    const drive = deps.retentionDrive || driveClient({ sharedDriveId: deps.env.CD1_DRIVE_SHARED_ID, impersonate: deps.env.CD1_DRIVE_RETENTION, scope: 'https://www.googleapis.com/auth/drive', folderName: deps.env.CD1_DRIVE_FOLDER || undefined });
-    const n = await drive.prune(days, (deps.now || (() => new Date()))());
-    return { code: 0, summary: `drive-retention: moved ${n} file(s) older than ${days} d to Shared Drive trash` };
-  },
+  // A7b: separate job, separate Drive identity (CD1_DRIVE_RETENTION); dry run unless --apply AND CD1_DRIVE_RETENTION_APPLY=1.
+  'drive-retention': (deps, argv) => runDriveRetention(deps, argv),
   'ads-import': async () => ({ code: 2, summary: 'ads-import is reserved and disabled (owner approval required)' }),
   'gsc-import': async () => ({ code: 2, summary: 'gsc-import is reserved and disabled (owner approval required)' }),
 };
@@ -294,4 +347,4 @@ async function main(argv = process.argv.slice(2), env = process.env) {
 
 if (require.main === module) main().then((code) => process.exit(code), (e) => { console.error(`cloud-backup: ${clean(e.message)}`); process.exit(1); });
 
-module.exports = { runBackup, runVerifyRemote, objectKey, keyTime, childEnv, clean, JOBS, main, COMPONENTS };
+module.exports = { runDriveRetention, runBackup, runVerifyRemote, objectKey, keyTime, childEnv, clean, JOBS, main, COMPONENTS };

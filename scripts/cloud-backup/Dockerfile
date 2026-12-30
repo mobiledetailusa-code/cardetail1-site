@@ -15,7 +15,7 @@ WORKDIR /app
 # Only what the backup tools need: @netlify/blobs and its guards. No Prisma, no functions bundle.
 RUN npm init -y >/dev/null && npm install --omit=dev --no-audit --no-fund @netlify/blobs@10.7.9 && npm cache clean --force
 COPY scripts/blob-backup.js scripts/pg-backup.js scripts/
-COPY scripts/lib/blob-backup-core.js scripts/lib/
+COPY scripts/lib/blob-backup-core.js scripts/lib/pg-click-id-scrub.js scripts/lib/
 COPY scripts/cloud-backup/runner.js scripts/cloud-backup/
 COPY scripts/cloud-backup/lib/ scripts/cloud-backup/lib/
 COPY netlify/lib/guarded-blobs.js netlify/lib/runtime-isolation.js netlify/lib/

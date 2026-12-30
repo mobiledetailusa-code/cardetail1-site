@@ -19,7 +19,8 @@
  *
  * Files: one app-created folder; each object is a file named by the key's basename with
  * appProperties { cd1Key, sha256 }. Drive reports sha256Checksum server-side; the runner additionally
- * downloads and re-hashes every upload. Retention trashes (not hard-deletes) the runner's own files.
+ * downloads and re-hashes every upload. Retention (A7b) is decided by lib/drive-retention.js; this client
+ * only offers the primitives (inventory, meta, download, trash, remove).
  */
 
 const { withHttpRetry, HttpError, metadataToken } = require('./storage');
@@ -103,11 +104,11 @@ function driveClient({ oauth, sharedDriveId = null, impersonate = null, scope = 
     });
   }
 
-  async function files(query) {
+  async function files(query, fields = 'id,name,appProperties,sha256Checksum,size,createdTime') {
     const out = [];
     let page = '';
     do {
-      const url = `${API}/files?pageSize=1000${corpus}&fields=nextPageToken,files(id,name,appProperties,sha256Checksum,size,createdTime)&q=${encodeURIComponent(query)}${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`;
+      const url = `${API}/files?pageSize=1000${corpus}&fields=nextPageToken,files(${fields})&q=${encodeURIComponent(query)}${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`;
       const j = await (await req('drive.list', url)).json();
       out.push(...(j.files || []));
       page = j.nextPageToken || '';
@@ -155,15 +156,39 @@ function driveClient({ oauth, sharedDriveId = null, impersonate = null, scope = 
       const parent = await folder();
       return (await files(`'${parent}' in parents and trashed=false`)).map((f) => (f.appProperties || {}).cd1Key).filter((k) => k && k.startsWith(prefix)).sort();
     },
-    /** Retention: moves the runner's own files older than `days` to Drive trash (recoverable ~30 days). */
-    async prune(days, now = new Date()) {
-      const parent = await folder();
-      const cutoff = new Date(now.getTime() - days * 86400000).toISOString();
-      const old = await files(`'${parent}' in parents and trashed=false and createdTime < '${cutoff}'`);
-      for (const f of old) await req('drive.trash', `${API}/files/${f.id}?fields=id${all}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
-      return old.length;
+    // ---- Retention primitives (drive-retention job only; scripts/cloud-backup/lib/drive-retention.js
+    // decides what may be removed). They never create the folder and never act outside it.
+    /** Every backup folder with the configured name, oldest first (retention refuses 0 or > 1). */
+    async backupFolders() {
+      const found = await files(`mimeType='${FOLDER_MIME}' and name='${q(folderName)}' and trashed=false`, RETENTION_FIELDS);
+      return found.sort((a, b) => String(a.createdTime).localeCompare(String(b.createdTime)));
+    },
+    /** Full metadata of the folder's direct children; `trashed` selects the live set or the trash. */
+    async inventory(parentId, { trashed = false } = {}) {
+      return files(`'${q(parentId)}' in parents and trashed=${trashed ? 'true' : 'false'}`, RETENTION_FIELDS);
+    },
+    /** Fresh metadata of one file (null when it no longer exists). */
+    async meta(id) {
+      const res = await req('drive.meta', `${API}/files/${encodeURIComponent(id)}?fields=${RETENTION_FIELDS}${all}`);
+      return res ? res.json() : null;
+    },
+    async download(id) {
+      const res = await req('drive.get', `${API}/files/${encodeURIComponent(id)}?alt=media${all}`);
+      return res ? Buffer.from(await res.arrayBuffer()) : null;
+    },
+    /** Moves one file to the Shared Drive trash (Content manager). Returns false when already gone. */
+    async trash(id) {
+      const res = await req('drive.trash', `${API}/files/${encodeURIComponent(id)}?fields=id${all}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
+      return res !== null;
+    },
+    /** Permanently deletes one file, skipping the trash (Shared Drive Manager only). False when already gone. */
+    async remove(id) {
+      const res = await req('drive.delete', `${API}/files/${encodeURIComponent(id)}?supportsAllDrives=true`, { method: 'DELETE' });
+      return res !== null;
     },
   };
 }
+
+const RETENTION_FIELDS = 'id,name,mimeType,parents,trashed,appProperties,sha256Checksum,size,createdTime,modifiedTime';
 
 module.exports = { driveClient, oauthToken, impersonatedToken, SCOPE };
