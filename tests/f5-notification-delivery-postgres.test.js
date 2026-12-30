@@ -15,7 +15,8 @@
 
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { createIsolatedPrismaClient, prismaConfigured, poolOptions } = require('../netlify/lib/prisma');
+const { prismaConfigured } = require('../netlify/lib/prisma');
+const { createPrivateOutboxSchema } = require('./helpers/private-outbox-schema');
 
 const outbox = require('../netlify/lib/sms-outbox');
 const email = require('../netlify/lib/email-delivery');
@@ -142,39 +143,14 @@ describe('F5 notification delivery state on PostgreSQL', { skip }, () => {
   // Own schema: the outbox worker drains every claimable row, so sharing the
   // public tables with suites that run in parallel would mix their rows.
   const SCHEMA = `f5_${RUN.toLowerCase()}`;
-  let owner;
+  let db;
   before(async () => {
-    owner = createIsolatedPrismaClient(); // refuses anything but a disposable database
-    const q = (t) => `"${SCHEMA}"."${t}"`;
-    for (const sql of [
-      `CREATE SCHEMA "${SCHEMA}"`,
-      `CREATE TYPE ${q('SmsOutboxStatus')} AS ENUM ('accepted', 'sent', 'delivered', 'failed')`,
-      `CREATE TYPE ${q('NotificationDeliveryStatus')} AS ENUM ('claimed', 'submitting', 'accepted', 'ambiguous', 'failed_retryable', 'failed_permanent', 'suppressed')`,
-      `CREATE TABLE ${q('SmsOutbox')} (LIKE public."SmsOutbox" INCLUDING DEFAULTS INCLUDING CONSTRAINTS)`,
-      `ALTER TABLE ${q('SmsOutbox')} ALTER COLUMN "status" DROP DEFAULT,
-        ALTER COLUMN "status" TYPE ${q('SmsOutboxStatus')} USING "status"::text::${q('SmsOutboxStatus')},
-        ALTER COLUMN "status" SET DEFAULT 'accepted',
-        ADD PRIMARY KEY ("id"), ADD UNIQUE ("idempotencyKey"), ADD UNIQUE ("providerMessageSid"), ADD UNIQUE ("submitAttemptId")`,
-      `CREATE TABLE ${q('NotificationDelivery')} (LIKE public."NotificationDelivery" INCLUDING DEFAULTS INCLUDING CONSTRAINTS)`,
-      `ALTER TABLE ${q('NotificationDelivery')} ALTER COLUMN "status" DROP DEFAULT,
-        ALTER COLUMN "status" TYPE ${q('NotificationDeliveryStatus')} USING "status"::text::${q('NotificationDeliveryStatus')},
-        ALTER COLUMN "status" SET DEFAULT 'claimed',
-        ADD PRIMARY KEY ("id"), ADD UNIQUE ("idempotencyKey"), ADD UNIQUE ("providerIdempotencyKey")`,
-      `CREATE TABLE ${q('AuditEvent')} (LIKE public."AuditEvent" INCLUDING DEFAULTS INCLUDING CONSTRAINTS)`,
-      `ALTER TABLE ${q('AuditEvent')} ADD PRIMARY KEY ("id")`,
-    ]) await owner.$executeRawUnsafe(sql);
-    const { PrismaClient } = require('@prisma/client');
-    const { PrismaPg } = require('@prisma/adapter-pg');
-    const url = process.env.DATABASE_URL;
-    prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url, ...poolOptions(url), max: 8 }, { schema: SCHEMA }) });
+    db = await createPrivateOutboxSchema(SCHEMA); // refuses anything but a disposable database
+    prisma = db.client(process.env.DATABASE_URL, { max: 8 });
   });
   after(async () => {
     endpoint.__setDependenciesForTests(null);
-    if (prisma) await prisma.$disconnect();
-    if (owner) {
-      await owner.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
-      await owner.$disconnect();
-    }
+    if (db) await db.drop();
   });
   beforeEach(async () => { await wipe(); });
 
