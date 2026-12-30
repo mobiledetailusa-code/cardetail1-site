@@ -133,11 +133,15 @@ async function cmdRestore(a) {
   const suffix = typeof a['store-suffix'] === 'string' ? a['store-suffix'] : '';
   if (suffix && !/^-[a-z0-9-]{1,20}$/.test(suffix)) fail('--store-suffix must look like -drill');
   const stores = a.stores ? a.stores.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+  // Never bring advertising click IDs back from a backup (expired or withdrawn).
+  const { scrubValue } = require('./lib/restore-click-id-scrub');
+  const now = new Date();
   const report = await Core.restore({
     entries, stores, storeFor: storeFactory(a.site), mode: a.mode || 'missing-only', dryRun: !apply, rename: (n) => n + suffix,
+    transform: (_store, _key, buf) => scrubValue(buf, { now }),
   });
   for (const [n, r] of Object.entries(report)) {
-    console.log(`  ${n} -> ${r.target}: ${apply ? 'wrote' : 'would write'} ${r.written}/${r.total}, existing skipped ${r.skippedExisting}`);
+    console.log(`  ${n} -> ${r.target}: ${apply ? 'wrote' : 'would write'} ${r.written}/${r.total}, existing skipped ${r.skippedExisting}, click IDs removed from ${r.transformed}`);
   }
   console.log(apply ? 'restore: applied' : 'restore: DRY RUN (add --apply to write)');
 }

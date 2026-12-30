@@ -12,11 +12,25 @@
 
 - Banner: `assets/consent-manager.js`. Optional categories are **not preselected**. The banner links to `/privacy-policy`.
 - Record: `localStorage['cd1_consent_v1']` = `{version, necessary, analytics, marketing, decided, updatedAt}`.
-- Current version: **`2026-12-privacy-v2`** (previous: `2026-07-revops-v1`).
+- Current version: **`2026-12-privacy-v2`** (previous: `2026-07-revops-v1`). **`2026-12-privacy-v3`** exists only while `CD1_AD_ATTRIBUTION_CLICK_IDS=on` (see "Click-ID disclosure follows the switch" below).
 - Migration from `2026-07-revops-v1` (applied on read, nothing is lost silently):
   - Marketing was accepted → Marketing is treated as **off** and the banner asks again ("We updated our privacy choices"). The v1 banner did not disclose offline attribution or saving click IDs with bookings.
   - Marketing was not accepted (Decline or Analytics only) → the choice stays valid and the banner is not shown again.
 - Expiry: a choice older than **12 months** is treated as no choice (optional categories off, banner shown).
+
+### Click-ID disclosure follows the switch (V3)
+
+The published Privacy Policy and the consent version are rendered at build time from the same switch the server uses, `CD1_AD_ATTRIBUTION_CLICK_IDS` (`scripts/lib/click-id-build-state.js`, called by `scripts/build-public-dist.js`). The repository holds the "off" state.
+
+| Switch | Published policy | Browser consent version | Server saves click IDs |
+|---|---|---|---|
+| off (default) | Exactly the text published since 2026-12-04 (v2, "Not in use yet: we do not currently save click identifiers with bookings"). A test pins its hash | `2026-12-privacy-v2`; a stored V3 choice is honoured as it is | No |
+| on | v3 text: click IDs are saved with bookings for up to 120 days; live and backup retention are stated separately; withdrawal explains bookings already made; reporting to Google stays "not in use yet". Dated by `CD1_PRIVACY_CLICK_IDS_EFFECTIVE_DATE` (YYYY-MM-DD, required, never in the future) | `2026-12-privacy-v3` | Only with V3 Marketing, no GPC |
+
+- Turning the switch on or off is one env-only republish: server gate, policy text and consent version change in the same deploy. A malformed source or a missing date fails the build, so a mixed state is never published.
+- **Renewal (switch on).** Only Marketing is asked again. A V2 (or V1) choice with Marketing → Marketing off and the banner asks again; Analytics is kept. A V2 refusal or "Analytics only" stays decided and sees no banner. The 12-month clock is kept.
+- **Rollback (switch off again).** V3 choices are kept as they are (no banner for everybody); the server keeps accepting V3 for campaign tags and saves no click IDs. A choice saved during the rollback is stored as V2, so it is asked again if the switch comes back on.
+- **Deploy rollback to a build older than V3** (before #525): the old script does not know V3, so every V3 visitor sees the banner again with nothing optional on, and the old server ignores V3 attribution. Privacy-safe, but avoid it while V3 choices exist; prefer turning the switch off.
 - **Privacy choices**: a permanent control is added to the footer of every page that loads `consent-manager.js`. Any link to `#privacy-choices` and any element with `data-cd1-open-privacy-choices` opens the choices. The Privacy Policy page loads only `consent-manager.js` (no tags) and has a Privacy choices button in section 8.
 - API: `Cardetail1Consent.getConsent()`, `saveConsent()`, `renderBanner()`, `openPreferences()`, `applyConsentEffects()`.
 
@@ -28,6 +42,7 @@
 - The banner says so.
 - The Google Ads tag is **not loaded**, so no cookieless pings are sent and booking, call and quote conversions are skipped.
 - The booking snapshot carries `consent.gpc`, and the server drops click IDs when it is true.
+- The server also reads the request header `Sec-GPC: 1` at checkout: click IDs are dropped and the stored consent records `gpc: true` and Marketing off, even if the browser reported Marketing.
 
 ## Google Consent Mode v2
 
@@ -61,8 +76,20 @@ Whenever a category is not granted (withdrawal, decline, expiry, v1 migration), 
   - `_ga`, `_ga_*`, `_gid`, `_gat*` and Clarity `_clck`/`_clsk` are deleted;
   - Clarity, when present, gets `consentv2` denied and `consent(false)`.
 - **Booking snapshot.** The snapshot sent at checkout includes click IDs only with Marketing under the current version, and carries `consent.version`.
-- **Server.** `ad-attribution.js` accepts click IDs only when `consent.marketing === true` **and** `consent.version` is in `ACCEPTED_CONSENT_VERSIONS` (`2026-12-privacy-v2`).
+- **Server.** `ad-attribution.js` accepts campaign attribution under `ACCEPTED_CONSENT_VERSIONS` (v2, v3) and click IDs only when `consent.marketing === true`, `consent.version` is in `CLICK_ID_CONSENT_VERSIONS` (v3 only), there is no GPC, and the switch is on.
 - **Admin.** `POST admin-ads-attribution {action:'withdraw_consent'}` removes click IDs from one booking.
+
+### After a withdrawal: bookings already made
+
+| Where | What happens | How |
+|---|---|---|
+| The browser | Ads cookies and the stored click ID are deleted at once and on every page | `consent-manager.js`, `revenue-events.js` |
+| New bookings | No click ID is saved; consent recorded as not granted | Server consent gate |
+| Bookings already made | The server is not told about a choice made only in the browser. The click ID stays with that booking until the 120-day purge, and is not used: there is no export today | Policy (on text) says so and offers removal on request |
+| On request (email or phone) | The owner removes the click IDs from each booking of that customer and records `withdrawnAt`; the booking is never exported with a click ID | `withdraw_consent` (version-checked write) |
+| Backups | Copies expire with the backup; a restore removes every click ID | "Retention" below |
+
+**Before `CD1_AD_ATTRIBUTION_EXPORT`:** the policy promise "do not report your bookings to Google Ads with a click identifier" must also hold for bookings made before a browser-only withdrawal. Either propagate browser withdrawals to existing bookings, or narrow the promise. This is an export prerequisite, not a capture one.
 
 ## Retention
 
@@ -70,6 +97,8 @@ Whenever a category is not granted (withdrawal, decline, expiry, v1 migration), 
 |---|---|---|
 | Click IDs in the browser (`cd1_rev_attr`) | 90 days after the click (`click_ids_at`) | Scrubbed on read (`expireClickIds`) and before any booking snapshot |
 | Click IDs saved with a booking (`adAttribution`) | 120 days after capture | Never exported or reported after 120 days. The scheduled function `attribution-retention-purge` (daily, 09:17 UTC) deletes them. It is active whenever `CD1_AD_ATTRIBUTION_CAPTURE=on` or `CD1_AD_ATTRIBUTION_RETENTION_PURGE=on`; **keep the latter on for 120 days after capture is turned off**. The admin `purge_expired_click_ids` action is the same code (dry run unless `dryRun:false`). Writes are version-checked and touch attribution only |
+| Click IDs in backup copies | Until the backup expires. **Target ≤ 70 days**, stated in the "on" policy. Windows/OneDrive and R2 already meet it; the Shared Drive copy has **no automatic retention** today (A7b not implemented) | **Activation prerequisite:** enforce ≤ 70 days on the Shared Drive (A7b or a documented manual purge) before the switch is turned on. Never delete backups outside that procedure |
+| Click IDs after a restore | None | `scripts/blob-backup.js restore` removes every click ID from every restored value (`scripts/lib/restore-click-id-scrub.js`, `clickIdsPurgeReason: restored_from_backup`), dry run included, so neither expired nor withdrawn IDs come back. Postgres: see runbooks §6.3 |
 | Consent choice | 12 months | Asked again |
 | SMS conversations with the owner (inbound texts, owner replies, reply links; feature `CD1_SMS_OWNER_REPLY`, off) | 180 days | The daily `attribution-retention-purge` job (09:17 UTC) runs `runConversationRetention`, which deletes messages and expired links and replaces the text kept in the SMS outbox with `{purged:true}`. Active when `CD1_SMS_OWNER_REPLY=true` or `CD1_SMS_CONVERSATION_RETENTION_PURGE=true`; keep the latter for 180 days after the feature is off. Encrypted backups keep at most 30 more days; run that job after any restore. Readable only with the admin session |
 
@@ -85,7 +114,7 @@ Booking attribution has four independent gates, all off by default (production f
 |---|---|---|
 | `CD1_AD_ATTRIBUTION_CAPTURE=on` | **Internal attribution.** With Analytics or Marketing consent under `2026-12-privacy-v2`, the booking stores the campaign tags, landing page and referrer site of the visit, each reduced to a server-side allowlist (`UTM_ALLOWLIST`, `LANDING_PATHS`, `REFERRER_DOMAINS` in `ad-attribution.js`; unknown values are stored as `other`, `utm_term` is never stored), plus timestamps. **No click IDs and no free text from the link.** Already disclosed: "We may save those campaign tags with your booking request". | `CD1_AD_ATTRIBUTION_RETENTION_PURGE=on` stays on |
 | `CD1_AD_ATTRIBUTION_REPORT=on` | Admin-only internal report (`view=report`): requests, confirmations, completions, payments, refunds, net revenue, CPA/CAC and ROAS for one campaign with admin-entered spend. No contact data in the output. | Nothing beyond admin auth |
-| `CD1_AD_ATTRIBUTION_CLICK_IDS=on` | Also store gclid/gbraid/wbraid on the booking, only with Marketing consent and never with GPC. | Privacy Policy update removing "Not in use yet" for saving click identifiers with bookings |
+| `CD1_AD_ATTRIBUTION_CLICK_IDS=on` | Also store gclid/gbraid/wbraid on the booking, only with V3 Marketing consent and never with GPC (browser or `Sec-GPC`). The same republish publishes the v3 policy text and consent version. | `CD1_PRIVACY_CLICK_IDS_EFFECTIVE_DATE` set in the same env change; Shared Drive backup retention ≤ 70 days; owner authorization |
 | `CD1_AD_ATTRIBUTION_EXPORT=on` | Admin-only Google offline-conversion file (`view=export`, also needs the report gate). Nothing is uploaded by the site. | The click-ID gate, the policy update, offline conversion actions in Google Ads, and owner approval of each upload |
 
 Report metrics (cohort = booking requests in the period, calendar days in the Google Ads account time zone, `America/Los_Angeles`, verified 2026-12-07):

@@ -18,6 +18,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const ClickIdBuildState = require('./lib/click-id-build-state');
 
 const ROOT = path.join(__dirname, '..');
 const DEFAULT_OUT = path.join(ROOT, 'dist');
@@ -65,7 +66,12 @@ function copyDir(rel, outDir) {
   fs.cpSync(src, path.join(outDir, rel), { recursive: true, filter: (f) => !/\.md$/i.test(f) });
 }
 
-function buildPublicDist(outDir = DEFAULT_OUT) {
+/**
+ * The Privacy Policy and the consent version follow CD1_AD_ATTRIBUTION_CLICK_IDS
+ * (see scripts/lib/click-id-build-state.js). Throws on a malformed source or a
+ * missing effective date, so a build never publishes a mixed state.
+ */
+function buildPublicDist(outDir = DEFAULT_OUT, { env = process.env, now = new Date() } = {}) {
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   const rootHtml = fs
@@ -74,13 +80,15 @@ function buildPublicDist(outDir = DEFAULT_OUT) {
     .map((d) => d.name);
   for (const rel of [...rootHtml, ...ROOT_FILES, ...PUBLIC_FILES]) copyFile(rel, outDir);
   for (const rel of PUBLIC_DIRS) copyDir(rel, outDir);
-  return { outDir, rootHtml: rootHtml.length };
+  const clickIdDisclosure = ClickIdBuildState.applyToDist(fs, path, outDir, env, { now });
+  return { outDir, rootHtml: rootHtml.length, clickIdDisclosure };
 }
 
 module.exports = { buildPublicDist, ROOT_FILES, PUBLIC_DIRS, PUBLIC_FILES };
 
 if (require.main === module) {
   const out = process.env.PUBLIC_DIST_OUT ? path.resolve(process.env.PUBLIC_DIST_OUT) : DEFAULT_OUT;
-  const { rootHtml } = buildPublicDist(out);
+  const { rootHtml, clickIdDisclosure } = buildPublicDist(out);
   console.log(`[build-public-dist] ${rootHtml} pages + allowlisted assets -> ${path.relative(ROOT, out) || '.'}`);
+  console.log(`[build-public-dist] click-ID disclosure: ${clickIdDisclosure.clickIds}${clickIdDisclosure.effectiveDate ? ` (policy dated ${clickIdDisclosure.effectiveDate})` : ''}`);
 }

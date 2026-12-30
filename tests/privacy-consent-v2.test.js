@@ -22,6 +22,8 @@ const admin = require('../netlify/functions/admin-ads-attribution');
 
 const V2 = '2026-12-privacy-v2';
 const V1 = '2026-07-revops-v1';
+// V3: the consent version published while click IDs are saved (tests/privacy-click-id-v3.test.js).
+const V3 = '2026-12-privacy-v3';
 const DAY = 24 * 60 * 60 * 1000;
 const GCLID = 'Cj0KCQiA_privacy-test_0123456789';
 
@@ -260,20 +262,24 @@ describe('server: consent version gate and 120-day booking retention', () => {
   });
 
   it('accepts click IDs only with Marketing under the disclosed consent version', () => {
-    assert.equal(attr.sanitizeBookingAttribution(raw({ marketing: true, version: V2 }), { now: NOW }).gclid, GCLID);
+    assert.equal(attr.sanitizeBookingAttribution(raw({ marketing: true, version: V3 }), { now: NOW }).gclid, GCLID);
+    // V2 Marketing was given while saving was "not in use yet": campaign tags only.
+    const v2 = attr.sanitizeBookingAttribution(raw({ marketing: true, version: V2 }), { now: NOW });
+    assert.equal(v2.gclid, null);
+    assert.equal(v2.utm_campaign, 'cd1-p1-hudson');
     for (const c of [{ marketing: true, version: V1 }, { marketing: true }, { marketing: true, version: 123 }, { marketing: false, version: V2 }, { analytics: true, marketing: true, version: V1 }]) {
       assert.equal(attr.sanitizeBookingAttribution(raw(c), { now: NOW }), null, JSON.stringify(c));
     }
     const analyticsOnly = attr.sanitizeBookingAttribution(raw({ analytics: true, marketing: false, version: V2 }), { now: NOW });
     assert.equal(analyticsOnly.gclid, null);
     assert.equal(analyticsOnly.utm_campaign, 'cd1-p1-hudson');
-    const gpc = attr.sanitizeBookingAttribution(raw({ analytics: true, marketing: true, version: V2, gpc: true }), { now: NOW });
+    const gpc = attr.sanitizeBookingAttribution(raw({ analytics: true, marketing: true, version: V3, gpc: true }), { now: NOW });
     assert.equal(gpc.gclid, null, 'GPC drops click IDs server-side');
     assert.equal(gpc.consent.adUserData, 'denied');
   });
 
   it('never exports booking click IDs older than 120 days and can purge them', () => {
-    const rec = attr.sanitizeBookingAttribution(raw({ marketing: true, version: V2 }), { now: new Date('2026-07-01T00:00:00Z') });
+    const rec = attr.sanitizeBookingAttribution(raw({ marketing: true, version: V3 }), { now: new Date('2026-07-01T00:00:00Z') });
     const later = new Date('2026-11-01T00:00:00Z'); // 123 days after capture
     assert.equal(attr.clickIdsExpired(rec, { now: later }), true);
     assert.equal(attr.exportableClickId(rec, { now: later }), null);
@@ -294,10 +300,10 @@ describe('admin purge_expired_click_ids', () => {
   afterEach(() => admin.__test.setTestDeps(null));
   const NOW = new Date('2026-12-03T15:00:00.000Z');
   const oldRec = attr.sanitizeBookingAttribution({
-    gclid: GCLID, last_touch: { gclid: GCLID, utm_source: 'google', seen_at: '2026-07-01T00:00:00Z' }, consent: { marketing: true, version: V2 },
+    gclid: GCLID, last_touch: { gclid: GCLID, utm_source: 'google', seen_at: '2026-07-01T00:00:00Z' }, consent: { marketing: true, version: V3 },
   }, { now: new Date('2026-07-01T00:00:00Z') });
   const freshRec = attr.sanitizeBookingAttribution({
-    gclid: GCLID, last_touch: { gclid: GCLID, utm_source: 'google', seen_at: '2026-11-20T00:00:00Z' }, consent: { marketing: true, version: V2 },
+    gclid: GCLID, last_touch: { gclid: GCLID, utm_source: 'google', seen_at: '2026-11-20T00:00:00Z' }, consent: { marketing: true, version: V3 },
   }, { now: new Date('2026-11-20T00:00:00Z') });
 
   function deps(store, conflictIds = []) {
@@ -491,7 +497,7 @@ describe('automatic retention purge', () => {
   afterEach(() => fn.__test.setTestDeps(null));
   const NOW = new Date('2026-12-03T15:00:00.000Z');
   const oldRec = attr.sanitizeBookingAttribution({
-    gclid: GCLID, last_touch: { gclid: GCLID, utm_source: 'google', seen_at: '2026-07-01T00:00:00Z' }, consent: { marketing: true, version: V2 },
+    gclid: GCLID, last_touch: { gclid: GCLID, utm_source: 'google', seen_at: '2026-07-01T00:00:00Z' }, consent: { marketing: true, version: V3 },
   }, { now: new Date('2026-07-01T00:00:00Z') });
 
   it('is inert unless capture or the retention gate is on', async () => {

@@ -7,8 +7,26 @@
   // click ID with a booking and reporting booking outcomes to Google Ads
   // (offline conversions). Earlier Marketing acceptances do not cover that, so
   // they must be renewed. Analytics scope is unchanged.
-  var VERSION = '2026-12-privacy-v2';
-  var PREVIOUS_VERSIONS = ['2026-07-revops-v1'];
+  //
+  // V3: same categories and banner, but the Privacy Policy says click IDs ARE
+  // saved with bookings (V2 said "not in use yet"). V3 exists only while the
+  // server saves click IDs: scripts/build-public-dist.js flips the line below
+  // from CD1_AD_ATTRIBUTION_CLICK_IDS (scripts/lib/click-id-build-state.js).
+  // Never edit it by hand.
+  //  - On: V2 Marketing acceptances are asked again; V2 refusals and
+  //    "Analytics only" stay decided, with no banner.
+  //  - Off (default, or after turning it off again): V3 choices are honoured
+  //    as they are, so a rollback never asks everybody again.
+  var CLICK_ID_CAPTURE = false; // cd1-build:click-id-capture
+  var V1 = '2026-07-revops-v1';
+  var V2 = '2026-12-privacy-v2';
+  var V3 = '2026-12-privacy-v3';
+  var VERSION = CLICK_ID_CAPTURE ? V3 : V2;
+  // Older versions: Analytics is kept, Marketing must be chosen again.
+  var PREVIOUS_VERSIONS = CLICK_ID_CAPTURE ? [V1, V2] : [V1];
+  // Newer versions read by an older state (after turning click IDs off):
+  // the choice is kept as it is.
+  var NEWER_VERSIONS = CLICK_ID_CAPTURE ? [] : [V3];
   // A choice is asked again after 12 months.
   var CONSENT_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
   var POLICY_URL = '/privacy-policy';
@@ -75,7 +93,7 @@
       expired.expired = true;
       return expired;
     }
-    if (s.version === VERSION) {
+    if (s.version === VERSION || NEWER_VERSIONS.indexOf(s.version) >= 0) {
       return {
         version: VERSION,
         necessary: true,
@@ -424,6 +442,8 @@
   global.Cardetail1Consent = {
     VERSION: VERSION,
     PREVIOUS_VERSIONS: PREVIOUS_VERSIONS.slice(),
+    NEWER_VERSIONS: NEWER_VERSIONS.slice(),
+    CLICK_ID_CAPTURE: CLICK_ID_CAPTURE,
     getConsent: getConsent,
     saveConsent: saveConsent,
     canAnalytics: canAnalytics,

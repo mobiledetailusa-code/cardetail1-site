@@ -70,6 +70,14 @@ test('every root page, public asset and prototype file is published unchanged', 
   assert.ok(rootHtml.includes('index.html'));
   for (const rel of [...rootHtml, ...ROOT_FILES, ...PUBLIC_FILES]) {
     assert.ok(publishedSet.has(rel), `${rel} must be published`);
+    if (rel === 'privacy-policy.html') {
+      // Rendered from CD1_AD_ATTRIBUTION_CLICK_IDS (scripts/lib/click-id-build-state.js).
+      const B = require('../scripts/lib/click-id-build-state');
+      const on = B.clickIdDisclosureOn(process.env);
+      const expected = B.renderPrivacyPolicy(fs.readFileSync(path.join(ROOT, rel), 'utf8'), on, on ? B.effectiveDate(process.env) : null);
+      assert.equal(fs.readFileSync(path.join(OUT, rel), 'utf8'), expected, `${rel} changed`);
+      continue;
+    }
     assert.ok(fs.readFileSync(path.join(OUT, rel)).equals(fs.readFileSync(path.join(ROOT, rel))), `${rel} changed`);
   }
   for (const rel of tracked.filter((r) => (r.startsWith('assets/') || r.startsWith('prototype/')) && !r.endsWith('.md'))) {
