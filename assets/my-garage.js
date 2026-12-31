@@ -1477,9 +1477,39 @@
     return true;
   }
 
+  // One account request at a time. A refresh (poll, focus, visibility, online)
+  // shares a request that is already running for the same session and view; any
+  // other caller (a mutation follow-up, a history page, a new focus) waits for it
+  // and then sends its own, so it still reads state written after it was asked.
+  // A request of an older session generation is never shared or waited on.
+  var accountLoad = { promise: null, generation: -1, key: '' };
+
+  function accountLoadKey(opts) {
+    var focusRef = opts.appointmentFocusRef || state.appointmentFocusRef;
+    return (opts.historyCursor || '') + '|' + (isOpaqueFocusRef(focusRef) ? focusRef : '');
+  }
+
   async function loadAccount(opts) {
     opts = opts || {};
     var generation = opts.generation != null ? opts.generation : portalHydration.generation;
+    var key = accountLoadKey(opts);
+    while (accountLoad.promise && accountLoad.generation === generation) {
+      var running = accountLoad;
+      if (opts.joinInflight === true && running.key === key) return running.promise;
+      try { await running.promise; } catch (eWait) { /* its own caller handles that failure */ }
+      if (generation !== portalHydration.generation) return false;
+      if (opts.signal && opts.signal.aborted) return false;
+    }
+    var promise = loadAccountOnce(opts, generation);
+    accountLoad = { promise: promise, generation: generation, key: key };
+    try {
+      return await promise;
+    } finally {
+      if (accountLoad.promise === promise) accountLoad = { promise: null, generation: -1, key: '' };
+    }
+  }
+
+  async function loadAccountOnce(opts, generation) {
     portalHydration.lastError = null;
     var payload = { mode: 'account' };
     var focusRef = opts.appointmentFocusRef || state.appointmentFocusRef;
@@ -4357,6 +4387,7 @@
       return loadAccount({
         managePhase: false,
         signal: context.signal,
+        joinInflight: ['poll', 'focus', 'visibility', 'online', 'coalesced'].indexOf(String(context.reason || '')) >= 0,
         // Re-send retained focus so auto-refresh cannot swap the hero booking.
         appointmentFocusRef: state.appointmentFocusRef || null,
       });
@@ -4465,6 +4496,7 @@
   if (global.CD1OperationalRefresh) {
     portalRefresh = global.CD1OperationalRefresh.createRefreshController({
       controllerKey: 'my-garage',
+      serializeRequests: true,
       activePollMs: 2500,
       stablePollMs: 15000,
       maxBackoffMs: 60000,
